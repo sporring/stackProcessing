@@ -821,171 +821,39 @@ static void convolve_scalar_slice_outputs(
     const int pad_x = kernel_width / 2;
     const int pad_y = kernel_height / 2;
     const int pad_z = kernel_depth / 2;
-    const int x_begin = pad_x;
-    const int x_end = width - pad_x;
-    const int y_begin = pad_y;
-    const int y_end = height - pad_y;
 
     for (int out_z = 0; out_z < output_count; ++out_z) {
         const int center_z = output_start + out_z;
         T* output_slice = outputs[out_z];
-        const bool full_z = 0 <= center_z - pad_z && center_z + pad_z < window_length;
-        const bool has_interior = full_z && x_begin < x_end && y_begin < y_end;
-        const int kz_begin = full_z ? 0 : std::max(0, pad_z - center_z);
-        const int kz_end = full_z ? kernel_depth : std::min(kernel_depth, window_length - center_z + pad_z);
 
-        if (!has_interior) {
-            for (int y = 0; y < height; ++y) {
-                const int ky_begin = std::max(0, pad_y - y);
-                const int ky_end = std::min(kernel_height, height - y + pad_y);
-                for (int x = 0; x < width; ++x) {
-                    const int kx_begin = std::max(0, pad_x - x);
-                    const int kx_end = std::min(kernel_width, width - x + pad_x);
-                    output_slice[y * width + x] =
-                        convolve_scalar_guarded_pixel<T>(
-                            slices,
-                            kernel,
-                            width,
-                            kernel_width,
-                            kernel_height,
-                            pad_x,
-                            pad_y,
-                            pad_z,
-                            center_z,
-                            x,
-                            y,
-                            kz_begin,
-                            kz_end,
-                            ky_begin,
-                            ky_end,
-                            kx_begin,
-                            kx_end);
-                }
-            }
-            continue;
-        }
-
-        for (int y = 0; y < y_begin; ++y) {
-            const int ky_begin = std::max(0, pad_y - y);
-            const int ky_end = std::min(kernel_height, height - y + pad_y);
+        for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
-                const int kx_begin = std::max(0, pad_x - x);
-                const int kx_end = std::min(kernel_width, width - x + pad_x);
-                output_slice[y * width + x] =
-                    convolve_scalar_guarded_pixel<T>(
-                        slices,
-                        kernel,
-                        width,
-                        kernel_width,
-                        kernel_height,
-                        pad_x,
-                        pad_y,
-                        pad_z,
-                        center_z,
-                        x,
-                        y,
-                        kz_begin,
-                        kz_end,
-                        ky_begin,
-                        ky_end,
-                        kx_begin,
-                        kx_end);
-            }
-        }
-
-        for (int y = y_begin; y < y_end; ++y) {
-            for (int x = 0; x < x_begin; ++x) {
-                const int kx_begin = std::max(0, pad_x - x);
-                const int kx_end = std::min(kernel_width, width - x + pad_x);
-                output_slice[y * width + x] =
-                    convolve_scalar_guarded_pixel<T>(
-                        slices,
-                        kernel,
-                        width,
-                        kernel_width,
-                        kernel_height,
-                        pad_x,
-                        pad_y,
-                        pad_z,
-                        center_z,
-                        x,
-                        y,
-                        kz_begin,
-                        kz_end,
-                        0,
-                        kernel_height,
-                        kx_begin,
-                        kx_end);
-            }
-
-            for (int x = x_begin; x < x_end; ++x) {
                 float acc = 0.0f;
 
                 for (int kz = 0; kz < kernel_depth; ++kz) {
-                    const T* input_slice = slices[center_z + kz - pad_z];
+                    const int zz = center_z + kz - pad_z;
+                    if (zz < 0 || zz >= window_length) {
+                        continue;
+                    }
+                    const T* input_slice = slices[zz];
                     for (int ky = 0; ky < kernel_height; ++ky) {
-                        const int source_row = (y + ky - pad_y) * width;
+                        const int yy = y + ky - pad_y;
+                        if (yy < 0 || yy >= height) {
+                            continue;
+                        }
+                        const int source_row = yy * width;
                         const int kernel_row = (kz * kernel_height + ky) * kernel_width;
                         for (int kx = 0; kx < kernel_width; ++kx) {
-                            acc += static_cast<float>(input_slice[source_row + x + kx - pad_x]) *
-                                   kernel[kernel_row + kx];
+                            const int xx = x + kx - pad_x;
+                            if (xx >= 0 && xx < width) {
+                                acc += static_cast<float>(input_slice[source_row + xx]) *
+                                       kernel[kernel_row + kx];
+                            }
                         }
                     }
                 }
 
                 output_slice[y * width + x] = clamp_round_scalar<T>(acc);
-            }
-
-            for (int x = x_end; x < width; ++x) {
-                const int kx_begin = std::max(0, pad_x - x);
-                const int kx_end = std::min(kernel_width, width - x + pad_x);
-                output_slice[y * width + x] =
-                    convolve_scalar_guarded_pixel<T>(
-                        slices,
-                        kernel,
-                        width,
-                        kernel_width,
-                        kernel_height,
-                        pad_x,
-                        pad_y,
-                        pad_z,
-                        center_z,
-                        x,
-                        y,
-                        kz_begin,
-                        kz_end,
-                        0,
-                        kernel_height,
-                        kx_begin,
-                        kx_end);
-            }
-        }
-
-        for (int y = y_end; y < height; ++y) {
-            const int ky_begin = std::max(0, pad_y - y);
-            const int ky_end = std::min(kernel_height, height - y + pad_y);
-            for (int x = 0; x < width; ++x) {
-                const int kx_begin = std::max(0, pad_x - x);
-                const int kx_end = std::min(kernel_width, width - x + pad_x);
-                output_slice[y * width + x] =
-                    convolve_scalar_guarded_pixel<T>(
-                        slices,
-                        kernel,
-                        width,
-                        kernel_width,
-                        kernel_height,
-                        pad_x,
-                        pad_y,
-                        pad_z,
-                        center_z,
-                        x,
-                        y,
-                        kz_begin,
-                        kz_end,
-                        ky_begin,
-                        ky_end,
-                        kx_begin,
-                        kx_end);
             }
         }
     }

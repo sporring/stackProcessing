@@ -139,13 +139,12 @@ let viewModelSuite =
                   | "NormalNoise" -> [ p "mean" "0.0" false; p "std" "1.0" false ]
                   | "SaltAndPepperNoise" -> [ p "probability" "0.01" false ]
                   | "PoissonNoise" -> [ p "lambda" "1.0" false ]
-                  | "SpeckleNoise" -> [ p "std" "1.0" false ]
                   | "CreateByEuler2DTransform" ->
                       [ p "polygon" "[ { X = 16.0; Y = 16.0 }; { X = 48.0; Y = 16.0 }; { X = 48.0; Y = 48.0 }; { X = 16.0; Y = 48.0 } ]" false
                         p "transform" "Diagonal" false ]
                   | _ -> []
 
-            for functionId in [ "Zero"; "NormalNoise"; "SaltAndPepperNoise"; "PoissonNoise"; "SpeckleNoise"; "CreateByEuler2DTransform" ] do
+            for functionId in [ "Zero"; "NormalNoise"; "SaltAndPepperNoise"; "PoissonNoise"; "CreateByEuler2DTransform" ] do
                 let vm = MainWindowViewModel()
                 vm.SetDrawingSize(2000.0, 2000.0)
 
@@ -213,24 +212,16 @@ let viewModelSuite =
                   "CreatePadding"
                   "Crop"
                   "SmoothWMedian"
-                  "SmoothWBilateral"
                   "GradientMagnitudeSquared"
                   "SobelEdge"
                   "Laplacian"
-                  "GrayscaleErode"
-                  "GrayscaleDilate"
-                  "GrayscaleOpening"
-                  "GrayscaleClosing"
-                  "LabelContour"
-                  "ChangeLabel"
                   "Resize"
                   "Resample"
                   "ImageOpScalar"
                   "ScalarOpImage"
                   "AddNormalNoise"
                   "AddSaltAndPepperNoise"
-                  "AddPoissonNoise"
-                  "AddSpeckleNoise" ]
+                  "AddPoissonNoise" ]
 
             for functionId in sameTypeBoxes do
                 let vm = MainWindowViewModel()
@@ -313,7 +304,6 @@ let viewModelSuite =
                   "NormalNoise"
                   "SaltAndPepperNoise"
                   "PoissonNoise"
-                  "SpeckleNoise"
                   "CreateByEuler2DTransform" ]
 
             for functionId in sourceBoxes do
@@ -559,7 +549,7 @@ let viewModelSuite =
             Expect.equal outputPins.Length 12 "Expand should expose the ImageInfo fields once it is connected to ImageInfo."
             Expect.sequenceEqual
                 (outputPins |> List.map _.Port.Name)
-                [ "Format: String"; "Dimensions: UInt32"; "Size: UInt64 list"; "ComponentType: String"; "NumberOfComponents: UInt32"; "Chunks: int list"; "ChunkX: Int32"; "ChunkY: Int32"; "ChunkZ: Int32"; "Width: UInt64"; "Height: UInt64"; "Depth: UInt64" ]
+                [ "Format: String"; "Dimensions: UInt32"; "Size: UInt32 list"; "ComponentType: String"; "NumberOfComponents: UInt32"; "Chunks: int list"; "ChunkX: Int32"; "ChunkY: Int32"; "ChunkZ: Int32"; "Width: UInt32"; "Height: UInt32"; "Depth: UInt32" ]
                 "ImageInfo fields should appear as reducer outputs."
 
         testCase "resample sample imports without changing connectors during collection notification" <| fun _ ->

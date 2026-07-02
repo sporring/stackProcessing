@@ -200,24 +200,10 @@ let generatorSuite =
                     [ edge "poisson" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            let speckleCode =
-                graph
-                    [ node "speckle" "SpeckleNoise"
-                        [ p "availableMemory" "2048" false
-                          p "type" "Float32" false
-                          p "width" "12" false
-                          p "height" "13" false
-                          p "depth" "4" false
-                          p "std" "0.5" false ]
-                      write ]
-                    [ edge "speckle" "output" 0 "write" "input" 0 ]
-                |> PipelineCodeGenerator.generateSavedGraph
-
             Expect.stringContains saltCode "|> zero<float32> 12u 13u 4u" "SaltAndPepperNoise should generate a typed zero source."
             Expect.stringContains saltCode ">=> addSaltAndPepperNoise 0.01 None None" "SaltAndPepperNoise should default pepper and salt values."
             Expect.stringContains shotCode "|> zero<float32> 12u 13u 4u" "PoissonNoise should generate a typed zero source."
             Expect.stringContains shotCode ">=> addPoissonNoise 2.0" "PoissonNoise should lower with lambda."
-            Expect.stringContains speckleCode "|> speckleNoise<float32> 12u 13u 4u 0.5" "SpeckleNoise should lower with std."
 
         testCase "coordinate sources lower to Float64 coordinate image streams" <| fun _ ->
             let write =
@@ -236,9 +222,9 @@ let generatorSuite =
                 graph [ coord; write ] [ edge id "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains (codeFor "x" "CoordinateX") "|> coordinateX<float> 12u 13u 4u" "CoordinateX should generate a coordinate source."
-            Expect.stringContains (codeFor "y" "CoordinateY") "|> coordinateY<float> 12u 13u 4u" "CoordinateY should generate a coordinate source."
-            Expect.stringContains (codeFor "z" "CoordinateZ") "|> coordinateZ<float> 12u 13u 4u" "CoordinateZ should generate a coordinate source."
+            Expect.stringContains (codeFor "x" "CoordinateX") "|> coordinateX<float32> 12u 13u 4u" "CoordinateX should generate a coordinate source."
+            Expect.stringContains (codeFor "y" "CoordinateY") "|> coordinateY<float32> 12u 13u 4u" "CoordinateY should generate a coordinate source."
+            Expect.stringContains (codeFor "z" "CoordinateZ") "|> coordinateZ<float32> 12u 13u 4u" "CoordinateZ should generate a coordinate source."
 
         testCase "bias model reducer can feed correction stage" <| fun _ ->
             let sample =
@@ -479,7 +465,7 @@ let generatorSuite =
 
             Expect.stringContains code "|> readVolume<float32> (volumeFilePath \"sections.tif\" \".tiff\")" "The source should be Float32."
             Expect.stringContains code ">=> serialEstTrans 4 \"dogAffine\" 1.6 0.1" "SerialEstTrans should use the connected image type."
-            Expect.stringContains code ">=> serialApplyTrans 0.0 None" "SerialApplyTrans should use the connected image type."
+            Expect.stringContains code ">=> serialApplyTrans 0.0f None" "SerialApplyTrans should use the connected image type."
             Expect.isFalse (code.Contains("serialEstTrans<float>")) "Stale Float64 serial parameters must not leak into generated code."
 
         testCase "noise add-stage boxes lower to streaming filters" <| fun _ ->
@@ -493,23 +479,20 @@ let generatorSuite =
             let normal = node "normal" "AddNormalNoise" [ p "type" "Float32" false; p "mean" "1.0" false; p "std" "0.25" false ]
             let salt = node "salt" "AddSaltAndPepperNoise" [ p "type" "Float32" false; p "probability" "0.01" false ]
             let shot = node "poisson" "AddPoissonNoise" [ p "type" "Float32" false; p "lambda" "2.0" false ]
-            let speckle = node "speckle" "AddSpeckleNoise" [ p "type" "Float32" false; p "std" "0.5" false ]
             let write = node "write" "Write" [ p "output" "noise" false; p "suffix" ".tiff" false ]
 
             let code =
                 graph
-                    [ read; normal; salt; shot; speckle; write ]
+                    [ read; normal; salt; shot; write ]
                     [ edge "read" "output" 0 "normal" "input" 0
                       edge "normal" "output" 0 "salt" "input" 0
                       edge "salt" "output" 0 "poisson" "input" 0
-                      edge "poisson" "output" 0 "speckle" "input" 0
-                      edge "speckle" "output" 0 "write" "input" 0 ]
+                      edge "poisson" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code ">=> addNormalNoise 1.0 0.25" "AddNormalNoise should lower with mean and std."
             Expect.stringContains code ">=> addSaltAndPepperNoise 0.01 None None" "AddSaltAndPepperNoise should lower with probability and default pepper/salt values."
             Expect.stringContains code ">=> addPoissonNoise 2.0" "AddPoissonNoise should lower with lambda."
-            Expect.stringContains code ">=> addSpeckleNoise 0.5" "AddSpeckleNoise should lower with std."
 
         testCase "slice read and chunk write boxes lower to chunk DSL functions" <| fun _ ->
             let read =
@@ -533,7 +516,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code "|> read<uint8> \"input\" \".mha\"" "Read should generate the Chunk slice reader."
-            Expect.stringContains code ">=> writeChunks \"chunks-out\" \".mha\" 12u 13u 14u" "WriteChunks should generate the chunk writer wrapper."
+            Expect.stringContains code ">=> writeChunks \"chunks-out\" \".mha\" 12 13 14" "WriteChunks should generate the chunk writer wrapper."
 
             let expand =
                 node "expand" "Expand" []
@@ -667,12 +650,12 @@ let generatorSuite =
                 graph
                     [ info; read; write ]
                     [ edge "read" "output" 0 "write" "input" 0
-                      edge "info" "reducerOutput" 2 "write" "parameterInput" 3 ]
+                      edge "info" "reducerOutput" 3 "write" "parameterInput" 3 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "let ChunkInfo0 = getZarrInfo \"input.zarr\" 0 1" "GetZarrInfo should generate a metadata binding."
+            Expect.stringContains code "let ImageInfo0 = getZarrInfo \"input.zarr\" 0 1" "GetZarrInfo should generate a metadata binding."
             Expect.stringContains code "|> readZarrThick<uint16> 0u System.UInt32.MaxValue 8u \"input.zarr\" 0 1 2 3 4" "Read with OME-Zarr format should generate the thick Zarr reader."
-            Expect.stringContains code ">=> writeZarrThick \"output.zarr\" ChunkInfo0.topLeftInfo.componentType 32u 16u 17u 8u 0.5 0.5 2.0 2" "Write with OME-Zarr target should accept linked Zarr metadata."
+            Expect.stringContains code ">=> writeZarrThick \"output.zarr\" ImageInfo0.componentType 32u 16u 17u 8u 0.5 0.5 2.0 2" "Write with OME-Zarr target should accept linked Zarr metadata."
             Expect.stringContains code "|> sink" "Terminal Zarr Write should be sunk."
 
         testCase "nexus boxes lower to nexus DSL functions" <| fun _ ->
@@ -715,12 +698,12 @@ let generatorSuite =
                 graph
                     [ info; read; write ]
                     [ edge "read" "output" 0 "write" "input" 0
-                      edge "info" "reducerOutput" 9 "write" "parameterInput" 4 ]
+                      edge "info" "reducerOutput" 11 "write" "parameterInput" 4 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "let ChunkInfo0 = getNexusInfo \"scan.h5\" \"/entry/data/data\" 0 1 2" "GetNexusInfo should generate a metadata binding."
+            Expect.stringContains code "let ImageInfo0 = getNexusInfo \"scan.h5\" \"/entry/data/data\" 0 1 2" "GetNexusInfo should generate a metadata binding."
             Expect.stringContains code "|> readNexusSlab<uint16> \"scan.h5\" \"/entry/data/data\" 0 1 2" "Read with NeXus/HDF5 format should generate the NeXus slab reader."
-            Expect.stringContains code ">=> writeZarrThick \"output.zarr\" \"converted\" ChunkInfo0.size[2] 16u 17u 8u 1.0 1.0 1.0 0" "Write with OME-Zarr target should accept linked NeXus metadata."
+            Expect.stringContains code ">=> writeZarrThick \"output.zarr\" \"converted\" ImageInfo0.size[2] 16u 17u 8u 1.0 1.0 1.0 0" "Write with OME-Zarr target should accept linked NeXus metadata."
 
         testCase "write nexus target lowers to writeNexus" <| fun _ ->
             let read =
@@ -832,7 +815,7 @@ let generatorSuite =
                       edge "crop" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> createPadding<uint8> 1u 2u 3u 4u 5u 6u 7.0" "CreatePadding should generate a typed six-side padding stage."
+            Expect.stringContains code ">=> pad<uint8> 1u 2u 3u 4u 5u 6u 7uy" "CreatePadding should generate a typed six-side padding stage."
             Expect.stringContains code ">=> crop<uint8> 1u 1u 2u 2u 3u 3u" "Crop should generate a typed six-side crop stage."
 
         testCase "marchingCubes and writeMesh boxes lower to streaming mesh DSL functions" <| fun _ ->
@@ -1382,9 +1365,9 @@ let generatorSuite =
                       edge "expand" "reducerOutput" 6 "print" "parameterInput" 2 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "let StackInfo0 = getStackInfo String0 \".tiff\"" "Read metadata should wrap getStackInfo."
-            Expect.stringContains code "let Expand0 = StackInfo0" "Expand should alias the read StackInfo value."
-            Expect.stringContains code "printfn $\"{Expand0.size[0]} {Expand0.size[2]}\"" "Expanded fields should connect naturally to print."
+            Expect.stringContains code "let ImageInfo0 = getImageInfo String0 \".tiff\"" "Read metadata should wrap getImageInfo."
+            Expect.stringContains code "let Expand0 = ImageInfo0" "Expand should alias the read ImageInfo value."
+            Expect.stringContains code "printfn $\"{Expand0.numberOfComponents} {Expand0.chunks[0]}\"" "Expanded fields should connect naturally to print."
 
         testCase "write stack info output runs getStackInfo after draining write" <| fun _ ->
             let read =
@@ -1416,12 +1399,12 @@ let generatorSuite =
                       edge "expand" "reducerOutput" 6 "print" "parameterInput" 2 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "let StackInfo0 =" "The write output should bind a post-write StackInfo value."
+            Expect.stringContains code "let ImageInfo0 =" "The write output should bind a post-write ImageInfo value."
             Expect.stringContains code ">=> write \"output\" \".tiff\"" "The write stage should still write the stream."
             Expect.stringContains code "|> sink" "The write stream should be consumed before StackInfo is read."
-            Expect.stringContains code "getStackInfo \"output\" \".tiff\"" "The output stack info should be inspected after writing."
-            Expect.stringContains code "let Expand0 = StackInfo0" "Expand should alias the upstream StackInfo value."
-            Expect.stringContains code "printfn $\"{Expand0.size[0]} {Expand0.size[2]}\"" "Expanded fields should connect naturally to print."
+            Expect.stringContains code "getImageInfo \"output\" \".tiff\"" "The output stack info should be inspected after writing."
+            Expect.stringContains code "let Expand0 = ImageInfo0" "Expand should alias the upstream ImageInfo value."
+            Expect.stringContains code "printfn $\"{Expand0.numberOfComponents} {Expand0.chunks[0]}\"" "Expanded fields should connect naturally to print."
 
         testCase "direct write stack info output prints the concrete record binding" <| fun _ ->
             let read =
@@ -1458,8 +1441,8 @@ let generatorSuite =
                       edge "write" "reducerOutput" 0 "print" "parameterInput" 1 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "let StackInfo0 =" "The direct write metadata output should receive a StackInfo binding."
-            Expect.stringContains code "printfn $\"After: {StackInfo0}\"" "The print placeholder should map to the concrete StackInfo binding."
+            Expect.stringContains code "let ImageInfo0 =" "The direct write metadata output should receive an ImageInfo binding."
+            Expect.stringContains code "printfn $\"After: {ImageInfo0}\"" "The print placeholder should map to the concrete ImageInfo binding."
             Expect.isFalse (code.Contains("After: {StackInfo}\"")) "The old literal placeholder should not leak into generated F#."
 
         testCase "getChunkInfo binds chunk layout fields for scalar outputs" <| fun _ ->
@@ -1539,7 +1522,7 @@ let generatorSuite =
                       edge "convolve" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> convolve (kernelImage) (Some ImageFunctions.Same) (Some ImageFunctions.ZeroFluxNeumannPad) (Some 8u)" "Convolve should call the StackProcessing convolve stage."
+            Expect.stringContains code ">=> convolveFixedKernel<float> (kernelImage)" "Convolve should call the StackProcessing convolve stage."
 
         testCase "print format unescapes newline and maps linked names" <| fun _ ->
             let stats =
@@ -1677,7 +1660,7 @@ let generatorSuite =
 
             Expect.equal (code.Split("|> readVolume<float32>").Length - 1) 1 "The shared readVolume source should be generated once."
             Expect.stringContains code ">=>> (identity" "The direct branch should use the public identity stage in shared fan-out."
-            Expect.stringContains code "chunkSerialPolynomialBiasCorrect<float32> 2" "The corrected branch should include the Chunk serial bias correction stage."
+            Expect.stringContains code "serialPolynomialBiasCorrect 2" "The corrected branch should include the serial bias correction stage."
             Expect.stringContains code ">>=> subPair" "The two branches should be combined by the pair operation."
 
         testCase "unary image function lowers selected function to stage" <| fun _ ->
@@ -1752,19 +1735,17 @@ let generatorSuite =
 
             let code =
                 graph
-                    [ read; clamp; median; bilateral; smooth; edgeFilter; write ]
+                    [ read; clamp; median; smooth; edgeFilter; write ]
                     [ edge "read" "output" 0 "clamp" "input" 0
                       edge "clamp" "output" 0 "median" "input" 0
-                      edge "median" "output" 0 "bilateral" "input" 0
-                      edge "bilateral" "output" 0 "smooth" "input" 0
+                      edge "median" "output" 0 "smooth" "input" 0
                       edge "smooth" "output" 0 "edge" "input" 0
                       edge "edge" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code ">=> clamp 0.0 1.0" "Clamp should lower with type and bounds."
-            Expect.stringContains code ">=> smoothWMedian<float> 1u (Some 3u)" "smoothWMedian should lower with radius and window size."
-            Expect.stringContains code ">=> smoothWBilateral<float> 2.0 10.0 (Some 5u)" "smoothWBilateral should lower with sigmas and window size."
-            Expect.stringContains code ">=> smoothWGauss 1.0 None None None" "smoothWGauss should lower with explicit options."
+            Expect.stringContains code ">=> medianFloat32 (int (1u))" "smoothWMedian should lower with radius."
+            Expect.stringContains code ">=> gaussianFilter 1.0 None" "smoothWGauss should lower to the Gaussian filter stage."
             Expect.stringContains code ">=> gradientMagnitudeSquared 1.0 (Some 5u)" "Gradient magnitude squared should lower with its window size."
 
         testCase "sum projection lowers to a Float64 image reducer" <| fun _ ->
@@ -1795,7 +1776,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code ">=> sumProjection \"Log1pAbs\"" "SumProjection should lower with input pixel type and pre-sum transform."
-            Expect.stringContains code ">=> show (showImageWithLabels \"Greys\" \"Projection\" \"x\" \"y\")" "The projection output should be connectable to showImage with chart options."
+            Expect.stringContains code ">=> show (showChunkWithLabels \"Greys\" \"Projection\" \"x\" \"y\")" "The projection output should be connectable to showImage with chart options."
 
         testCase "comparison boxes lower to pair stages" <| fun _ ->
             let left =
@@ -2048,7 +2029,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains polarCode ">=> polarToComplex" "ComplexPolar should lower to polarToComplex."
-            Expect.stringContains polarCode ">=> Re" "ComplexRe should lower to Re."
+            Expect.stringContains polarCode ">=> real" "ComplexRe should lower to real component extraction."
 
             let imCode =
                 graph
@@ -2062,7 +2043,7 @@ let generatorSuite =
                       edge "im" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains imCode ">=> Im" "ComplexIm should lower to Im."
+            Expect.stringContains imCode ">=> imag" "ComplexIm should lower to imaginary component extraction."
 
             let argCode =
                 graph
@@ -2076,7 +2057,7 @@ let generatorSuite =
                       edge "arg" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains argCode ">=> arg" "ComplexArg should lower to arg."
+            Expect.stringContains argCode ">=> argument" "ComplexArg should lower to argument extraction."
 
         testCase "fourier boxes lower to chunk-backed StackProcessing stages" <| fun _ ->
             let read =
@@ -2112,22 +2093,17 @@ let generatorSuite =
                       edge "inv" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> FFT<float> 8u 9u 2u" "FFT should lower with pixel type and chunk shape."
-            Expect.stringContains code ">=> shiftFFT 8u 9u 2u" "ShiftFFT should lower with chunk shape."
-            Expect.stringContains code ">=> invFFT 8u 9u 2u" "InvFFT should lower with chunk shape."
+            Expect.stringContains code ">=> fft" "FFT should lower to the StackProcessing FFT stage."
+            Expect.stringContains code ">=> fftShift3D" "FFT shift should lower to the StackProcessing shift stage."
+            Expect.stringContains code ">=> invFft" "InvFFT should lower to the StackProcessing inverse FFT stage."
 
         testCase "morphology and streaming label additions lower to StackProcessing stages" <| fun _ ->
             let read =
                 node "read" "Read"
                     [ p "availableMemory" "1024" false
-                      p "type" "Float64" false
+                      p "type" "UInt8" false
                       p "input" "input" false
                       p "suffix" ".tiff" false ]
-            let gray =
-                node "gray" "GrayscaleErode"
-                    [ p "type" "Float64" false
-                      p "radius" "2" false
-                      p "windowSize" "5" false ]
             let contour =
                 node "contour" "BinaryContour"
                     [ p "fullyConnected" "true" false
@@ -2142,13 +2118,13 @@ let generatorSuite =
                       p "connectivity" "Six" false ]
             let code =
                 graph
-                    [ read; gray; contour; removeSmall; fillSmall ]
-                    [ edge "read" "output" 0 "gray" "input" 0
-                      edge "gray" "output" 0 "contour" "input" 0 ]
+                    [ read; contour; removeSmall; fillSmall ]
+                    [ edge "read" "output" 0 "contour" "input" 0
+                      edge "contour" "output" 0 "removeSmall" "input" 0
+                      edge "removeSmall" "output" 0 "fillSmall" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> grayscaleErode<float> 2u (Some 5u)" "Grayscale morphology should lower with type, radius, and window size."
-            Expect.stringContains code ">=> chunkBinaryContourZonohedralParallel true 3" "Binary contour should lower to the Chunk zonohedral contour stage."
+            Expect.stringContains code ">=> binaryContourWindowed true 3" "Binary contour should lower to the public contour stage."
             Expect.stringContains code ">=> removeSmallObjects 11UL ObjectConnectivity.TwentySix" "removeSmallObjects should lower with maximum volume and connectivity."
             Expect.stringContains code ">=> fillSmallHoles 13UL ObjectConnectivity.Six None None" "fillSmallHoles should lower with maximum volume, connectivity, and binary convention."
 
@@ -2169,7 +2145,7 @@ let generatorSuite =
                     [ edge "read" "output" 0 "dilate" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> dilateZonohedral 3u None" "Zonohedral binary dilation should lower with radius and optional window size."
+            Expect.stringContains code ">=> binaryDilate 3u" "Zonohedral binary dilation should lower with radius."
 
         testCase "zonohedral erosion opening and closing lower to StackProcessing stages" <| fun _ ->
             let read =
@@ -2198,9 +2174,9 @@ let generatorSuite =
                       edge "opening" "output" 0 "closing" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> erodeZonohedral 2u None" "Zonohedral binary erosion should lower with radius and optional window size."
-            Expect.stringContains code ">=> openingZonohedral 2u None" "Zonohedral binary opening should lower with radius and optional window size."
-            Expect.stringContains code ">=> closingZonohedral 2u None" "Zonohedral binary closing should lower with radius and optional window size."
+            Expect.stringContains code ">=> binaryErode 2u" "Zonohedral binary erosion should lower with radius."
+            Expect.stringContains code ">=> binaryOpening 2u" "Zonohedral binary opening should lower with radius."
+            Expect.stringContains code ">=> binaryClosing 2u" "Zonohedral binary closing should lower with radius."
 
         testCase "connected components lower to direct Chunk label slices" <| fun _ ->
             let read =
@@ -2338,7 +2314,7 @@ let generatorSuite =
                       edge "read" "output" 0 "equalize" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code "|> estimateHistogram<uint8> 12u \"input\" \".tiff\" 4u \"DKWAndHoldout\" 0.95" "EstimateHistogram should lower to the typed random-sampling source."
+            Expect.stringContains code "|> histogramEstimate<uint8> 12u \"input\" \".tiff\" (Some \"DKWAndHoldout\") (Some 0.95) None" "EstimateHistogram should lower to the adaptive typed histogram estimate source."
             Expect.stringContains code "let Histogram0 =" "Linked estimate outputs should be bound once."
             Expect.stringContains code ">=> histogramEqualization Histogram0.Histogram" "The map output should feed histogram-based image stages."
             Expect.stringContains code "n={Histogram0.Samples}, eps={Histogram0.CdfHalfWidth}" "Diagnostics should be addressable as scalar-like outputs."
@@ -2366,7 +2342,7 @@ let generatorSuite =
                       edge "histogram" "reducerOutput" 0 "writeHistogram" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> imHistogram ()" "ImHistogramData should generate the image histogram reducer."
+            Expect.stringContains code ">=> imageHistogram ()" "ImHistogramData should generate the image histogram reducer."
             Expect.stringContains code ">=> histogramCounts >=> writeCSVHistogram \"histogram\"" "WriteCSV should unwrap histogram counts before the generic histogram CSV writer."
             Expect.stringContains code "|> sink" "Terminal histogram WriteCSV should be a sink."
 
@@ -2449,7 +2425,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code "let Histogram0 =" "Linked histogram data should be bound before threshold estimation."
-            Expect.stringContains code "let Float640 = scalarPlan [ Histogram0 ] >=> otsuThreshold () |> drain" "Otsu threshold estimation should be a scalar binding through the stage form."
+            Expect.stringContains code "let Float640 = otsuThresholdFromHistogram Histogram0" "Otsu threshold estimation should use the direct histogram helper."
             Expect.stringContains code ">=> threshold Float640" "The scalar threshold should feed the standard threshold stage."
 
         testCase "histogram equalization consumes linked histogram data" <| fun _ ->
@@ -2560,5 +2536,5 @@ let generatorSuite =
                     [ edge "read" "output" 0 "finiteDiff" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> finiteDiff 2u 1u" "finiteDiff should pass direction first and derivative order second."
+            Expect.stringContains code ">=> finiteDiffZ 1u" "finiteDiff should lower to the direction-specific derivative stage."
     ]

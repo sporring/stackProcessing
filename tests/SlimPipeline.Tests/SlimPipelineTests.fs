@@ -128,8 +128,8 @@ let windowSuite =
                 [ ([-1; 10; 20], (1u, 1u), 1u)
                   ([10; 20; 30], (1u, 1u), 1u)
                   ([20; 30; 3], (1u, 1u), 1u)
-                  ([30; 3], (1u, 0u), 1u) ]
-                "Window should own padding while preserving the existing partial-tail contract."
+                  ([30; 3], (1u, 0u), 2u) ]
+                "Window should own padding and release all remaining tail items when it emits nothing."
 
         testCase "preserves strided final remainder windows" <| fun _ ->
             let zeroMaker i _ = i
@@ -141,8 +141,8 @@ let windowSuite =
             Expect.equal actual
                 [ ([1; 2; 3], (0u, 2u), 2u)
                   ([3; 4; 5], (0u, 2u), 2u)
-                  ([5], (0u, 1u), 2u) ]
-                "The final strided window should keep the previous partial-tail behavior."
+                  ([5], (0u, 1u), 1u) ]
+                "The final strided window should release the actual remaining tail items."
 
         testCase "rejects zero window size and zero stride" <| fun _ ->
             Expect.throws (fun () -> Stage.window "window" 0u 0u (fun _ x -> x) 1u |> ignore) "Window size must be positive."

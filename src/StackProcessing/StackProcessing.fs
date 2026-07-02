@@ -578,6 +578,9 @@ let private otsuThresholdFromInput name input =
 
     otsuThresholdFromOrdered ordered
 
+let otsuThresholdFromHistogram histogram : float =
+    otsuThresholdFromInput "otsuThresholdFromHistogram" histogram
+
 let otsuThreshold () : Stage<'H, float> =
     SlimPipeline.Stage.liftUnary
         "otsuThreshold"

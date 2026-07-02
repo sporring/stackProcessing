@@ -796,8 +796,6 @@ module BuiltInCatalog =
 
         makeGenericPoissonNoise()
 
-        makeGenericSpeckleNoise()
-
         makeGenericCreateByEuler2DTransform()
 
         { Id = "ComputeStats"
@@ -1300,8 +1298,6 @@ module BuiltInCatalog =
 
         makeGenericAddPoissonNoise()
 
-        makeGenericAddSpeckleNoise()
-
         makePairOperation
             "ImageOpImage"
             "I op J"
@@ -1428,7 +1424,7 @@ module BuiltInCatalog =
           Aliases = [ "vector"; "components"; "compose"; "toVectorImage"; "field" ]
           Inputs = [ makePort "I: Float64" imageFloat64; makePort "J: Float64" imageFloat64 ]
           Outputs = [ makePort "Vector Float64" vectorImageFloat64 ]
-          Parameters = [] }
+          Parameters = [ makeParameter "type" "Type" "Float64" BasicType.String ] }
 
         { Id = "VectorElement"
           DisplayName = "vectorElement"
@@ -1482,7 +1478,7 @@ module BuiltInCatalog =
           Aliases = [ "vector"; "append"; "component"; "compose"; "field" ]
           Inputs = [ makePort "Vector Float64" vectorImageFloat64; makePort "Float64" imageFloat64 ]
           Outputs = [ makePort "Vector Float64" vectorImageFloat64 ]
-          Parameters = [] }
+          Parameters = [ makeParameter "type" "Type" "Float64" BasicType.String ] }
 
         { Id = "VectorMapElements"
           DisplayName = "mapVectorElements"
@@ -1609,8 +1605,8 @@ module BuiltInCatalog =
           Summary = "Apply a Gaussian smoothing filter."
           Description = gaussianDescription
           Aliases = [ "gaussian"; "smooth"; "blur"; "filter" ]
-          Inputs = [ makePort "Float64" imageFloat64 ]
-          Outputs = [ makePort "Float64" imageFloat64 ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
               [ makeParameter "sigma" "Sigma" "1.0" (BasicType.Numeric Float64)
                 makeParameter "outputRegionMode" "Output region" "None" BasicType.String
@@ -1626,7 +1622,7 @@ module BuiltInCatalog =
           Inputs = [ makePort "Image" imageAny ]
           Outputs = [ makePort "Image" imageAny ]
           Parameters =
-              [ makeParameter "kernel" "Kernel" "Image<float>([3u; 3u; 3u])" BasicType.String
+              [ makeParameter "kernel" "Kernel" "Array3D.zeroCreate<float32> 1 1 1" BasicType.String
                 makeParameter "outputRegionMode" "Output region" "None" BasicType.String
                 makeParameter "boundaryCondition" "Boundary" "None" BasicType.String
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
@@ -1649,10 +1645,10 @@ module BuiltInCatalog =
           Summary = "Limit image intensities to a lower and upper bound."
           Description = intensityDescription
           Aliases = [ "intensity"; "clip"; "limit"; "range"; "minimum"; "maximum" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "lower" "Lower" "0.0" (BasicType.Numeric Float64)
                 makeParameter "upper" "Upper" "1.0" (BasicType.Numeric Float64) ] }
 
@@ -1662,10 +1658,10 @@ module BuiltInCatalog =
           Summary = "Apply (input + shift) * scale to image intensities."
           Description = shiftScaleDescription
           Aliases = [ "intensity"; "shift"; "scale"; "offset"; "gain" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "shift" "Shift" "0.0" (BasicType.Numeric Float64)
                 makeParameter "scale" "Scale" "1.0" (BasicType.Numeric Float64) ] }
 
@@ -1690,10 +1686,10 @@ module BuiltInCatalog =
           Summary = "Equalize intensities from a 3D histogram estimate."
           Description = histogramEqualizationDescription
           Aliases = [ "intensity"; "histogram"; "equalize"; "equalization"; "contrast"; "cdf"; "3d" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "histogram" "Histogram" "" BasicType.Map ] }
 
         { Id = "CreatePadding"
@@ -1737,10 +1733,10 @@ module BuiltInCatalog =
           Summary = "Apply a local median denoising filter."
           Description = localDenoiseDescription
           Aliases = [ "denoise"; "median"; "salt"; "pepper"; "filter" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "radius" "Radius" "1" (BasicType.Numeric UInt32)
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
 
@@ -1764,10 +1760,10 @@ module BuiltInCatalog =
           Summary = "Compute local squared gradient magnitude."
           Description = edgeDescription
           Aliases = [ "edge"; "gradient"; "magnitude"; "squared"; "derivative"; "filter" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
 
         { Id = "SobelEdge"
@@ -1776,10 +1772,10 @@ module BuiltInCatalog =
           Summary = "Compute a Sobel edge response."
           Description = edgeDescription
           Aliases = [ "edge"; "sobel"; "gradient"; "filter" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
 
         { Id = "Laplacian"
@@ -1788,10 +1784,10 @@ module BuiltInCatalog =
           Summary = "Compute a local Laplacian response."
           Description = edgeDescription
           Aliases = [ "edge"; "laplacian"; "second"; "derivative"; "filter" ]
-          Inputs = [ makePort "Number" imageAny ]
-          Outputs = [ makePort "Number" imageAny ]
+          Inputs = [ makePort "Float32" imageFloat32 ]
+          Outputs = [ makePort "Float32" imageFloat32 ]
           Parameters =
-              [ makeParameter "type" "Type" "Float64" BasicType.String
+              [ makeParameter "type" "Type" "Float32" BasicType.String
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
 
         { Id = "ImageComparison"
@@ -2384,6 +2380,21 @@ module BuiltInCatalog =
                 makeParameter "background" "Background" "0.0f" (BasicType.Numeric Float32) ] }
 
         makeGenericCast() ]
+      |> List.filter (fun definition ->
+          not (
+              Set.contains definition.Id
+                  (set [
+                      "SmoothWBilateral"
+                      "GrayscaleErode"
+                      "GrayscaleDilate"
+                      "GrayscaleOpening"
+                      "GrayscaleClosing"
+                      "LabelContour"
+                      "ChangeLabel"
+                      "WriteChunks"
+                  ])
+          )
+      )
 
   let functions =
       orderedFunctions

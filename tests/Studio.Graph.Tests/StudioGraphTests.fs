@@ -74,14 +74,15 @@ let catalogSuite =
     testList "Studio.Graph catalog" [
         testCase "catalog exposes expected generic functions" <| fun _ ->
             let ids = BuiltInCatalog.orderedFunctions |> List.map _.Id
-            Expect.containsAll ids ["Scalar"; "FileDirectory"; "Read"; "ReadRandom"; "EstimateHistogram"; "ReadRange"; "ReadPointSet"; "Zero"; "CoordinateX"; "CoordinateY"; "CoordinateZ"; "NormalNoise"; "SaltAndPepperNoise"; "PoissonNoise"; "Write"; "WriteChunks"; "WriteMesh"; "WritePointSet"; "WriteMatrix"; "Expand"; "GetChunkInfo"; "GetZarrInfo"; "GetNexusInfo"; "Resize"; "Resample"; "CreatePadding"; "Crop"; "MarchingCubes"; "ObjectSurfaceArea"; "DogKeypoints"; "SiftKeypoints"; "LogBlobKeypoints"; "HessianKeypoints"; "Forstner3DKeypoints"; "PhaseCongruencyKeypoints"; "PointPairDistances"; "AffineRegistrationMatrix"; "AffineRegistrationInverseMatrix"; "StreamConnectedObjects"; "ObjectSizes"; "Stats"; "PaintObjects"; "PaintObjectsCropped"; "ImageOpImage"; "ComputeStats"; "FitBiasModel"; "FitBiasModelMasked"; "CorrectBias"; "CorrectBiasMasked"; "SerialPolynomialBiasCorrect"; "SerialEstTrans"; "SerialApplyTrans"; "SerialEstBoundingBox"; "ObjectVolume"; "Quantiles"; "Chart"; "SumProjection"; "ImHistogram"; "ImHistogramData"; "Histogram"] "Important Studio functions should be in the palette catalog."
+            Expect.containsAll ids ["Scalar"; "FileDirectory"; "Read"; "ReadRandom"; "EstimateHistogram"; "ReadRange"; "ReadPointSet"; "Zero"; "CoordinateX"; "CoordinateY"; "CoordinateZ"; "NormalNoise"; "SaltAndPepperNoise"; "PoissonNoise"; "Write"; "WriteMesh"; "WritePointSet"; "WriteMatrix"; "Expand"; "GetChunkInfo"; "GetZarrInfo"; "GetNexusInfo"; "Resize"; "Resample"; "CreatePadding"; "Crop"; "MarchingCubes"; "ObjectSurfaceArea"; "DogKeypoints"; "SiftKeypoints"; "LogBlobKeypoints"; "HessianKeypoints"; "Forstner3DKeypoints"; "PhaseCongruencyKeypoints"; "PointPairDistances"; "AffineRegistrationMatrix"; "AffineRegistrationInverseMatrix"; "StreamConnectedObjects"; "ObjectSizes"; "Stats"; "PaintObjects"; "PaintObjectsCropped"; "ImageOpImage"; "ComputeStats"; "FitBiasModel"; "FitBiasModelMasked"; "CorrectBias"; "CorrectBiasMasked"; "SerialPolynomialBiasCorrect"; "SerialEstTrans"; "SerialApplyTrans"; "SerialEstBoundingBox"; "ObjectVolume"; "Quantiles"; "Chart"; "SumProjection"; "ImHistogram"; "ImHistogramData"; "Histogram"] "Important Studio functions should be in the palette catalog."
             Expect.isFalse (ids |> List.contains "WriteVolume") "Volume-file writing should be selected from the combined Write box."
             Expect.isFalse (ids |> List.contains "WriteZarr") "Zarr writing should be selected from the combined Write box."
             Expect.isFalse (ids |> List.contains "WriteNexus") "NeXus writing should be selected from the combined Write box."
             Expect.isFalse (ids |> List.contains "GetStackInfo") "Stack info should come from read/write boxes in Studio."
             Expect.isFalse (ids |> List.contains "WriteThrough") "writeThrough is a DSL/internal primitive and should stay hidden from Studio."
-            Expect.equal (BuiltInCatalog.find "WriteChunks").Outputs.[0].Type (PortType.Custom "ChunkInfo") "writeChunks should expose ChunkInfo for downstream print/expand branches."
-            Expect.containsAll ids ["AddNormalNoise"; "AddSaltAndPepperNoise"; "AddPoissonNoise"; "AddSpeckleNoise"] "Noise add-stage boxes should be available in Studio."
+            Expect.isFalse (ids |> List.contains "WriteChunks") "writeChunks is retired from the user-facing Studio surface."
+            Expect.containsAll ids ["AddNormalNoise"; "AddSaltAndPepperNoise"; "AddPoissonNoise"] "Noise add-stage boxes should be available in Studio."
+            Expect.isFalse (ids |> List.contains "AddSpeckleNoise") "Speckle noise is retired until it has a current Chunk DSL implementation."
             Expect.equal (BuiltInCatalog.find "CoordinateX").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateX should expose its fixed Float64 image output."
             Expect.equal (BuiltInCatalog.find "CoordinateY").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateY should expose its fixed Float64 image output."
             Expect.equal (BuiltInCatalog.find "CoordinateZ").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateZ should expose its fixed Float64 image output."
@@ -97,7 +98,7 @@ let catalogSuite =
             Expect.isFalse (ids |> List.contains "MomentsThreshold") "whole-image-style momentsThreshold should not be exposed as an LMIP Studio box."
             Expect.isFalse (ids |> List.contains "SampledOtsuThreshold") "sampledOtsuThreshold hides the histogram-to-threshold step and should not be exposed."
             Expect.isFalse (ids |> List.contains "SampledMomentsThreshold") "sampledMomentsThreshold hides the histogram-to-threshold step and should not be exposed."
-            Expect.containsAll ids ["Clamp"; "ShiftScale"; "IntensityStretch"; "HistogramEqualization"; "SmoothWMedian"; "SmoothWBilateral"; "GradientMagnitudeSquared"; "SobelEdge"; "Laplacian"; "ImageComparison"; "MaskLogic"; "MaskNot"] "The high-value SimpleITK filter families should be available in Studio."
+            Expect.containsAll ids ["Clamp"; "ShiftScale"; "IntensityStretch"; "HistogramEqualization"; "SmoothWMedian"; "GradientMagnitudeSquared"; "SobelEdge"; "Laplacian"; "ImageComparison"; "MaskLogic"; "MaskNot"] "The high-value filter families should be available in Studio."
             Expect.isFalse (ids |> List.contains "Mask") "mask is intentionally not exposed; use binary arithmetic/logical stages directly."
 
         testCase "read source boxes default to Float32 image streams" <| fun _ ->
@@ -136,8 +137,11 @@ let catalogSuite =
             Expect.isFalse (ids |> List.contains "Normalize") "normalize is intentionally not exposed as a streaming Studio box; use computeStats plus shiftScale."
             Expect.isFalse (ids |> List.contains "RescaleIntensity") "rescaleIntensity is intentionally not exposed as a streaming Studio box; use sampled statistics or quantiles plus intensityStretch."
             Expect.isFalse (ids |> List.contains "InvertIntensity") "invertIntensity requires a known maximum; use estimated statistics plus shiftScale."
-            Expect.containsAll ids ["GrayscaleErode"; "GrayscaleDilate"; "GrayscaleOpening"; "GrayscaleClosing"; "WhiteTopHat"; "BlackTopHat"; "MorphologicalGradient"] "Grayscale morphology filters should be available in Studio."
-            Expect.containsAll ids ["DilateZonohedral"; "ErodeZonohedral"; "OpeningZonohedral"; "ClosingZonohedral"; "BinaryContour"; "BinaryMedian"; "RemoveSmallObjects"; "FillSmallHoles"; "LabelContour"; "ChangeLabel"] "Extra binary morphology and label analysis filters should be available in Studio."
+            Expect.containsAll ids ["WhiteTopHat"; "BlackTopHat"; "MorphologicalGradient"] "Binary top-hat and gradient filters should be available in Studio."
+            Expect.containsAll ids ["DilateZonohedral"; "ErodeZonohedral"; "OpeningZonohedral"; "ClosingZonohedral"; "BinaryContour"; "BinaryMedian"; "RemoveSmallObjects"; "FillSmallHoles"] "Extra binary morphology filters should be available in Studio."
+            Expect.isFalse (ids |> List.contains "GrayscaleErode") "Grayscale morphology boxes are retired until they have current Chunk DSL implementations."
+            Expect.isFalse (ids |> List.contains "LabelContour") "Label contour is retired until it has a current Chunk DSL implementation."
+            Expect.isFalse (ids |> List.contains "ChangeLabel") "changeLabel is retired until it has a current Chunk DSL implementation."
             Expect.isFalse (ids |> List.contains "BinaryOpeningByReconstruction") "reconstruction filters are not exposed as LMIP Studio boxes because geodesic propagation is not bounded by a local z-window."
             Expect.isFalse (ids |> List.contains "BinaryClosingByReconstruction") "reconstruction filters are not exposed as LMIP Studio boxes because geodesic propagation is not bounded by a local z-window."
             Expect.isFalse (ids |> List.contains "BinaryReconstructionByDilation") "binary reconstruction by dilation is intentionally kept out of Studio's LMIP layer."

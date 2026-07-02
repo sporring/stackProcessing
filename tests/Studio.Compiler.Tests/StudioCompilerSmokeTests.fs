@@ -51,7 +51,7 @@ let private numericPortType portType =
 let private savedNodeFromDefinition caseId (definition: Function) =
     let overrides =
         match definition.Id with
-        | "Convolve" -> Map.ofList [ "kernel", "(Image<float>([1u; 1u]))" ]
+        | "Convolve" -> Map.ofList [ "kernel", "Array3D.zeroCreate<float32> 1 1 1" ]
         | "CreateByEuler2DTransform" ->
             Map.ofList
                 [ "width", "16"
@@ -90,7 +90,8 @@ let private imageSource caseId numericType =
 
 let rec private sourceFor caseId portType =
     match portType with
-    | PortType.Image NumericType.Complex ->
+    | PortType.Image NumericType.Complex
+    | PortType.Image NumericType.Complex64 ->
         let real = imageSource $"{caseId}_real" NumericType.Float64
         let imag = imageSource $"{caseId}_imag" NumericType.Float64
         let combine = node $"source_{caseId}_complex" "ComplexFromReIm" []
@@ -106,10 +107,15 @@ let rec private sourceFor caseId portType =
           Port = 0 }
     | PortType.Image numericType ->
         imageSource caseId (if numericType = NumericType.Number then NumericType.Float64 else numericType)
-    | PortType.Custom "VectorImageFloat64" ->
-        let x = imageSource $"{caseId}_x" NumericType.Float64
-        let y = imageSource $"{caseId}_y" NumericType.Float64
-        let combine = node $"source_{caseId}_vector" "ToVectorImage" []
+    | PortType.Custom "VectorImageFloat64"
+    | PortType.Custom "VectorImageFloat32" ->
+        let componentType =
+            match portType with
+            | PortType.Custom "VectorImageFloat32" -> NumericType.Float32
+            | _ -> NumericType.Float64
+        let x = imageSource $"{caseId}_x" componentType
+        let y = imageSource $"{caseId}_y" componentType
+        let combine = node $"source_{caseId}_vector" "ToVectorImage" [ p "type" (numericName componentType) false ]
 
         { Nodes = x.Nodes @ y.Nodes @ [ combine ]
           Edges =

@@ -240,7 +240,7 @@ module PipelineCodeGenerator =
         | "Int64" -> "int64"
         | "Float32" -> "float32"
         | "Float64" -> "float"
-        | "Complex64" | "ComplexFloat32" -> "Image.ComplexFloat32"
+        | "Complex64" | "ComplexFloat32" -> "float32"
         | "Complex" | "Complex128" | "ComplexFloat64" -> "System.Numerics.Complex"
         | _ -> suffix
 
@@ -275,10 +275,14 @@ module PipelineCodeGenerator =
     let private pairStageFunctionName (node: SavedNode) =
         match node.FunctionId with
         | "ImageOpImage" -> Some(imageOpImageFunctionName node)
-        | "ComplexFromReIm" -> Some "toComplex64"
-        | "ComplexPolar" -> Some "polarToComplex64"
-        | "ToVectorImage" -> Some "toVectorImage<float>"
-        | "AppendVectorElement" -> Some "appendVectorElement<float>"
+        | "ComplexFromReIm" -> Some "toComplex"
+        | "ComplexPolar" -> Some "polarToComplex"
+        | "ToVectorImage" ->
+            let pixelType = pixelTypeNameFromParameter "type" "Float64" node
+            Some $"toVectorImage<{pixelType}>"
+        | "AppendVectorElement" ->
+            let pixelType = pixelTypeNameFromParameter "type" "Float64" node
+            Some $"appendVectorElement<{pixelType}>"
         | "VectorDot" -> Some "vectorDot"
         | "VectorCross3D" -> Some "vectorCross3D"
         | "AffineRegistrationMatrix"
@@ -578,6 +582,8 @@ module PipelineCodeGenerator =
                                         match nodesById |> Map.tryFind edge.FromNode with
                                         | Some sourceNode when sourceNode.FunctionId = "Expand" ->
                                             imageInfoFieldExpression name edge.FromPort
+                                        | Some sourceNode when isImageInfoNode sourceNode ->
+                                            imageInfoFieldExpression name edge.FromPort
                                         | Some _ when edge.FromPort = 0 ->
                                             Some name
                                         | _ ->
@@ -689,7 +695,7 @@ module PipelineCodeGenerator =
                     |> Option.defaultValue { Value = savedParamValue "histogram" node; IsLinked = false }
 
                 if node.FunctionId = "OtsuThresholdFromHistogram" then
-                    $"scalarPlan [ {histogram.Value} ] >=> {functionName} () |> drain"
+                    $"otsuThresholdFromHistogram {histogram.Value}"
                 else
                     $"{functionName} {histogram.Value}"
             | _ ->
@@ -963,6 +969,13 @@ module PipelineCodeGenerator =
             printInputNameForNode node key index
 
         let interpolatedStringExpression (format: string) (inputs: (string * string * string) list) =
+            let trimmedFormat = format.Trim()
+            let format =
+                if String.IsNullOrWhiteSpace trimmedFormat || (List.isEmpty inputs && trimmedFormat = "{}") then
+                    ""
+                else
+                    format
+
             let byName =
                 inputs
                 |> List.collect (fun (key, name, expression) -> [ key, expression; name, expression ])
@@ -1038,6 +1051,7 @@ module PipelineCodeGenerator =
 
                 match byName |> Map.tryFind name with
                 | Some expression ->
+                    let expression = if String.IsNullOrWhiteSpace expression then "System.String.Empty" else expression
                     builder.Append("{").Append(expression).Append("}") |> ignore
                 | None -> invalidFormat $"'{name}' is not a linked Print input."
 
@@ -1131,14 +1145,6 @@ module PipelineCodeGenerator =
             let depth = parameterValue "depth"
             let lambda = parameterValue "lambda"
             $"|> zero<{pixelType}> {width} {height} {depth}{Environment.NewLine}>=> addPoissonNoise {lambda}" |> sourcePrefix availableMemory
-        | "SpeckleNoise" ->
-            let availableMemory = parameterValue "availableMemory"
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let width = parameterValue "width"
-            let height = parameterValue "height"
-            let depth = parameterValue "depth"
-            let std = parameterValue "std"
-            $"|> speckleNoise<{pixelType}> {width} {height} {depth} {std}" |> sourcePrefix availableMemory
         | "CreateByEuler2DTransform" ->
             let availableMemory = parameterValue "availableMemory"
             let pixelType = pixelTypeNameFromParameter "type" "UInt8" node
@@ -1202,10 +1208,22 @@ module PipelineCodeGenerator =
         | "EstimateHistogram" ->
             let availableMemory = parameterValue "availableMemory"
             let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let slices = parameterValue "slices"
+            let maxSlices = parameterValue "slices"
             let input = quotedParameter "input"
             let suffix = quotedParameter "suffix"
-            $"|> readRandom<{pixelType}> {slices} {input} {suffix}{Environment.NewLine}>=> imageHistogram ()" |> sourcePrefix availableMemory
+            let methodOption =
+                match savedParamValue "estimator" node with
+                | value when String.IsNullOrWhiteSpace value -> "None"
+                | value -> $"(Some {quote value})"
+            let confidenceOption =
+                match savedParamValue "confidence" node with
+                | value when String.IsNullOrWhiteSpace value -> "None"
+                | value -> $"(Some {float64Literal value})"
+            let targetErrorOption =
+                match savedParamValue "targetError" node with
+                | value when String.IsNullOrWhiteSpace value -> "None"
+                | value -> $"(Some {float64Literal value})"
+            $"|> histogramEstimate<{pixelType}> {maxSlices} {input} {suffix} {methodOption} {confidenceOption} {targetErrorOption}" |> sourcePrefix availableMemory
         | "ReadRange" ->
             let availableMemory = parameterValue "availableMemory"
             let pixelType = pixelTypeNameFromParameter "type" "Float32" node
@@ -1475,15 +1493,15 @@ module PipelineCodeGenerator =
         | "UnaryImageFunction" ->
             $">=> {unaryImageStageFunctionName node}"
         | "ComplexRe" ->
-            ">=> complex64Real"
+            ">=> real"
         | "ComplexIm" ->
-            ">=> complex64Imag"
+            ">=> imag"
         | "ComplexModulus" ->
-            ">=> complex64Modulus"
+            ">=> modulus"
         | "ComplexArg" ->
-            ">=> complex64Argument"
+            ">=> argument"
         | "ComplexConjugate" ->
-            ">=> complex64Conjugate"
+            ">=> conjugate"
         | "FFT" ->
             ">=> fft"
         | "InvFFT" ->
@@ -1525,9 +1543,9 @@ module PipelineCodeGenerator =
             let rhoRadius = parameterValueOrDefault "rhoRadius" "7"
             $">=> structureTensor {sigma} {radius} {rho} {rhoRadius}"
         | "SymmetricMatrixEigensystem" ->
-            ">=> symmetricMatrixEigensystem"
+            ">=> symmetricMatrixEigensystem ()"
         | "SymmetricMatrixEigenvalues" ->
-            ">=> symmetricMatrixEigenvalues"
+            ">=> symmetricMatrixEigenvalues ()"
         | "SymmetricMatrixEigenvector" ->
             let eigenIndex = parameterValueOrDefault "eigenIndex" "0"
             $">=> symmetricMatrixEigenvector {eigenIndex}"
@@ -1611,12 +1629,6 @@ module PipelineCodeGenerator =
             | "uint16" -> $">=> medianUInt16 {radius}"
             | "int" | "int32" -> $">=> medianInt32 {radius}"
             | _ -> $">=> medianFloat32 {radius}"
-        | "SmoothWBilateral" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let domainSigma = parameterValue "domainSigma"
-            let rangeSigma = parameterValue "rangeSigma"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> smoothWBilateral<{pixelType}> {domainSigma} {rangeSigma} {windowSize}"
         | "GradientMagnitudeSquared" ->
             let sigma = "1.0"
             let windowSize = parameterValue "windowSize" |> optionUInt
@@ -1627,26 +1639,6 @@ module PipelineCodeGenerator =
             let sigma = "1.0"
             let windowSize = parameterValue "windowSize" |> optionUInt
             $">=> laplacian {sigma} {windowSize}"
-        | "GrayscaleErode" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let radius = parameterValue "radius"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> grayscaleErode<{pixelType}> {radius} {windowSize}"
-        | "GrayscaleDilate" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let radius = parameterValue "radius"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> grayscaleDilate<{pixelType}> {radius} {windowSize}"
-        | "GrayscaleOpening" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let radius = parameterValue "radius"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> grayscaleOpening<{pixelType}> {radius} {windowSize}"
-        | "GrayscaleClosing" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
-            let radius = parameterValue "radius"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> grayscaleClosing<{pixelType}> {radius} {windowSize}"
         | "WhiteTopHat" ->
             let radius = parameterValue "radius"
             let windowSize = savedParamValue "windowSize" node
@@ -1699,16 +1691,6 @@ module PipelineCodeGenerator =
             let background = parameterValueOrDefault "background" "None" |> optionInt
             let foreground = parameterValueOrDefault "foreground" "None" |> optionInt
             $">=> fillSmallHoles {maximumVolume} ObjectConnectivity.{connectivity} {background} {foreground}"
-        | "LabelContour" ->
-            let pixelType = pixelTypeNameFromParameter "type" "UInt64" node
-            let fullyConnected = parameterValue "fullyConnected"
-            let windowSize = parameterValue "windowSize" |> optionUInt
-            $">=> labelContour<{pixelType}> {fullyConnected} {windowSize}"
-        | "ChangeLabel" ->
-            let pixelType = pixelTypeNameFromParameter "type" "UInt64" node
-            let fromLabel = parameterValue "fromLabel"
-            let toLabel = parameterValue "toLabel"
-            $">=> changeLabel<{pixelType}> {fromLabel} {toLabel}"
         | "ComputeStats" ->
             $">=> computeStats ()"
         | "ObjectSurfaceArea" ->
@@ -1788,9 +1770,6 @@ module PipelineCodeGenerator =
             let pixelType = pipelinePixelType "Float32"
             let lambda = parameterValue "lambda"
             $">=> addPoissonNoise {lambda}"
-        | "AddSpeckleNoise" ->
-            let std = parameterValue "std"
-            $">=> addSpeckleNoise {std}"
         | "Threshold" ->
             let pixelType = pipelinePixelType "Float32"
             let threshold = parameterValue "threshold"
