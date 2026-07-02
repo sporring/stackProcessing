@@ -411,6 +411,16 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     else
         None
 
+let skip count : Stage<'S, 'S> =
+    let releaseDropped =
+        match fanoutResourceOps<'S>() with
+        | Some ops -> ops.Release
+        | None -> ignore
+    Stage.skipWithRelease $"skip.{count}" count releaseDropped
+
+let take count : Stage<'S, 'S> =
+    Stage.take $"take.{count}" count
+
 let fork (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Stage<'S, 'U * 'V> =
     Stage.fork (stage1, stage2)
 

@@ -1549,6 +1549,11 @@ module Stage =
         let transition = ProfileTransition.create Streaming Streaming
         createWithSlice name build transition id id (Domain(SliceDomain.skip n)) []
 
+    let skipWithRelease (name: string) (n: uint) (releaseDropped: 'S -> unit) : Stage<'S, 'S> =
+        let build () = Pipe.trim name n 0u releaseDropped
+        let transition = ProfileTransition.create Streaming Streaming
+        createWithSlice name build transition id id (Domain(SliceDomain.skip n)) []
+
     let take (name: string) (n: uint) : Stage<'S, 'S> =
         let build () = Pipe.take name n 
         let transition = ProfileTransition.create Streaming Streaming

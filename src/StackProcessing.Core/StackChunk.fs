@@ -2262,6 +2262,137 @@ let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct
 
 let vectorCastTo<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = vectorCast<_, 'T>
 
+let private uint64ToCropUInt name value =
+    if value > uint64 UInt32.MaxValue then
+        invalidArg name $"{name}={value} is too large for the current Chunk crop implementation."
+    uint value
+
+let private farCropFromBound axis (size: uint64) (minCoord: uint) (maxOrFarCrop: int) : uint =
+    let minCoord64 = uint64 minCoord
+    if minCoord64 >= size then
+        invalidArg axis $"{axis} minimum coordinate {minCoord} is outside size {size}."
+
+    if maxOrFarCrop <= 0 then
+        if maxOrFarCrop = Int32.MinValue then
+            invalidArg axis $"{axis} far-side crop {maxOrFarCrop} is too negative."
+        let farCrop = uint64 (-maxOrFarCrop)
+        if minCoord64 + farCrop >= size then
+            invalidArg axis $"{axis} crop min {minCoord} and far-side crop {farCrop} remove the whole axis of size {size}."
+        uint64ToCropUInt axis farCrop
+    else
+        let maxCoord = uint64 maxOrFarCrop
+        if maxCoord >= size then
+            invalidArg axis $"{axis} maximum coordinate {maxOrFarCrop} is outside size {size}."
+        if maxCoord < minCoord64 then
+            invalidArg axis $"{axis} maximum coordinate {maxOrFarCrop} is smaller than minimum coordinate {minCoord}."
+        uint64ToCropUInt axis (size - 1UL - maxCoord)
+
+let private cropVectorValue<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    minX maxX minY maxY minZ maxZ (vector: VectorChunk<'T>) =
+    let width, height, depth = vector.SpatialSize
+    let upperX = farCropFromBound "x" width minX maxX
+    let upperY = farCropFromBound "y" height minY maxY
+    let upperZ = farCropFromBound "z" depth minZ maxZ
+    let components = Array.zeroCreate<Chunk<'T>> vector.Components.Length
+    let mutable initialized = 0
+    try
+        for c in 0 .. vector.Components.Length - 1 do
+            if vector.Components[c].Size <> vector.SpatialSize then
+                invalidArg "vector" $"vectorCrop component {c} size {vector.Components[c].Size} does not match spatial size {vector.SpatialSize}."
+            components[c] <- ChunkKernel.cropChunk<'T> minX upperX minY upperY minZ upperZ vector.Components[c]
+            initialized <- initialized + 1
+
+        if components.Length = 0 then
+            invalidArg "vector" "vectorCrop requires at least one component."
+
+        let spatialSize = components[0].Size
+        for c in 1 .. components.Length - 1 do
+            if components[c].Size <> spatialSize then
+                invalidArg "vector" $"vectorCrop component {c} cropped size {components[c].Size} does not match component 0 size {spatialSize}."
+
+        let output: VectorChunk<'T> =
+            { SpatialSize = spatialSize
+              Components = components }
+        output
+    with
+    | _ ->
+        for c in 0 .. initialized - 1 do
+            Chunk.decRef components[c]
+        reraise()
+
+let vectorCrop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (minX: uint)
+    (maxX: int)
+    (minY: uint)
+    (maxY: int)
+    (minZ: uint)
+    (maxZ: int)
+    : Stage<VectorChunk<'T>, VectorChunk<'T>> =
+    let mapper _debug (vector: VectorChunk<'T>) =
+        try
+            cropVectorValue<'T> minX maxX minY maxY minZ maxZ vector
+        finally
+            Chunk.decRefVector vector
+
+    Stage.map
+        $"chunkVectorCrop.{typeof<'T>.Name}"
+        mapper
+        (fun n -> 2UL * chunkMemoryNeed<'T> n)
+        id
+
+let private cropChunkXYValue<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (minX: uint)
+    (maxX: int)
+    (minY: uint)
+    (maxY: int)
+    (chunk: Chunk<'T>) =
+    let width, height, _ = chunk.Size
+    let upperX = farCropFromBound "x" width minX maxX
+    let upperY = farCropFromBound "y" height minY maxY
+    ChunkKernel.cropChunk<'T> minX upperX minY upperY 0u 0u chunk
+    |> Chunk.withSameIndex chunk
+
+let cropXY (minX: uint) (maxX: int) (minY: uint) (maxY: int) : Stage<'S, 'S> =
+    let inline cropChunk (chunk: Chunk<'T>) =
+        try
+            cropChunkXYValue<'T> minX maxX minY maxY chunk |> box |> unbox<'S>
+        finally
+            Chunk.decRef chunk
+
+    let inline cropVector (vector: VectorChunk<'T>) =
+        try
+            cropVectorValue<'T> minX maxX minY maxY 0u 0 vector |> box |> unbox<'S>
+        finally
+            Chunk.decRefVector vector
+
+    let mapper _debug (value: 'S) =
+        match box value with
+        | :? Chunk<bool> as chunk -> cropChunk chunk
+        | :? Chunk<byte> as chunk -> cropChunk chunk
+        | :? Chunk<sbyte> as chunk -> cropChunk chunk
+        | :? Chunk<uint16> as chunk -> cropChunk chunk
+        | :? Chunk<int16> as chunk -> cropChunk chunk
+        | :? Chunk<uint32> as chunk -> cropChunk chunk
+        | :? Chunk<int32> as chunk -> cropChunk chunk
+        | :? Chunk<uint64> as chunk -> cropChunk chunk
+        | :? Chunk<int64> as chunk -> cropChunk chunk
+        | :? Chunk<float32> as chunk -> cropChunk chunk
+        | :? Chunk<float> as chunk -> cropChunk chunk
+        | :? VectorChunk<bool> as vector -> cropVector vector
+        | :? VectorChunk<byte> as vector -> cropVector vector
+        | :? VectorChunk<sbyte> as vector -> cropVector vector
+        | :? VectorChunk<uint16> as vector -> cropVector vector
+        | :? VectorChunk<int16> as vector -> cropVector vector
+        | :? VectorChunk<uint32> as vector -> cropVector vector
+        | :? VectorChunk<int32> as vector -> cropVector vector
+        | :? VectorChunk<uint64> as vector -> cropVector vector
+        | :? VectorChunk<int64> as vector -> cropVector vector
+        | :? VectorChunk<float32> as vector -> cropVector vector
+        | :? VectorChunk<float> as vector -> cropVector vector
+        | _ -> invalidArg "value" $"cropXY supports Chunk<_> and VectorChunk<_>, got {typeof<'S>.FullName}."
+
+    Stage.map "cropXY" mapper id id
+
 let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lower: double)
     (upper: double)

@@ -49,6 +49,8 @@ let sinkList = StackCore.sinkList
 let drain = StackCore.drain
 let identity<'T> : Stage<'T, 'T> = StackCore.identityStage "identity"
 let windowSkipTakeM outputStart outputCount = StackCore.windowSkipTakeM outputStart outputCount
+let skip count = StackCore.skip count
+let take count = StackCore.take count
 let flattenList () = StackCore.flattenList ()
 let failTypeMismatch<'T> = StackCore.failTypeMismatch<'T>
 let tap<'T> (name: string) : Stage<'T, 'T> = SlimPipeline.Stage.tap name
@@ -264,6 +266,10 @@ let vectorMapElements = ChunkFunctions.vectorMapElements
 let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                          and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
     ChunkFunctions.vectorCast<'S, 'T>
+let vectorCrop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
+    ChunkFunctions.vectorCrop<'T>
+let cropXY minX maxX minY maxY =
+    ChunkFunctions.cropXY minX maxX minY maxY
 let colorToVector3 = ChunkFunctions.colorToVector3
 let vectorDot = ChunkFunctions.vectorDot
 let vectorMagnitude = ChunkFunctions.vectorMagnitude
