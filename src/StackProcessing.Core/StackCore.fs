@@ -287,6 +287,13 @@ let chunkResourceOps<'T when 'T: equality> : ResourceOps<Chunk<'T>> =
       Release = Chunk.decRef
       MemoryOf = fun chunk -> Some(uint64 chunk.ByteLength) }
 
+let withRetainedChunkWindow<'T, 'U when 'T: equality> (window: Window<Chunk<'T>>) (f: unit -> 'U) =
+    window.Items |> List.iter chunkResourceOps<'T>.Retain
+    try
+        f ()
+    finally
+        window.Items |> List.iter chunkResourceOps<'T>.Release
+
 let private unsupportedFanoutResource value =
     let typeName =
         if isNull value then

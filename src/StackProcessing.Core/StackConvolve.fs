@@ -635,10 +635,11 @@ let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: uni
             [ convolveFixedKernelSlice width height plan items ]
 
     let convolveAndRelease debug window =
-        try
-            convolveWindow window
-        finally
-            releaseConsumed window
+        withRetainedChunkWindow window (fun () ->
+            try
+                convolveWindow window
+            finally
+                releaseConsumed window)
 
     Stage.parallelCollect
         $"{stageName}.parallelCollect"
@@ -708,10 +709,11 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
             convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
 
     let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
-        try
-            convolveWindow window
-        finally
-            releaseConsumed window
+        withRetainedChunkWindow window (fun () ->
+            try
+                convolveWindow window
+            finally
+                releaseConsumed window)
 
     Stage.parallelCollect
         $"{stageName}.parallelCollect"
@@ -804,15 +806,16 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
     let overlappingMapper _debug (window: Window<Chunk<'T>>) =
         let _emitStart, emitCount = window.EmitRange
         let items = window.Items |> List.toArray
-        try
-            if emitCount = 0u then
-                []
-            else
-                if items.Length <> windowLength then
-                    invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
-                [ convolveNativeAxisChunk<'T> axis kernel items ]
-        finally
-            releaseConsumed window
+        withRetainedChunkWindow window (fun () ->
+            try
+                if emitCount = 0u then
+                    []
+                else
+                    if items.Length <> windowLength then
+                        invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
+                    [ convolveNativeAxisChunk<'T> axis kernel items ]
+            finally
+                releaseConsumed window)
 
     match axis with
     | X
