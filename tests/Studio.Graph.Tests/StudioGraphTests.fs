@@ -86,7 +86,7 @@ let catalogSuite =
             Expect.equal (BuiltInCatalog.find "CoordinateX").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateX should expose its fixed Float64 image output."
             Expect.equal (BuiltInCatalog.find "CoordinateY").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateY should expose its fixed Float64 image output."
             Expect.equal (BuiltInCatalog.find "CoordinateZ").Outputs.[0].Type (PortType.Image NumericType.Float64) "coordinateZ should expose its fixed Float64 image output."
-            Expect.containsAll ids ["Convolve"; "SignedDistanceBand"; "OtsuThresholdFromHistogram"; "MomentsThresholdFromHistogram"; "ResampleAffine"] "The StackProcessing DSL algorithms requested for Studio should be in the palette catalog."
+            Expect.containsAll ids ["Convolve"; "BoxFilter"; "SignedDistanceBand"; "OtsuThresholdFromHistogram"; "MomentsThresholdFromHistogram"; "ResampleAffine"] "The StackProcessing DSL algorithms requested for Studio should be in the palette catalog."
             Expect.isFalse (ids |> List.contains "ReadSlab") "ReadSlab is retired from the Chunk Studio surface."
             Expect.isFalse (ids |> List.contains "RelabelComponents") "Legacy connected-component relabeling is retired from the Chunk Studio surface."
             Expect.isFalse (ids |> List.contains "ComponentTranslationTable") "Legacy connected-component translation tables are retired from the Chunk Studio surface."

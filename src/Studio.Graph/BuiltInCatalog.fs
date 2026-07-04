@@ -1533,7 +1533,7 @@ module BuiltInCatalog =
           Outputs = [ makePort "Vector Float32" vectorImageFloat32 ]
           Parameters =
             [ makeParameter "sigma" "Sigma" "1.0" (BasicType.Numeric Float64)
-              makeParameter "radius" "Radius" "7" (BasicType.Numeric Int32) ] }
+              makeParameter "windowSize" "Window size" "7" (BasicType.Numeric UInt32) ] }
 
         { Id = "StructureTensor"
           DisplayName = "structureTensor"
@@ -1626,6 +1626,19 @@ module BuiltInCatalog =
                 makeParameter "outputRegionMode" "Output region" "None" BasicType.String
                 makeParameter "boundaryCondition" "Boundary" "None" BasicType.String
                 makeParameter "windowSize" "Window size" "None" BasicType.String ] }
+
+        { Id = "BoxFilter"
+          DisplayName = "boxFilter"
+          Category = "Filters"
+          Summary = "Apply a separable uniform box filter."
+          Description = "Smooths an image by averaging over a local rectangular neighborhood. The radius parameters give the half-width of the neighborhood in x, y, and z."
+          Aliases = [ "box"; "mean"; "average"; "uniform"; "filter"; "smooth" ]
+          Inputs = [ makePort "Image" imageAny ]
+          Outputs = [ makePort "Image" imageAny ]
+          Parameters =
+              [ makeParameter "radiusX" "Radius X" "1" (BasicType.Numeric Int32)
+                makeParameter "radiusY" "Radius Y" "1" (BasicType.Numeric Int32)
+                makeParameter "radiusZ" "Radius Z" "1" (BasicType.Numeric Int32) ] }
 
         { Id = "FiniteDiff"
           DisplayName = "finiteDiff"

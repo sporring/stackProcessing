@@ -112,6 +112,11 @@ let profileSuite =
             Expect.equal (Profile.combine Unit Streaming) Streaming "Streaming should dominate Unit."
             Expect.equal (Profile.combine Constant Streaming) Streaming "Streaming should dominate Constant."
             Expect.equal (Profile.combine (Window(3u, 2u, 1u, 0u, 1u)) Streaming) (Window(3u, 2u, 1u, 0u, 1u)) "Window should dominate Streaming."
+
+        testCase "combine adds sequential window input lead" <| fun _ ->
+            let first = Window(3u, 1u, 0u, 0u, 1u)
+            let second = Window(4u, 1u, 0u, 0u, 1u)
+            Expect.equal (Profile.combine first second) (Window(6u, 1u, 0u, 0u, 1u)) "Composed windows should retain enough upstream input for both stages."
     ]
 
 [<Tests>]
@@ -191,6 +196,17 @@ let sliceDomainSuite =
 
             Expect.equal sameEven { StartOffset = 0L; End = RelativeToInputEnd 1L } "Even-kernel Same with symmetric padding should expose the current +1 end convention."
             Expect.equal (SliceDomain.length 10UL sameEven) (Some 11UL) "Even-kernel Same should grow by one under the current padding convention."
+
+        testCase "symmetric crop trim derives length from known input length" <| fun _ ->
+            let cropZ = Domain(SliceDomain.trim 7u 7u)
+            Expect.equal (SliceCardinality.length 25UL cropZ) (Some 11UL) "A plus/minus z crop should remove the halo from both ends without caller-side arithmetic."
+
+        testCase "plan composition applies stage slice cardinality" <| fun _ ->
+            let plan =
+                planFrom (mapInts "identity" id) 25UL
+                |> apply (Stage.trim "trim" 7u 7u ignore)
+
+            Expect.equal plan.length 11UL "Plan length should come from the stage-provided slice transform."
     ]
 
 [<Tests>]

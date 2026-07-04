@@ -635,13 +635,12 @@ let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: uni
             [ convolveFixedKernelSlice width height plan items ]
 
     let convolveAndRelease debug window =
-        withRetainedChunkWindow window (fun () ->
-            try
-                convolveWindow window
-            finally
-                releaseConsumed window)
+        try
+            convolveWindow window
+        finally
+            releaseConsumed window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"{stageName}.parallelCollect"
         windowLength
         batchSize
@@ -709,13 +708,12 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
             convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
 
     let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
-        withRetainedChunkWindow window (fun () ->
-            try
-                convolveWindow window
-            finally
-                releaseConsumed window)
+        try
+            convolveWindow window
+        finally
+            releaseConsumed window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"{stageName}.parallelCollect"
         windowLength
         batchSize
@@ -806,21 +804,20 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
     let overlappingMapper _debug (window: Window<Chunk<'T>>) =
         let _emitStart, emitCount = window.EmitRange
         let items = window.Items |> List.toArray
-        withRetainedChunkWindow window (fun () ->
-            try
-                if emitCount = 0u then
-                    []
-                else
-                    if items.Length <> windowLength then
-                        invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
-                    [ convolveNativeAxisChunk<'T> axis kernel items ]
-            finally
-                releaseConsumed window)
+        try
+            if emitCount = 0u then
+                []
+            else
+                if items.Length <> windowLength then
+                    invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
+                [ convolveNativeAxisChunk<'T> axis kernel items ]
+        finally
+            releaseConsumed window
 
     match axis with
     | X
     | Y ->
-        Stage.parallelCollect
+        parallelCollectWithResourceWindow
             $"chunkConvolveNative{axisName}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
             windowLength
             workers
@@ -831,21 +828,16 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
             memoryNeed
             id
     | Z ->
-        Stage.window
-            $"chunkConvolveNativeZ.window.{typeof<'T>.Name}.k{kernel.Length}"
-            (uint windowLength)
-            (uint padding)
+        parallelCollectWithResourceWindow
+            $"chunkConvolveNativeZ.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
+            windowLength
+            workers
+            1
+            padding
             zeroMaker
-            1u
-        |> fun stage ->
-            Stage.compose
-                stage
-                (Stage.map
-                    $"chunkConvolveNativeZ.compute.{typeof<'T>.Name}.k{kernel.Length}"
-                    overlappingMapper
-                    memoryNeed
-                    id)
-        |> fun stage -> Stage.compose stage (Stage.flatten $"chunkConvolveNativeZ.flatten.{typeof<'T>.Name}.k{kernel.Length}")
+            overlappingMapper
+            memoryNeed
+            id
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers

@@ -412,7 +412,7 @@ let fftXYFloat32ToComplex64InterleavedParallelCollect (workers: int) : Stage<Chu
                     Chunk.decRef chunk
                 invalidArg "window" $"Chunk FFT XY parallelCollect expects singleton windows, got {items.Length} items."
 
-        Stage.parallelCollect
+        parallelCollectWithResourceWindow
             $"chunkFftXYFloat32ToComplex64Interleaved.parallelCollect.workers{workers}"
             1
             workers
@@ -441,7 +441,7 @@ let invFftXYComplex64InterleavedToFloat32ParallelCollect (workers: int) : Stage<
                     Chunk.decRef chunk
                 invalidArg "window" $"Chunk inverse FFT XY parallelCollect expects singleton windows, got {items.Length} items."
 
-        Stage.parallelCollect
+        parallelCollectWithResourceWindow
             $"chunkInvFftXYComplex64InterleavedToFloat32.parallelCollect.workers{workers}"
             1
             workers

@@ -13,29 +13,28 @@ let main args =
         | _ -> "../data/volume", "../tmp/pcaGradientDirection"
 
     // Estimate the gradient covariance matrix from valid sampled slices, then compute the eigenbasis, and finally project the gradient vectors onto the eigenbasis and write the result as RGB color slices.
-    let covarianceFirstZ = 10u
-    let covarianceLastZ = 20u
-    let gradientRadius = 7u
-    let covarianceDepth = covarianceLastZ - covarianceFirstZ + 1u
 
+    let gradientWindowSize = 7u
+    let gradientBoundary = gradientWindowSize / 2u
     let covariance =
         src
-        |> readRange<float32> (covarianceFirstZ - gradientRadius) 1 (covarianceLastZ + gradientRadius) input ".tiff"
-        >=> gradientVector 1.0 (int gradientRadius)
-        >=> skip gradientRadius
-        >=> take covarianceDepth
-        >=> cropXY 7u -7 7u -7
+        |> readRange<float32> 0u 1 (5u + 2u * gradientBoundary) input ".tiff"
+        >=> gradientVector 1.0 gradientWindowSize
+        >=> cropBoundary gradientBoundary
         >=> covarianceMatrix
         |> drain
     let eigenbasis = symmetricMatrixEigenbasis covariance
 
     src
     |> read<float32> input ".tiff"
-    >=> gradientVector 1.0 7
+    >=> gradientVector 1.0 gradientWindowSize
+(*
     >=> projectVectorBasis eigenbasis
     >=> intensityStretch -1.0 1.0 0.0 255.0
     >=> vectorCast<_, uint8>
     >=> writeColor output ".tiff"
+*)
+    >=> ignoreSingles ()
     |> sink
 
     0

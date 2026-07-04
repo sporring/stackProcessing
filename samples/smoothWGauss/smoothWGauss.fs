@@ -1,11 +1,8 @@
-﻿// To run, remember to:
-// export DYLD_LIBRARY_PATH=$(pwd)/lib 
-open StackProcessing
+﻿open StackProcessing
 
 [<EntryPoint>]
 let main arg =
     let availableMemory = 2UL * 1024UL * 1024UL *1024UL // 1MB for example
-    let sigma = 3.0
 
     let src, arg = commandLineSource availableMemory arg
     let input, output = 
@@ -14,12 +11,13 @@ let main arg =
         else
             "../data/volume", "../tmp/smoothWGauss"
 
+    // Smooth an image wit a separable Gaussian filter in the x, y, and z directions and with standard deviation 1.0 and kernel size 7, which corresponds to sampling the gaussin out to 2 times standard deviation in both directions.
     src
-    |> read<float32> input ".tiff"
-    >=> gaussianFilter sigma (Some 7u)
+    |> read<uint8> input ".tiff"
+    >=> cast<_, float32>
+    >=> gaussianFilter 1.0 (Some 9u)
     >=> cast<_, uint8>
     >=> write output ".tiff"
-    //>=> ignoreImages ()
     |> sink
 
     0

@@ -287,13 +287,6 @@ let chunkResourceOps<'T when 'T: equality> : ResourceOps<Chunk<'T>> =
       Release = Chunk.decRef
       MemoryOf = fun chunk -> Some(uint64 chunk.ByteLength) }
 
-let withRetainedChunkWindow<'T, 'U when 'T: equality> (window: Window<Chunk<'T>>) (f: unit -> 'U) =
-    window.Items |> List.iter chunkResourceOps<'T>.Retain
-    try
-        f ()
-    finally
-        window.Items |> List.iter chunkResourceOps<'T>.Release
-
 let private unsupportedFanoutResource value =
     let typeName =
         if isNull value then
@@ -418,6 +411,51 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     else
         None
 
+let parallelCollectWithResourceWindow<'S, 'T>
+    name
+    windowSize
+    batchSize
+    stride
+    pad
+    zeroMaker
+    mapper
+    memoryNeed
+    elementTransformation
+    : Stage<'S, 'T> =
+    let resourceOps =
+        fanoutResourceOps<'S>()
+
+    let retainedOverlapCount =
+        max 0 (windowSize - stride)
+
+    let retainedMapper debug (window: Window<'S>) =
+        match resourceOps with
+        | Some ops when retainedOverlapCount > 0 ->
+            let retainedItems =
+                window.Items
+                |> List.skip (max 0 (window.Items.Length - retainedOverlapCount))
+
+            retainedItems |> List.iter ops.Retain
+            try
+                mapper debug window
+            finally
+                retainedItems |> List.iter ops.Release
+        | None ->
+            mapper debug window
+        | Some _ ->
+            mapper debug window
+
+    Stage.parallelCollect
+        name
+        windowSize
+        batchSize
+        stride
+        pad
+        zeroMaker
+        retainedMapper
+        memoryNeed
+        elementTransformation
+
 let skip count : Stage<'S, 'S> =
     let releaseDropped =
         match fanoutResourceOps<'S>() with
@@ -427,6 +465,13 @@ let skip count : Stage<'S, 'S> =
 
 let take count : Stage<'S, 'S> =
     Stage.take $"take.{count}" count
+
+let trim before after : Stage<'S, 'S> =
+    let releaseDropped =
+        match fanoutResourceOps<'S>() with
+        | Some ops -> ops.Release
+        | None -> ignore
+    Stage.trim $"trim.{before}.{after}" before after releaseDropped
 
 let fork (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Stage<'S, 'U * 'V> =
     Stage.fork (stage1, stage2)
@@ -443,8 +488,23 @@ let (>=>>) (pl: Plan<'In, 'S>) (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : 
     | Some ops -> Plan.(>=>>) (pl >=> Stage.retainWith "fanout.retain" ops) (stage1, stage2)
     | None -> Plan.(>=>>) pl (stage1, stage2)
 
-let ignoreSingles () : Stage<_,unit> = Stage.ignore ignore
-let ignorePairs () : Stage<_,unit> = Stage.ignorePairs (ignore, ignore)
+let ignoreSingles () : Stage<'S, unit> =
+    let release =
+        match fanoutResourceOps<'S>() with
+        | Some ops -> ops.Release
+        | None -> ignore
+    Stage.ignore release
+
+let ignorePairs () : Stage<'S * 'T, unit> =
+    let releaseLeft =
+        match fanoutResourceOps<'S>() with
+        | Some ops -> ops.Release
+        | None -> ignore
+    let releaseRight =
+        match fanoutResourceOps<'T>() with
+        | Some ops -> ops.Release
+        | None -> ignore
+    Stage.ignorePairs (releaseLeft, releaseRight)
 
 let sinkOp (pl: Plan<unit,unit>) : unit =
     Plan.sink pl

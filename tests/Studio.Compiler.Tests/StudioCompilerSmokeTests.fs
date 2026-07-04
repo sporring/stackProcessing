@@ -52,6 +52,7 @@ let private savedNodeFromDefinition caseId (definition: Function) =
     let overrides =
         match definition.Id with
         | "Convolve" -> Map.ofList [ "kernel", "Array3D.zeroCreate<float32> 1 1 1" ]
+        | "BoxFilter" -> Map.ofList [ "radiusX", "1"; "radiusY", "1"; "radiusZ", "1" ]
         | "CreateByEuler2DTransform" ->
             Map.ofList
                 [ "width", "16"

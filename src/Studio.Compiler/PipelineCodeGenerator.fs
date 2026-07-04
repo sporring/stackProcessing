@@ -1534,8 +1534,8 @@ module PipelineCodeGenerator =
             $">=> vectorAngleTo [ {x}; {y}; {z} ]"
         | "Gradient" ->
             let sigma = parameterValueOrDefault "sigma" "1.0"
-            let radius = parameterValueOrDefault "radius" "7"
-            $">=> gradientVector {sigma} {radius}"
+            let windowSize = parameterValueOrDefault "windowSize" "7" |> numericLiteral UInt32
+            $">=> gradientVector {sigma} {windowSize}"
         | "StructureTensor" ->
             let sigma = parameterValueOrDefault "sigma" "1.0"
             let radius = parameterValueOrDefault "radius" "7"
@@ -1566,7 +1566,12 @@ module PipelineCodeGenerator =
         | "Convolve" ->
             let kernel = parameterValue "kernel"
             let pixelType = pipelinePixelType "Float32"
-            $">=> convolveFixedKernel<{pixelType}> ({kernel})"
+            $">=> convolve<{pixelType}> ({kernel})"
+        | "BoxFilter" ->
+            let radiusX = parameterValueOrDefault "radiusX" "1"
+            let radiusY = parameterValueOrDefault "radiusY" "1"
+            let radiusZ = parameterValueOrDefault "radiusZ" "1"
+            $">=> boxFilter {radiusX} {radiusY} {radiusZ}"
         | "FiniteDiff" ->
             let direction = parameterValue "direction"
             let order = parameterValue "order"
@@ -1619,7 +1624,7 @@ module PipelineCodeGenerator =
             let afterY = parameterValue "afterY"
             let beforeZ = parameterValue "beforeZ"
             let afterZ = parameterValue "afterZ"
-            $">=> crop<{pixelType}> {beforeX} {afterX} {beforeY} {afterY} {beforeZ} {afterZ}"
+            $">=> cropSides<{pixelType}> {beforeX} {afterX} {beforeY} {afterY} {beforeZ} {afterZ}"
         | "SmoothWMedian" ->
             let pixelType = pixelTypeNameFromParameter "type" "Float32" node
             let radius = parameterValue "radius"

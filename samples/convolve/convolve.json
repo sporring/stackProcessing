@@ -10,7 +10,7 @@
         { "key": "suffix", "value": ".tiff", "useInput": false } ] },
     { "id": "convolve", "functionId": "Convolve", "x": 320.0, "y": 120.0,
       "parameters": [
-        { "key": "kernel", "value": "Array3D.create 3 3 3 (1.0f / 27.0f)", "useInput": false },
+        { "key": "kernel", "value": "Array3D.init 3 3 3 (fun x y z -> if x = 1 && y = 1 && z = 1 then 2.0f elif abs (x - 1) + abs (y - 1) + abs (z - 1) = 1 then -1.0f / 6.0f else 0.0f)", "useInput": false },
         { "key": "outputRegionMode", "value": "Same", "useInput": false },
         { "key": "boundaryCondition", "value": "ZeroFluxNeumannPad", "useInput": false },
         { "key": "windowSize", "value": "None", "useInput": false } ] },

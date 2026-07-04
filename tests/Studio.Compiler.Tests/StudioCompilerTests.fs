@@ -816,7 +816,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code ">=> pad<uint8> 1u 2u 3u 4u 5u 6u 7uy" "CreatePadding should generate a typed six-side padding stage."
-            Expect.stringContains code ">=> crop<uint8> 1u 1u 2u 2u 3u 3u" "Crop should generate a typed six-side crop stage."
+            Expect.stringContains code ">=> cropSides<uint8> 1u 1u 2u 2u 3u 3u" "Crop should generate a typed six-side crop stage."
 
         testCase "marchingCubes and writeMesh boxes lower to streaming mesh DSL functions" <| fun _ ->
             let read =
@@ -1522,7 +1522,35 @@ let generatorSuite =
                       edge "convolve" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains code ">=> convolveFixedKernel<float> (kernelImage)" "Convolve should call the StackProcessing convolve stage."
+            Expect.stringContains code ">=> convolve<float> (kernelImage)" "Convolve should call the StackProcessing convolve stage."
+
+        testCase "boxFilter lowers to StackProcessing stage" <| fun _ ->
+            let readImage =
+                node "image" "Read"
+                    [ p "availableMemory" "1024" false
+                      p "type" "Float32" false
+                      p "input" "image" false
+                      p "suffix" ".tiff" false ]
+
+            let box =
+                node "box" "BoxFilter"
+                    [ p "radiusX" "1" false
+                      p "radiusY" "2" false
+                      p "radiusZ" "3" false ]
+
+            let write =
+                node "write" "Write"
+                    [ p "output" "out" false
+                      p "suffix" ".tiff" false ]
+
+            let code =
+                graph
+                    [ readImage; box; write ]
+                    [ edge "image" "output" 0 "box" "input" 0
+                      edge "box" "output" 0 "write" "input" 0 ]
+                |> PipelineCodeGenerator.generateSavedGraph
+
+            Expect.stringContains code ">=> boxFilter 1 2 3" "BoxFilter should call the StackProcessing boxFilter stage."
 
         testCase "print format unescapes newline and maps linked names" <| fun _ ->
             let stats =
@@ -1882,7 +1910,7 @@ let generatorSuite =
             let gradientCode =
                 graph
                     [ read "source" "source"
-                      node "gradient" "Gradient" [ p "sigma" "1.0" false; p "radius" "7" false ]
+                      node "gradient" "Gradient" [ p "sigma" "1.0" false; p "windowSize" "7" false ]
                       node "element" "VectorElement" [ p "component" "0" false ]
                       write ]
                     [ edge "source" "output" 0 "gradient" "input" 0
@@ -1890,7 +1918,7 @@ let generatorSuite =
                       edge "element" "output" 0 "write" "input" 0 ]
                 |> PipelineCodeGenerator.generateSavedGraph
 
-            Expect.stringContains gradientCode ">=> gradientVector 1.0 7" "Gradient should lower with sigma and radius."
+            Expect.stringContains gradientCode ">=> gradientVector 1.0 7u" "Gradient should lower with sigma and window size."
 
             let angleCode =
                 graph

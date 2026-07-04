@@ -677,7 +677,7 @@ let stackProcessingSupportSuite =
 
             let cropped =
                 imagePlan slices
-                >=> crop<uint8> 1u 1u 1u 0u 1u 1u
+                >=> cropSides<uint8> 1u 1u 1u 0u 1u 1u
                 |> drainList
 
             try
@@ -3572,5 +3572,18 @@ let stackProcessingSupportSuite =
             let stats = StackProcessing.Chunk.stats()
             Expect.equal stats.Live 0L "Fan-out should not leave retained chunks alive."
             Expect.equal stats.Created stats.Released "Every chunk created by the fan-out test should be released."
+
+        testCase "ignoreSingles releases vector chunks" <| fun _ ->
+            StackProcessing.Chunk.resetStats()
+
+            source 1024UL
+            |> zero<float32> 8u 8u 5u
+            >=> gradientVector 1.0 3u
+            >=> ignoreSingles ()
+            |> sink
+
+            let stats = StackProcessing.Chunk.stats()
+            Expect.equal stats.Live 0L $"ignoreSingles should release VectorChunk components; stats={StackProcessing.Chunk.formatStats stats}"
+            Expect.equal stats.Created stats.Released $"Every chunk consumed by ignoreSingles should be released; stats={StackProcessing.Chunk.formatStats stats}"
 
     ]

@@ -1816,7 +1816,7 @@ let medianPerreaultHebertUInt8Dense radius : Stage<Chunk<uint8>, Chunk<uint8>> =
             releaseConsumed ()
             reraise()
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkMedianPerreaultHebertUInt8Dense.radius{radius}"
         windowLength
         1
@@ -2988,7 +2988,7 @@ let medianPerreaultHebertUInt8DenseXBlock radius : Stage<Chunk<uint8>, Chunk<uin
             releaseConsumed ()
             reraise()
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkMedianPerreaultHebertUInt8DenseXBlock.radius{radius}"
         windowLength
         1

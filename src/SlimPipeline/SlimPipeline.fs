@@ -90,6 +90,14 @@ type Profile =
     // | Full // Full = Window depth 1 0 depth
 
 module Profile =
+    let private inputLead = function
+        | Window(windowSize, _, pad, _, _) -> max 0L (int64 windowSize + int64 pad - 1L)
+        | _ -> 0L
+
+    let private windowFromLead stride pad emitStart emitCount lead =
+        let windowSize = uint (max 1L (lead + 1L - int64 pad))
+        Window(windowSize, stride, pad, emitStart, emitCount)
+
     let estimateUsage (profile: Profile) (memPerElement: uint64) : uint64 =
         match profile with
             | Unit -> 0uL
@@ -102,7 +110,10 @@ module Profile =
             match prof1, prof2 with
     //        | Full, _ 
     //        | _, Full -> Full // conservative fallback
-            | Window (sz1,str1,pad1, emitS1,emitN1), Window (sz2,str2,pad2, emitS2,emitN2) -> Window ((max sz1 sz2), min str1 str2, max pad1 pad2, min emitS1 emitS2, max emitN1 emitN2) // don't really know what stride rule should be
+            | Window (_, str1, pad1, emitS1, emitN1), Window (_, str2, pad2, emitS2, emitN2) ->
+                let pad = max pad1 pad2
+                inputLead prof1 + inputLead prof2
+                |> windowFromLead (min str1 str2) pad (min emitS1 emitS2) (max emitN1 emitN2)
             | Window (sz,str,pad, emitS,emitN), _ 
             | _, Window (sz,str,pad,emitS,emitN) -> Window (sz,str,pad,emitS,emitN)
             | Streaming, _
@@ -152,6 +163,17 @@ module private ParallelValidation =
     let windowSize value =
         if value < 1 then
             invalidArg "windowSize" $"Parallel stages require a positive window size, got {value}."
+
+module DebugLevel =
+    let mutable private level = 0u
+    let set value =
+        level <- value
+    let current () =
+        level
+    let isEnabled () =
+        level > 0u
+    let rssEnabled () =
+        level >= 3u
 
 module private Pipe =
     type TeeSide =
@@ -292,10 +314,13 @@ module private Pipe =
                                     let value = Some enum.Current
                                     left.Reply value
                                     right.Reply value
+                                    return false
                                 else
                                     left.Reply None
                                     right.Reply None
-                            | _ -> ()
+                                    return true
+                            | _ ->
+                                return false
                         }
 
                     let rec loop () = async {
@@ -313,9 +338,10 @@ module private Pipe =
                                     invalidOp "Synchronized tee received a second right request before the left branch was ready."
                                 rightReply <- Some reply
 
-                            do! serveIfReady ()
+                            let! stop = serveIfReady ()
 
-                        return! loop ()
+                            if not stop then
+                                return! loop ()
                     }
 
                     do! loop ()
@@ -387,10 +413,13 @@ module private Pipe =
                             let value = leftQueue.Dequeue(), rightQueue.Dequeue()
                             admitPending ()
                             reply.Reply(Some value)
-                        | Some reply when (leftComplete && leftQueue.Count = 0) || (rightComplete && rightQueue.Count = 0) ->
+                            false
+                        | Some reply when leftComplete && rightComplete && leftQueue.Count = 0 && rightQueue.Count = 0 ->
                             waitingNext <- None
                             reply.Reply(None)
-                        | _ -> ()
+                            true
+                        | _ ->
+                            false
 
                     let rec loop () =
                         async {
@@ -416,8 +445,8 @@ module private Pipe =
                                     invalidOp "Buffered output zipper received overlapping output pair requests."
                                 waitingNext <- Some reply
 
-                            tryReplyNext ()
-                            return! loop ()
+                            if not (tryReplyNext ()) then
+                                return! loop ()
                         }
 
                     return! loop ()
@@ -729,6 +758,8 @@ module private Pipe =
                     let processBatch () =
                         let windows = batch.ToArray()
                         batch.Clear()
+                        if debug && DebugLevel.current() >= 3u then
+                            printfn $"[{name}] Processing batch of {windows.Length} windows"
                         let outputs = Array.zeroCreate<'T list> windows.Length
                         Parallel.For(
                             0,
@@ -1318,17 +1349,6 @@ module ResourceOps =
     let memoryOf (ops: ResourceOps<'T>) (value: 'T) =
         ops.MemoryOf value
 
-module DebugLevel =
-    let mutable private level = 0u
-    let set value =
-        level <- value
-    let current () =
-        level
-    let isEnabled () =
-        level > 0u
-    let rssEnabled () =
-        level >= 3u
-
 type PipelineGraphNode =
     { Id: int
       Name: string
@@ -1544,6 +1564,17 @@ module Stage =
         let build () = Pipe.create name apply transition.To
         createWithModel name build transition memoryModel elementTransformation []
 
+    let fromAsyncSeqWithPipeProfile
+        (name: string)
+        (apply: bool -> AsyncSeq<'S> -> AsyncSeq<'T>)
+        (pipeProfile: Profile)
+        (transition: ProfileTransition)
+        (memoryModel: StageMemoryModel)
+        (elementTransformation: ElementTransformation)
+        : Stage<'S, 'T> =
+        let build () = Pipe.create name apply pipeProfile
+        createWithModel name build transition memoryModel elementTransformation []
+
     let skip (name: string) (n: uint) : Stage<'S, 'S> =
         let build () = Pipe.skip name n 
         let transition = ProfileTransition.create Streaming Streaming
@@ -1565,7 +1596,14 @@ module Stage =
         createWithSlice name build transition id id (Domain(SliceDomain.trim before after)) []
 
     let map<'S,'T> (name: string) (f: bool -> 'S -> 'T) (memoryNeed: MemoryNeed) (elementTransformation: ElementTransformation) : Stage<'S, 'T> =
-        let apply debug input = input |> AsyncSeq.map (f debug)
+        let apply debug input =
+            if debug && DebugLevel.current() >= 3u then
+                input
+                |> AsyncSeq.mapi (fun index item ->
+                    printfn $"[{name}] Processing item {index}"
+                    f debug item)
+            else
+                input |> AsyncSeq.map (f debug)
         let build () : Pipe<'S,'T> = Pipe.create name apply Streaming
         let transition = ProfileTransition.create Streaming Streaming
         createWithModel name build transition (StageMemoryModel.fromSinglePeak Map memoryNeed) elementTransformation []
@@ -1573,7 +1611,11 @@ module Stage =
     let choose<'S,'T> (name: string) (f: bool -> 'S -> 'T option) (releaseDropped: 'S -> unit) (memoryNeed: MemoryNeed) (elementTransformation: ElementTransformation) : Stage<'S, 'T> =
         let apply debug (input: AsyncSeq<'S>) =
             asyncSeq {
+                let mutable index = 0L
                 for item in input do
+                    if debug && DebugLevel.current() >= 3u then
+                        printfn $"[{name}] Processing item {index}"
+                    index <- index + 1L
                     match f debug item with
                     | Some output ->
                         yield output
@@ -1589,7 +1631,12 @@ module Stage =
         choose name (fun debug item -> if predicate debug item then Some item else None) releaseDropped id id
 
     let mapi<'S,'T> (name: string) (f: bool -> int64 -> 'S -> 'T) (memoryNeed: MemoryNeed) (elementTransformation: ElementTransformation) : Stage<'S, 'T> =
-        let apply debug input = input |> AsyncSeq.mapi (f debug)
+        let apply debug input =
+            input
+            |> AsyncSeq.mapi (fun index item ->
+                if debug && DebugLevel.current() >= 3u then
+                    printfn $"[{name}] Processing item {index}"
+                f debug index item)
         let build () : Pipe<'S,'T> = Pipe.create name apply Streaming
         let transition = ProfileTransition.create Streaming Streaming
         createWithModel name build transition (StageMemoryModel.fromSinglePeak Map memoryNeed) elementTransformation []

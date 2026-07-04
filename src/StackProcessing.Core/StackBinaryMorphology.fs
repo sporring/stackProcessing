@@ -421,6 +421,7 @@ let private chunkZonohedralLineStage
     let transition = ProfileTransition.create Streaming Streaming
     let memoryModel = StageMemoryModel.fromSinglePeak Map memoryNeed
     let suffix = if batchSize = 1 then "" else $".parallel{batchSize}"
+    let pipeProfile = Window(uint (lineWindowLength + batchSize), 1u, 0u, 0u, uint batchSize)
 
     let apply (_debug: bool) (input: AsyncSeq<Chunk<uint8>>) =
         asyncSeq {
@@ -563,9 +564,10 @@ let private chunkZonohedralLineStage
                 queue.Clear()
         }
 
-    Stage.fromAsyncSeq
+    Stage.fromAsyncSeqWithPipeProfile
         $"chunkBinary{operatorName}Zonohedral{suffix}.line{lineIndex}"
         apply
+        pipeProfile
         transition
         memoryModel
         id

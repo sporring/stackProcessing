@@ -275,7 +275,7 @@ let releaseUnaryVectorToVectorChunkParallel name workers f memoryNeed : Stage<Ve
             items |> List.iter Chunk.decRefVector
             invalidArg "window" $"{name} expects singleton windows, got {items.Length} items."
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"{name}.parallelCollect.workers{workers}"
         1
         workers
@@ -307,11 +307,11 @@ let pad<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> 
         (ChunkKernel.padChunk<'T> lowerX upperX lowerY upperY lowerZ upperZ value)
         (fun n -> 3UL * chunkMemoryNeed<'T> n)
 
-let crop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let cropSides<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     lowerX upperX lowerY upperY lowerZ upperZ
     : Stage<Chunk<'T>, Chunk<'T>> =
     releaseUnaryChunk
-        $"chunkCrop.{typeof<'T>.Name}"
+        $"chunkCropSides.{typeof<'T>.Name}"
         (ChunkKernel.cropChunk<'T> lowerX upperX lowerY upperY lowerZ upperZ)
         (fun n -> 2UL * chunkMemoryNeed<'T> n)
 
@@ -613,7 +613,7 @@ let signedDistanceBandNativeParallelCollect workers bandRadius stride : Stage<Ch
         finally
             releaseConsumedUInt8Window window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkSignedDistanceBandNative.parallelCollect.UInt8.band{bandRadius}.stride{stride}.workers{workers}"
         (int winSz)
         workers
@@ -1189,7 +1189,7 @@ let private convolveVectorComponentsSingleSliceFloat32
             items |> List.iter Chunk.decRefVector
             invalidArg "window" $"chunkConvolveVectorComponents{axisName}Float32 expects singleton windows, got {items.Length}."
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkConvolveVectorComponents{axisName}Float32.k{kernel.Length}.workers{workers}"
         1
         workers
@@ -1239,7 +1239,7 @@ let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) 
         finally
             releaseConsumedVectorWindow window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkConvolveVectorComponentsZFloat32.k{kernel.Length}.workers{workers}"
         kernel.Length
         workers
@@ -1633,7 +1633,7 @@ let private derivativeVectorFromSmoothedWindow name components workers f : Stage
         finally
             releaseConsumedFloat32Window window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"{name}.parallelCollect.Float32.components{components}.workers{workers}"
         3
         workers
@@ -1659,7 +1659,7 @@ let private derivativeScalarFromSmoothedWindow name workers f : Stage<Chunk<floa
         finally
             releaseConsumedFloat32Window window
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"{name}.parallelCollect.Float32.workers{workers}"
         3
         workers
@@ -1685,7 +1685,7 @@ let gradientVectorNativeParallelCollectXYZ workers sigmaX radiusX sigmaY radiusY
         derivativeVectorFromSmoothedWindow
             "chunkGradientVectorNative"
             3
-            workers
+            1
             ChunkKernel.gradientVectorFromSmoothedNative
     smooth --> derivatives
 
@@ -2171,7 +2171,7 @@ let thresholdNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T
                 Chunk.decRef chunk
             invalidArg "window" $"ChunkFunctions.thresholdNativeParallelCollect expects singleton windows, got {items.Length} items."
 
-    Stage.parallelCollect
+    parallelCollectWithResourceWindow
         $"chunkThresholdNative.parallelCollect.{typeof<'T>.Name}.{threshold}.workers{workers}"
         1
         workers
@@ -2392,6 +2392,21 @@ let cropXY (minX: uint) (maxX: int) (minY: uint) (maxY: int) : Stage<'S, 'S> =
         | _ -> invalidArg "value" $"cropXY supports Chunk<_> and VectorChunk<_>, got {typeof<'S>.FullName}."
 
     Stage.map "cropXY" mapper id id
+
+let private cropZ minZ maxZ : Stage<'S, 'S> =
+    if maxZ < 0 then
+        trim minZ (uint -maxZ)
+    else
+        let maxCoord = uint maxZ
+        if maxCoord < minZ then
+            invalidArg "maxZ" $"crop z max coordinate must be >= minZ, got minZ={minZ} maxZ={maxZ}."
+        skip minZ --> take (maxCoord - minZ + 1u)
+
+let crop (minX: uint) (maxX: int) (minY: uint) (maxY: int) (minZ: uint) (maxZ: int) : Stage<'S, 'S> =
+    cropZ minZ maxZ --> cropXY minX maxX minY maxY
+
+let cropBoundary (boundary: uint) : Stage<'S, 'S> =
+    crop boundary -(int boundary) boundary -(int boundary) boundary -(int boundary)
 
 let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lower: double)

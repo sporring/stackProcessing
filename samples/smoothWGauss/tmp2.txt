@@ -1,0 +1,1188 @@
+[debug] Preparing plan - 2147483648 B available, level 3, optimize True
+[debug] Done
+[>=>] chunkCast.Byte.Single
+[>=>] chunkConvolveNativeZ.parallelCollect.Single.k9.workers3 o chunkConvolveNativeY.parallelCollect.Single.k9.workers3 o chunkConvolveNativeX.parallelCollect.Single.k9.workers3
+[>=>] chunkCast.Single.Byte
+[>=>] writeChunkSlices "../tmp/smoothWGauss/*.tiff"
+[>=>] ignore
+[sink] Transform plan graph with 8 nodes / 7 edges to pipeline
+[sink] Optimization accepted: estimated memory peak 320 / 2097152 KB, peak stage 320 KB, uncalibrated cost score 262208; 5 pipeline cost terms.
+[sink] Running pipeline with an estimated 320 / 2097152 KB of memory use
+[readChunkSlices] Reading chunk slice 0: ../data/volume/image_000.tiff as Byte
+       4 KB /        4 KB   1 /   1 Chunks Created ArrayPool buffer for chunk=00b7ab7b type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 0
+      20 KB /       20 KB   2 /   2 Chunks Created ArrayPool buffer for chunk=028bc8c8 type=Single bytes=16384 refCount=1
+      16 KB /       20 KB   1 /   2 Chunks Returned ArrayPool buffer for chunk=00b7ab7b type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 1: ../data/volume/image_001.tiff as Byte
+      20 KB /       20 KB   2 /   2 Chunks Created ArrayPool buffer for chunk=021af1a5 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 1
+      36 KB /       36 KB   3 /   3 Chunks Created ArrayPool buffer for chunk=010d5fb2 type=Single bytes=16384 refCount=1
+      32 KB /       36 KB   2 /   3 Chunks Returned ArrayPool buffer for chunk=021af1a5 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 2: ../data/volume/image_002.tiff as Byte
+      36 KB /       36 KB   3 /   3 Chunks Created ArrayPool buffer for chunk=00ef627a type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 2
+      52 KB /       52 KB   4 /   4 Chunks Created ArrayPool buffer for chunk=031e27ec type=Single bytes=16384 refCount=1
+      48 KB /       52 KB   3 /   4 Chunks Returned ArrayPool buffer for chunk=00ef627a type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+      64 KB /       64 KB   4 /   4 Chunks Created ArrayPool buffer for chunk=021128c3 type=Single bytes=16384 refCount=1
+      80 KB /       80 KB   5 /   5 Chunks Created ArrayPool buffer for chunk=0184b673 type=Single bytes=16384 refCount=1
+      64 KB /       80 KB   4 /   5 Chunks Returned ArrayPool buffer for chunk=028bc8c8 type=Single bytes=16384 refCount=0
+      80 KB /       80 KB   5 /   5 Chunks Created ArrayPool buffer for chunk=005c39d4 type=Single bytes=16384 refCount=1
+      64 KB /       80 KB   4 /   5 Chunks Returned ArrayPool buffer for chunk=031e27ec type=Single bytes=16384 refCount=0
+      48 KB /       80 KB   3 /   5 Chunks Returned ArrayPool buffer for chunk=010d5fb2 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+      64 KB /       80 KB   4 /   5 Chunks Created ArrayPool buffer for chunk=03f19e1d type=Single bytes=16384 refCount=1
+      48 KB /       80 KB   3 /   5 Chunks Returned ArrayPool buffer for chunk=021128c3 type=Single bytes=16384 refCount=0
+      64 KB /       80 KB   4 /   5 Chunks Created ArrayPool buffer for chunk=002e5ebf type=Single bytes=16384 refCount=1
+      48 KB /       80 KB   3 /   5 Chunks Returned ArrayPool buffer for chunk=0184b673 type=Single bytes=16384 refCount=0
+      64 KB /       80 KB   4 /   5 Chunks Created ArrayPool buffer for chunk=02df9fa8 type=Single bytes=16384 refCount=1
+      48 KB /       80 KB   3 /   5 Chunks Returned ArrayPool buffer for chunk=005c39d4 type=Single bytes=16384 refCount=0
+      64 KB /       80 KB   4 /   5 Chunks Created ArrayPool buffer for chunk=025ee953 type=Single bytes=16384 refCount=1
+      80 KB /       80 KB   5 /   5 Chunks Created ArrayPool buffer for chunk=00c06e73 type=Single bytes=16384 refCount=1
+      96 KB /       96 KB   6 /   6 Chunks Created ArrayPool buffer for chunk=01cc831b type=Single bytes=16384 refCount=1
+     112 KB /      112 KB   7 /   7 Chunks Created ArrayPool buffer for chunk=002ada1a type=Single bytes=16384 refCount=1
+[readChunkSlices] Reading chunk slice 3: ../data/volume/image_003.tiff as Byte
+     116 KB /      116 KB   8 /   8 Chunks Created ArrayPool buffer for chunk=00dab509 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 3
+     132 KB /      132 KB   9 /   9 Chunks Created ArrayPool buffer for chunk=00c68208 type=Single bytes=16384 refCount=1
+     128 KB /      132 KB   8 /   9 Chunks Returned ArrayPool buffer for chunk=00dab509 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 4: ../data/volume/image_004.tiff as Byte
+     132 KB /      132 KB   9 /   9 Chunks Created ArrayPool buffer for chunk=027cbafa type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 4
+     148 KB /      148 KB  10 /  10 Chunks Created ArrayPool buffer for chunk=00212e63 type=Single bytes=16384 refCount=1
+     144 KB /      148 KB   9 /  10 Chunks Returned ArrayPool buffer for chunk=027cbafa type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 5: ../data/volume/image_005.tiff as Byte
+     148 KB /      148 KB  10 /  10 Chunks Created ArrayPool buffer for chunk=03c2413d type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 5
+     164 KB /      164 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=01016400 type=Single bytes=16384 refCount=1
+     160 KB /      164 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=03c2413d type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=01285410 type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=00c68208 type=Single bytes=16384 refCount=0
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=005818d1 type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=00212e63 type=Single bytes=16384 refCount=0
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=02b3b1be type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=01016400 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=019185e6 type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=01285410 type=Single bytes=16384 refCount=0
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=03f8b095 type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=005818d1 type=Single bytes=16384 refCount=0
+     176 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=033a0929 type=Single bytes=16384 refCount=1
+     160 KB /      176 KB  10 /  11 Chunks Returned ArrayPool buffer for chunk=02b3b1be type=Single bytes=16384 refCount=0
+[readChunkSlices] Reading chunk slice 6: ../data/volume/image_006.tiff as Byte
+     164 KB /      176 KB  11 /  11 Chunks Created ArrayPool buffer for chunk=017c2b21 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 6
+     180 KB /      180 KB  12 /  12 Chunks Created ArrayPool buffer for chunk=0310e2cb type=Single bytes=16384 refCount=1
+     176 KB /      180 KB  11 /  12 Chunks Returned ArrayPool buffer for chunk=017c2b21 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 7: ../data/volume/image_007.tiff as Byte
+     180 KB /      180 KB  12 /  12 Chunks Created ArrayPool buffer for chunk=00e9b10d type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 7
+     196 KB /      196 KB  13 /  13 Chunks Created ArrayPool buffer for chunk=02790e95 type=Single bytes=16384 refCount=1
+     192 KB /      196 KB  12 /  13 Chunks Returned ArrayPool buffer for chunk=00e9b10d type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 8: ../data/volume/image_008.tiff as Byte
+     196 KB /      196 KB  13 /  13 Chunks Created ArrayPool buffer for chunk=03b6a6e4 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 8
+     212 KB /      212 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=03b0e7d9 type=Single bytes=16384 refCount=1
+     208 KB /      212 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=03b6a6e4 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=030a43a2 type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=0310e2cb type=Single bytes=16384 refCount=0
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=02f185a7 type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=03b0e7d9 type=Single bytes=16384 refCount=0
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=03c2c062 type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=02790e95 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=0029a95e type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=030a43a2 type=Single bytes=16384 refCount=0
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=02f9c81d type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=03c2c062 type=Single bytes=16384 refCount=0
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=00e85125 type=Single bytes=16384 refCount=1
+     208 KB /      224 KB  13 /  14 Chunks Returned ArrayPool buffer for chunk=02f185a7 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      224 KB  14 /  14 Chunks Created ArrayPool buffer for chunk=00b82fb5 type=Single bytes=16384 refCount=1
+     240 KB /      240 KB  15 /  15 Chunks Created ArrayPool buffer for chunk=027d6a68 type=Single bytes=16384 refCount=1
+     224 KB /      240 KB  14 /  15 Chunks Returned ArrayPool buffer for chunk=025ee953 type=Single bytes=16384 refCount=0
+     240 KB /      240 KB  15 /  15 Chunks Created ArrayPool buffer for chunk=0193ba7a type=Single bytes=16384 refCount=1
+     224 KB /      240 KB  14 /  15 Chunks Returned ArrayPool buffer for chunk=00c06e73 type=Single bytes=16384 refCount=0
+     208 KB /      240 KB  13 /  15 Chunks Returned ArrayPool buffer for chunk=01cc831b type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 0
+     212 KB /      240 KB  14 /  15 Chunks Created ArrayPool buffer for chunk=00dd679a type=Byte bytes=4096 refCount=1
+     196 KB /      240 KB  13 /  15 Chunks Returned ArrayPool buffer for chunk=00b82fb5 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 0
+[writeChunkSlices] Saved chunk slice 0 to ../tmp/smoothWGauss/image_000.tiff as Byte
+     192 KB /      240 KB  12 /  15 Chunks Returned ArrayPool buffer for chunk=00dd679a type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 1
+     196 KB /      240 KB  13 /  15 Chunks Created ArrayPool buffer for chunk=03595a32 type=Byte bytes=4096 refCount=1
+     180 KB /      240 KB  12 /  15 Chunks Returned ArrayPool buffer for chunk=0193ba7a type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 1
+[writeChunkSlices] Saved chunk slice 1 to ../tmp/smoothWGauss/image_001.tiff as Byte
+     176 KB /      240 KB  11 /  15 Chunks Returned ArrayPool buffer for chunk=03595a32 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 2
+     180 KB /      240 KB  12 /  15 Chunks Created ArrayPool buffer for chunk=011f37c6 type=Byte bytes=4096 refCount=1
+     164 KB /      240 KB  11 /  15 Chunks Returned ArrayPool buffer for chunk=027d6a68 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 2
+[writeChunkSlices] Saved chunk slice 2 to ../tmp/smoothWGauss/image_002.tiff as Byte
+     160 KB /      240 KB  10 /  15 Chunks Returned ArrayPool buffer for chunk=011f37c6 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 9: ../data/volume/image_009.tiff as Byte
+     164 KB /      240 KB  11 /  15 Chunks Created ArrayPool buffer for chunk=0259f3b6 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 9
+     180 KB /      240 KB  12 /  15 Chunks Created ArrayPool buffer for chunk=03003957 type=Single bytes=16384 refCount=1
+     176 KB /      240 KB  11 /  15 Chunks Returned ArrayPool buffer for chunk=0259f3b6 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 10: ../data/volume/image_010.tiff as Byte
+     180 KB /      240 KB  12 /  15 Chunks Created ArrayPool buffer for chunk=0308499c type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 10
+     196 KB /      240 KB  13 /  15 Chunks Created ArrayPool buffer for chunk=0032a3ab type=Single bytes=16384 refCount=1
+     192 KB /      240 KB  12 /  15 Chunks Returned ArrayPool buffer for chunk=0308499c type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 11: ../data/volume/image_011.tiff as Byte
+     196 KB /      240 KB  13 /  15 Chunks Created ArrayPool buffer for chunk=0351a7bf type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 11
+     212 KB /      240 KB  14 /  15 Chunks Created ArrayPool buffer for chunk=02cd3eb4 type=Single bytes=16384 refCount=1
+     208 KB /      240 KB  13 /  15 Chunks Returned ArrayPool buffer for chunk=0351a7bf type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      240 KB  14 /  15 Chunks Created ArrayPool buffer for chunk=03aa1014 type=Single bytes=16384 refCount=1
+     240 KB /      240 KB  15 /  15 Chunks Created ArrayPool buffer for chunk=0089517e type=Single bytes=16384 refCount=1
+     224 KB /      240 KB  14 /  15 Chunks Returned ArrayPool buffer for chunk=03003957 type=Single bytes=16384 refCount=0
+     208 KB /      240 KB  13 /  15 Chunks Returned ArrayPool buffer for chunk=02cd3eb4 type=Single bytes=16384 refCount=0
+     224 KB /      240 KB  14 /  15 Chunks Created ArrayPool buffer for chunk=0049ba9a type=Single bytes=16384 refCount=1
+     208 KB /      240 KB  13 /  15 Chunks Returned ArrayPool buffer for chunk=0032a3ab type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      240 KB  14 /  15 Chunks Created ArrayPool buffer for chunk=03945300 type=Single bytes=16384 refCount=1
+     240 KB /      240 KB  15 /  15 Chunks Created ArrayPool buffer for chunk=038e3b4f type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=020c4eb1 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=03aa1014 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0089517e type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0049ba9a type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03027487 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=006fff22 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=031cb802 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=002ada1a type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03f19e1d type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=002e5ebf type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 3
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=002fdfee type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=006fff22 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 3
+[writeChunkSlices] Saved chunk slice 3 to ../tmp/smoothWGauss/image_003.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=002fdfee type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 4
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02eb5d7d type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03027487 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 4
+[writeChunkSlices] Saved chunk slice 4 to ../tmp/smoothWGauss/image_004.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02eb5d7d type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 5
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0004832b type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=031cb802 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 5
+[writeChunkSlices] Saved chunk slice 5 to ../tmp/smoothWGauss/image_005.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0004832b type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 12: ../data/volume/image_012.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0240d846 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 12
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01587ff5 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0240d846 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 13: ../data/volume/image_013.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03067ec8 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 13
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03bc5cbc type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03067ec8 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 14: ../data/volume/image_014.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=00568164 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 14
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01cca86f type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00568164 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03338f19 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=002f1498 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00a6f54d type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=01cca86f type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01587ff5 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03bc5cbc type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=033abd19 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01555552 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00217435 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=03338f19 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=002f1498 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00a6f54d type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02aaaa52 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02df9fa8 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00d5cbc7 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=019185e6 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03d18310 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03f8b095 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 6
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01554b5c type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02aaaa52 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 6
+[writeChunkSlices] Saved chunk slice 6 to ../tmp/smoothWGauss/image_006.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01554b5c type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 7
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02a98970 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00d5cbc7 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 7
+[writeChunkSlices] Saved chunk slice 7 to ../tmp/smoothWGauss/image_007.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02a98970 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 8
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=013491b2 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03d18310 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 8
+[writeChunkSlices] Saved chunk slice 8 to ../tmp/smoothWGauss/image_008.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=013491b2 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 15: ../data/volume/image_015.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=002fc056 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 15
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03eac713 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=002fc056 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 16: ../data/volume/image_016.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=02425494 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 16
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0370f030 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02425494 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 17: ../data/volume/image_017.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02f4813f type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 17
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01b2a42c type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02f4813f type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02e673db type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=013c98fe type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01b2a42c type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0043b3fa type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03eac713 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0370f030 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03dd54ce type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=013c98fe type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=018dc385 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0043b3fa type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=034ebeb2 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02e673db type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00129b5b type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=033a0929 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02618fba type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0029a95e type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00a109fd type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02f9c81d type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 9
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=021b994f type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00129b5b type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 9
+[writeChunkSlices] Saved chunk slice 9 to ../tmp/smoothWGauss/image_009.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=021b994f type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 10
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01205df3 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02618fba type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 10
+[writeChunkSlices] Saved chunk slice 10 to ../tmp/smoothWGauss/image_010.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=01205df3 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 11
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00aaa494 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00a109fd type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 11
+[writeChunkSlices] Saved chunk slice 11 to ../tmp/smoothWGauss/image_011.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=00aaa494 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 18: ../data/volume/image_018.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0135d1c1 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 18
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=016a34e3 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0135d1c1 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 19: ../data/volume/image_019.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01b656a1 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 19
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03f51b42 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01b656a1 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 20: ../data/volume/image_020.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=031b3c73 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 20
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=013bf581 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=031b3c73 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01eb2396 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0019c5e2 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=016a34e3 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=013bf581 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0354a4d5 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03f51b42 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0049eb54 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03b999bf type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01eb2396 type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0096ac34 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0019c5e2 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0354a4d5 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02104df7 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00e85125 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=011181ff type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03945300 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01d338bf type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=020c4eb1 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 12
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03566544 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02104df7 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 12
+[writeChunkSlices] Saved chunk slice 12 to ../tmp/smoothWGauss/image_012.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03566544 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 13
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02164e94 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=011181ff type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 13
+[writeChunkSlices] Saved chunk slice 13 to ../tmp/smoothWGauss/image_013.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02164e94 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 14
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03d47224 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=01d338bf type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 14
+[writeChunkSlices] Saved chunk slice 14 to ../tmp/smoothWGauss/image_014.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=03d47224 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 21: ../data/volume/image_021.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=038733ab type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 21
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=028a77be type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=038733ab type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 22: ../data/volume/image_022.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=02034e89 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 22
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=027a59e5 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02034e89 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 23: ../data/volume/image_023.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03aefe39 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 23
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=004abe4b type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03aefe39 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=006d5cfb type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=027a59e5 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02fbb9f6 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02cd80e8 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=004abe4b type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=028a77be type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03b3a195 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=028410df type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02cd80e8 type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=00f8a09b type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=006d5cfb type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02fbb9f6 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00f65a94 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=00f5e94d type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00652cca type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=038e3b4f type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01555552 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00217435 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 15
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=039b1779 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00f65a94 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 15
+[writeChunkSlices] Saved chunk slice 15 to ../tmp/smoothWGauss/image_015.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=039b1779 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 16
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=016a648c type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00652cca type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 16
+[writeChunkSlices] Saved chunk slice 16 to ../tmp/smoothWGauss/image_016.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=016a648c type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 17
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0060883d type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00f5e94d type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 17
+[writeChunkSlices] Saved chunk slice 17 to ../tmp/smoothWGauss/image_017.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0060883d type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 24: ../data/volume/image_024.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=004caca0 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 24
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=024a2930 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=004caca0 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 25: ../data/volume/image_025.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=001560f8 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 25
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01c0f46a type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=001560f8 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 26: ../data/volume/image_026.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=00d40cba type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 26
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01650b46 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00d40cba type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0149ecca type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03db6dd2 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=01f3b0ec type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=024a2930 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01650b46 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01c0f46a type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03db70e2 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03106ca3 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00389238 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=03db6dd2 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0149ecca type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01f3b0ec type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0058e960 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=033abd19 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=002d2224 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03dd54ce type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03dbc9a8 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=018dc385 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 18
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=034b24ed type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0058e960 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 18
+[writeChunkSlices] Saved chunk slice 18 to ../tmp/smoothWGauss/image_018.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=034b24ed type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 19
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=012a0781 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=002d2224 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 19
+[writeChunkSlices] Saved chunk slice 19 to ../tmp/smoothWGauss/image_019.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=012a0781 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 20
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00729da4 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03dbc9a8 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 20
+[writeChunkSlices] Saved chunk slice 20 to ../tmp/smoothWGauss/image_020.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=00729da4 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 27: ../data/volume/image_027.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0166ee84 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 27
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=017190d5 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0166ee84 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 28: ../data/volume/image_028.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0250e18d type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 28
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=00a2809f type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0250e18d type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 29: ../data/volume/image_029.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01548d14 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 29
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03ef92af type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01548d14 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03e5d809 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00a2809f type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02a7085e type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0285ef4f type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=017190d5 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03ef92af type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03b3afc3 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0109791d type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02a7085e type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=015b9671 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0285ef4f type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03e5d809 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01bd6b01 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=034ebeb2 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=023cbe78 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0049eb54 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0212b849 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0096ac34 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 21
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0089c729 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01bd6b01 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 21
+[writeChunkSlices] Saved chunk slice 21 to ../tmp/smoothWGauss/image_021.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0089c729 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 22
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=034d5664 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=023cbe78 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 22
+[writeChunkSlices] Saved chunk slice 22 to ../tmp/smoothWGauss/image_022.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=034d5664 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 23
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0158163f type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0212b849 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 23
+[writeChunkSlices] Saved chunk slice 23 to ../tmp/smoothWGauss/image_023.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0158163f type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 30: ../data/volume/image_030.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=001ee05f type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 30
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=037f6ad8 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=001ee05f type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 31: ../data/volume/image_031.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=016f1a8e type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 31
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0196021c type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=016f1a8e type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 32: ../data/volume/image_032.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01fe3d36 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 32
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01ccef2a type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01fe3d36 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=003717d6 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02c78762 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=0039d33c type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=037f6ad8 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01ccef2a type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0196021c type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=023db349 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02d69139 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00be53f4 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=003717d6 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02c78762 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0039d33c type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00fd4f5c type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0102fd54 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=039ce30f type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=03b999bf type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03b3a195 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=028410df type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 24
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00b1fd6f type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00fd4f5c type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 24
+[writeChunkSlices] Saved chunk slice 24 to ../tmp/smoothWGauss/image_024.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00b1fd6f type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 25
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0029b5a5 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=039ce30f type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 25
+[writeChunkSlices] Saved chunk slice 25 to ../tmp/smoothWGauss/image_025.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0029b5a5 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 26
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00b993c2 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0102fd54 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 26
+[writeChunkSlices] Saved chunk slice 26 to ../tmp/smoothWGauss/image_026.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=00b993c2 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 33: ../data/volume/image_033.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0105bd00 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 33
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01a66917 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0105bd00 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 34: ../data/volume/image_034.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03d9e7ab type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 34
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03af3e75 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03d9e7ab type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 35: ../data/volume/image_035.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02da1354 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 35
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02b43092 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02da1354 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02698098 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=016e9d29 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=03dea045 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=01a66917 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02b43092 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03af3e75 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01f39154 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=00fcb6f5 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02698098 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=016e9d29 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=014325b3 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03dea045 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0086716d type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=00977687 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=028217c0 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=00f8a09b type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03106ca3 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00389238 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 27
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01286d50 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00977687 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 27
+[writeChunkSlices] Saved chunk slice 27 to ../tmp/smoothWGauss/image_027.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01286d50 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 28
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0194621d type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=028217c0 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 28
+[writeChunkSlices] Saved chunk slice 28 to ../tmp/smoothWGauss/image_028.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0194621d type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 29
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01cf1d4d type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0086716d type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 29
+[writeChunkSlices] Saved chunk slice 29 to ../tmp/smoothWGauss/image_029.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=01cf1d4d type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 36: ../data/volume/image_036.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=00abf2cf type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 36
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=021aeb04 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00abf2cf type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 37: ../data/volume/image_037.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00354758 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 37
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=005eda3d type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00354758 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 38: ../data/volume/image_038.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03c7e714 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 38
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0365f4ab type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03c7e714 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=036e64c3 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=035d1219 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0365f4ab type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=007651c8 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=021aeb04 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=005eda3d type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02a27c1c type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02f4903b type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=016743c1 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=035d1219 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=036e64c3 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=007651c8 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0158d88c type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03542e4e type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00b2ace8 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=03db70e2 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03b3afc3 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=015b9671 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 30
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01e7cc6c type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03542e4e type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 30
+[writeChunkSlices] Saved chunk slice 30 to ../tmp/smoothWGauss/image_030.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01e7cc6c type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 31
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0003c4e8 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00b2ace8 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 31
+[writeChunkSlices] Saved chunk slice 31 to ../tmp/smoothWGauss/image_031.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0003c4e8 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 32
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=004f270b type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0158d88c type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 32
+[writeChunkSlices] Saved chunk slice 32 to ../tmp/smoothWGauss/image_032.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=004f270b type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 39: ../data/volume/image_039.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=027e33ed type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 39
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=005a4276 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=027e33ed type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 40: ../data/volume/image_040.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=036773b3 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 40
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=037c7dbb type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=036773b3 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 41: ../data/volume/image_041.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01365061 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 41
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=017497f8 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01365061 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=003d9651 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=037c7dbb type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01d74c59 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=017497f8 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0290776c type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=005a4276 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01d9cbdc type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0290776c type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=001e08ef type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=003d9651 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02fa0749 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01d74c59 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02ddb91a type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0109791d type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0252d355 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=023db349 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00574a9e type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00be53f4 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 33
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00302f24 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02ddb91a type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 33
+[writeChunkSlices] Saved chunk slice 33 to ../tmp/smoothWGauss/image_033.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00302f24 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 34
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03f3de01 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0252d355 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 34
+[writeChunkSlices] Saved chunk slice 34 to ../tmp/smoothWGauss/image_034.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03f3de01 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 35
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0301361e type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00574a9e type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 35
+[writeChunkSlices] Saved chunk slice 35 to ../tmp/smoothWGauss/image_035.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0301361e type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 42: ../data/volume/image_042.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=009dc8d9 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 42
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=02ce076e type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=009dc8d9 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 43: ../data/volume/image_043.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03c71308 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 43
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03c5c042 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03c71308 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 44: ../data/volume/image_044.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0394c98b type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 44
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0081211d type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0394c98b type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0361f0aa type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02a9c93e type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0081211d type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03197088 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02ce076e type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03c5c042 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=028a1616 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02184351 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02a9c93e type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0361f0aa type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01163b29 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03197088 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00bfa039 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01f53151 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=02d2da63 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=02d69139 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01f39154 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=014325b3 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 36
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=007020d4 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01f53151 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 36
+[writeChunkSlices] Saved chunk slice 36 to ../tmp/smoothWGauss/image_036.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=007020d4 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 37
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0034bec2 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02d2da63 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 37
+[writeChunkSlices] Saved chunk slice 37 to ../tmp/smoothWGauss/image_037.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0034bec2 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 38
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=039f920c type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00bfa039 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 38
+[writeChunkSlices] Saved chunk slice 38 to ../tmp/smoothWGauss/image_038.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=039f920c type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 45: ../data/volume/image_045.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=02101bdd type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 45
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00540705 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02101bdd type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 46: ../data/volume/image_046.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=002503c2 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 46
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01598b13 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=002503c2 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 47: ../data/volume/image_047.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01f119de type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 47
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03d8bd1e type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01f119de type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0253556f type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00540705 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=034bea32 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01598b13 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01b5267c type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03d8bd1e type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=020b591b type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=013a361b type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0253556f type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01855c13 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01b5267c type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=034bea32 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03a3e103 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01c67037 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=00fcb6f5 type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=001b6e3b type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02a27c1c type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=016743c1 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 39
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02af8591 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03a3e103 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 39
+[writeChunkSlices] Saved chunk slice 39 to ../tmp/smoothWGauss/image_039.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02af8591 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 40
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=035e4df9 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=001b6e3b type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 40
+[writeChunkSlices] Saved chunk slice 40 to ../tmp/smoothWGauss/image_040.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=035e4df9 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 41
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00a14514 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=01c67037 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 41
+[writeChunkSlices] Saved chunk slice 41 to ../tmp/smoothWGauss/image_041.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=00a14514 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 48: ../data/volume/image_048.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=034efbfe type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 48
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=026a6bcc type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=034efbfe type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 49: ../data/volume/image_049.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01619490 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 49
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=031a78ee type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01619490 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 50: ../data/volume/image_050.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02d37a7e type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 50
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0090b441 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02d37a7e type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00ea0d65 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=026a6bcc type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=031b7cc7 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01473483 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=031a78ee type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0090b441 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01d3ef99 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=021d22a6 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=02d74ec6 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=00ea0d65 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01473483 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=031b7cc7 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03a1a132 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=014cecd3 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02f4903b type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03a97642 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01d9cbdc type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=001e08ef type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 42
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=025c4c5e type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03a1a132 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 42
+[writeChunkSlices] Saved chunk slice 42 to ../tmp/smoothWGauss/image_042.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=025c4c5e type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 43
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=035709a6 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03a97642 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 43
+[writeChunkSlices] Saved chunk slice 43 to ../tmp/smoothWGauss/image_043.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=035709a6 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 44
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03946505 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=014cecd3 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 44
+[writeChunkSlices] Saved chunk slice 44 to ../tmp/smoothWGauss/image_044.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=03946505 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 51: ../data/volume/image_051.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=007299cc type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 51
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00903a94 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=007299cc type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 52: ../data/volume/image_052.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00d87784 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 52
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03494622 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00d87784 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 53: ../data/volume/image_053.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=019722fb type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 53
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02d80e54 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=019722fb type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00e6b37d type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03494622 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01b6d401 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02d80e54 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=013a122f type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00903a94 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0164a0e0 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02ecb94f type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=013a122f type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01b6d401 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01b60425 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00e6b37d type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=019e7843 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=038b406f type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=016b338b type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=02fa0749 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=028a1616 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01163b29 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 45
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0320500c type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=038b406f type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 45
+[writeChunkSlices] Saved chunk slice 45 to ../tmp/smoothWGauss/image_045.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0320500c type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 46
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03ab91d7 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=019e7843 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 46
+[writeChunkSlices] Saved chunk slice 46 to ../tmp/smoothWGauss/image_046.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03ab91d7 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 47
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03cc142f type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=016b338b type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 47
+[writeChunkSlices] Saved chunk slice 47 to ../tmp/smoothWGauss/image_047.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=03cc142f type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 54: ../data/volume/image_054.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=01cb3a6f type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 54
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01abcb2d type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=01cb3a6f type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 55: ../data/volume/image_055.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0317aab9 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 55
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=00f10131 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0317aab9 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 56: ../data/volume/image_056.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=03c51911 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 56
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=032b0e76 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03c51911 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02882faf type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02f39f9b type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=01abcb2d type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=007eead7 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=032b0e76 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00f10131 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=012be968 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=01991491 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02882faf type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02f39f9b type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0257f12e type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=007eead7 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=009a2598 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02575482 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=02184351 type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02b5dbac type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=020b591b type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01855c13 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 48
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=00a51587 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=009a2598 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 48
+[writeChunkSlices] Saved chunk slice 48 to ../tmp/smoothWGauss/image_048.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=00a51587 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 49
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=018ac423 type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=02b5dbac type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 49
+[writeChunkSlices] Saved chunk slice 49 to ../tmp/smoothWGauss/image_049.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=018ac423 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 50
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=006216e0 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02575482 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 50
+[writeChunkSlices] Saved chunk slice 50 to ../tmp/smoothWGauss/image_050.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=006216e0 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 57: ../data/volume/image_057.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=000be074 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 57
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00f96992 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=000be074 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 58: ../data/volume/image_058.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0075a903 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 58
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01a6dd4a type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0075a903 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 59: ../data/volume/image_059.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=02b02715 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 59
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=007334c6 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02b02715 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01735440 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=03e492c3 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=00f96992 type=Single bytes=16384 refCount=0
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=0048bfff type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=007334c6 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01a6dd4a type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=0275e954 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=00e4a019 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=0283bfe5 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=01735440 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=03e492c3 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0048bfff type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03ac23eb type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=013a361b type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=010abc28 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01d3ef99 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=01e622dd type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=02d74ec6 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 51
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=011ef252 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=03ac23eb type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 51
+[writeChunkSlices] Saved chunk slice 51 to ../tmp/smoothWGauss/image_051.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=011ef252 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 52
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0389e0cb type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=010abc28 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 52
+[writeChunkSlices] Saved chunk slice 52 to ../tmp/smoothWGauss/image_052.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0389e0cb type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 53
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=024f70af type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=01e622dd type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 53
+[writeChunkSlices] Saved chunk slice 53 to ../tmp/smoothWGauss/image_053.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=024f70af type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 60: ../data/volume/image_060.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0311f30e type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 60
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01088896 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0311f30e type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 61: ../data/volume/image_061.tiff as Byte
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=01f778fe type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 61
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0108b4d3 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01f778fe type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 62: ../data/volume/image_062.tiff as Byte
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01fc7bf8 type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 62
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=019a0b2b type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01fc7bf8 type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=027343fa type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=028d31df type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00843e66 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=01088896 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=019a0b2b type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=0108b4d3 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=030eb365 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=02683540 type=Single bytes=16384 refCount=1
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=027343fa type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=028d31df type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=02d91e68 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00843e66 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     224 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=03cf7e92 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Created ArrayPool buffer for chunk=010fb248 type=Single bytes=16384 refCount=1
+     256 KB /      256 KB  16 /  16 Chunks Created ArrayPool buffer for chunk=00aa5272 type=Single bytes=16384 refCount=1
+     240 KB /      256 KB  15 /  16 Chunks Returned ArrayPool buffer for chunk=021d22a6 type=Single bytes=16384 refCount=0
+     224 KB /      256 KB  14 /  16 Chunks Returned ArrayPool buffer for chunk=0164a0e0 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=01b60425 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 54
+     212 KB /      256 KB  14 /  16 Chunks Created ArrayPool buffer for chunk=034b56f4 type=Byte bytes=4096 refCount=1
+     196 KB /      256 KB  13 /  16 Chunks Returned ArrayPool buffer for chunk=00aa5272 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 54
+[writeChunkSlices] Saved chunk slice 54 to ../tmp/smoothWGauss/image_054.tiff as Byte
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=034b56f4 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 55
+     196 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=0388d9bd type=Byte bytes=4096 refCount=1
+     180 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=03cf7e92 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 55
+[writeChunkSlices] Saved chunk slice 55 to ../tmp/smoothWGauss/image_055.tiff as Byte
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0388d9bd type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 56
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0280aa81 type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=010fb248 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 56
+[writeChunkSlices] Saved chunk slice 56 to ../tmp/smoothWGauss/image_056.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0280aa81 type=Byte bytes=4096 refCount=0
+[readChunkSlices] Reading chunk slice 63: ../data/volume/image_063.tiff as Byte
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=009350ab type=Byte bytes=4096 refCount=1
+[chunkCast.Byte.Single] Processing item 63
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=00b02360 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=009350ab type=Byte bytes=4096 refCount=0
+[chunkConvolveNativeX.parallelCollect.Single.k9.workers3] Processing batch of 1 windows
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03f401f8 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=00b02360 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeY.parallelCollect.Single.k9.workers3] Processing batch of 1 windows
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=02a43918 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03f401f8 type=Single bytes=16384 refCount=0
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=009a77d2 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=02ecb94f type=Single bytes=16384 refCount=0
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0005620b type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=012be968 type=Single bytes=16384 refCount=0
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=0344c46c type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0257f12e type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 57
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=017f92df type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=009a77d2 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 57
+[writeChunkSlices] Saved chunk slice 57 to ../tmp/smoothWGauss/image_057.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=017f92df type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 58
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=0373a359 type=Byte bytes=4096 refCount=1
+     148 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=0005620b type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 58
+[writeChunkSlices] Saved chunk slice 58 to ../tmp/smoothWGauss/image_058.tiff as Byte
+     144 KB /      256 KB   9 /  16 Chunks Returned ArrayPool buffer for chunk=0373a359 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 59
+     148 KB /      256 KB  10 /  16 Chunks Created ArrayPool buffer for chunk=0019811b type=Byte bytes=4096 refCount=1
+     132 KB /      256 KB   9 /  16 Chunks Returned ArrayPool buffer for chunk=0344c46c type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 59
+[writeChunkSlices] Saved chunk slice 59 to ../tmp/smoothWGauss/image_059.tiff as Byte
+     128 KB /      256 KB   8 /  16 Chunks Returned ArrayPool buffer for chunk=0019811b type=Byte bytes=4096 refCount=0
+     144 KB /      256 KB   9 /  16 Chunks Created ArrayPool buffer for chunk=02e3a019 type=Single bytes=16384 refCount=1
+     160 KB /      256 KB  10 /  16 Chunks Created ArrayPool buffer for chunk=03c922e1 type=Single bytes=16384 refCount=1
+     176 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=01c8f391 type=Single bytes=16384 refCount=1
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 3 windows
+     192 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=03c39778 type=Single bytes=16384 refCount=1
+     208 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=01400c58 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=01991491 type=Single bytes=16384 refCount=0
+     208 KB /      256 KB  13 /  16 Chunks Created ArrayPool buffer for chunk=00710af6 type=Single bytes=16384 refCount=1
+     192 KB /      256 KB  12 /  16 Chunks Returned ArrayPool buffer for chunk=0275e954 type=Single bytes=16384 refCount=0
+     176 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=0283bfe5 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 60
+     180 KB /      256 KB  12 /  16 Chunks Created ArrayPool buffer for chunk=012828af type=Byte bytes=4096 refCount=1
+     164 KB /      256 KB  11 /  16 Chunks Returned ArrayPool buffer for chunk=03c39778 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 60
+[writeChunkSlices] Saved chunk slice 60 to ../tmp/smoothWGauss/image_060.tiff as Byte
+     160 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=012828af type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 61
+     164 KB /      256 KB  11 /  16 Chunks Created ArrayPool buffer for chunk=018c9bd6 type=Byte bytes=4096 refCount=1
+     148 KB /      256 KB  10 /  16 Chunks Returned ArrayPool buffer for chunk=00710af6 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 61
+[writeChunkSlices] Saved chunk slice 61 to ../tmp/smoothWGauss/image_061.tiff as Byte
+     144 KB /      256 KB   9 /  16 Chunks Returned ArrayPool buffer for chunk=018c9bd6 type=Byte bytes=4096 refCount=0
+[chunkCast.Single.Byte] Processing item 62
+     148 KB /      256 KB  10 /  16 Chunks Created ArrayPool buffer for chunk=00eda750 type=Byte bytes=4096 refCount=1
+     132 KB /      256 KB   9 /  16 Chunks Returned ArrayPool buffer for chunk=01400c58 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 62
+[writeChunkSlices] Saved chunk slice 62 to ../tmp/smoothWGauss/image_062.tiff as Byte
+     128 KB /      256 KB   8 /  16 Chunks Returned ArrayPool buffer for chunk=00eda750 type=Byte bytes=4096 refCount=0
+     144 KB /      256 KB   9 /  16 Chunks Created ArrayPool buffer for chunk=02ebf421 type=Single bytes=16384 refCount=1
+[chunkConvolveNativeZ.parallelCollect.Single.k9.workers3] Processing batch of 2 windows
+     160 KB /      256 KB  10 /  16 Chunks Created ArrayPool buffer for chunk=00baa7c3 type=Single bytes=16384 refCount=1
+     144 KB /      256 KB   9 /  16 Chunks Returned ArrayPool buffer for chunk=00e4a019 type=Single bytes=16384 refCount=0
+     128 KB /      256 KB   8 /  16 Chunks Returned ArrayPool buffer for chunk=030eb365 type=Single bytes=16384 refCount=0
+     112 KB /      256 KB   7 /  16 Chunks Returned ArrayPool buffer for chunk=02d91e68 type=Single bytes=16384 refCount=0
+      96 KB /      256 KB   6 /  16 Chunks Returned ArrayPool buffer for chunk=02683540 type=Single bytes=16384 refCount=0
+      80 KB /      256 KB   5 /  16 Chunks Returned ArrayPool buffer for chunk=02a43918 type=Single bytes=16384 refCount=0
+      64 KB /      256 KB   4 /  16 Chunks Returned ArrayPool buffer for chunk=02e3a019 type=Single bytes=16384 refCount=0
+      48 KB /      256 KB   3 /  16 Chunks Returned ArrayPool buffer for chunk=03c922e1 type=Single bytes=16384 refCount=0
+      32 KB /      256 KB   2 /  16 Chunks Returned ArrayPool buffer for chunk=01c8f391 type=Single bytes=16384 refCount=0
+      16 KB /      256 KB   1 /  16 Chunks Returned ArrayPool buffer for chunk=02ebf421 type=Single bytes=16384 refCount=0
+[chunkCast.Single.Byte] Processing item 63
+      20 KB /      256 KB   2 /  16 Chunks Created ArrayPool buffer for chunk=0125012e type=Byte bytes=4096 refCount=1
+       4 KB /      256 KB   1 /  16 Chunks Returned ArrayPool buffer for chunk=00baa7c3 type=Single bytes=16384 refCount=0
+[writeChunkSlices "../tmp/smoothWGauss/*.tiff"] Processing item 63
+[writeChunkSlices] Saved chunk slice 63 to ../tmp/smoothWGauss/image_063.tiff as Byte
+       0 KB /      256 KB   0 /  16 Chunks Returned ArrayPool buffer for chunk=0125012e type=Byte bytes=4096 refCount=0
+[sink] Run summary:
+estimated peak / available memory 320 KB / 2097152 KB
+Measured peak delta, baseline, peak: 11584 KB (baseline 67312 KB, peak 78896 KB)
+Estimated/actual time uncalibrated cost score 262208 / 446,9764 ms.
+[sink] Pipeline cost terms: stage=ignore;inputLength=64;outputLength=64;multiplicity=64;memoryPeakBytes=4096;estimatedMilliseconds=0|stage=writeChunkSlices "../tmp/smoothWGauss/*.tiff";inputLength=64;outputLength=64;multiplicity=64;memoryPeakBytes=4096;estimatedMilliseconds=uncalibrated|stage=chunkCast.Single.Byte;inputLength=64;outputLength=64;multiplicity=64;memoryPeakBytes=4096;estimatedMilliseconds=0|stage=chunkConvolveNativeZ.parallelCollect.Single.k9.workers3 o chunkConvolveNativeY.parallelCollect.Single.k9.workers3 o chunkConvolveNativeX.parallelCollect.Single.k9.workers3;inputLength=64;outputLength=64;multiplicity=64;memoryPeakBytes=327680;estimatedMilliseconds=0|stage=chunkCast.Byte.Single;inputLength=64;outputLength=64;multiplicity=64;memoryPeakBytes=4096;estimatedMilliseconds=0
+[sink] Cleaning
+[sink] Done
+[chunkStats] created=392, released=392, live=0, peakLive=16, incRef=520, decRef=912, liveBytes=0 (0,0 MiB), peakLiveBytes=262144 (0,2 MiB)

@@ -11,7 +11,7 @@
     { "id": "gradient", "functionId": "Gradient", "x": 300.0, "y": 120.0,
       "parameters": [
         { "key": "sigma", "value": "1.0", "useInput": false },
-        { "key": "radius", "value": "7", "useInput": false } ] },
+        { "key": "windowSize", "value": "7", "useInput": false } ] },
     { "id": "covariance", "functionId": "CovarianceMatrix", "x": 520.0, "y": 120.0,
       "parameters": [] },
     { "id": "write", "functionId": "WriteMatrix", "x": 740.0, "y": 120.0,

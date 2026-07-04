@@ -51,6 +51,7 @@ let identity<'T> : Stage<'T, 'T> = StackCore.identityStage "identity"
 let windowSkipTakeM outputStart outputCount = StackCore.windowSkipTakeM outputStart outputCount
 let skip count = StackCore.skip count
 let take count = StackCore.take count
+let trim before after = StackCore.trim before after
 let flattenList () = StackCore.flattenList ()
 let failTypeMismatch<'T> = StackCore.failTypeMismatch<'T>
 let tap<'T> (name: string) : Stage<'T, 'T> = SlimPipeline.Stage.tap name
@@ -244,7 +245,7 @@ let mapi<'T, 'U when 'T: equality and 'U: equality
 let repeat<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkRepeat<'T>
 let repeatStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkRepeatStage<'T>
 let pad<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.pad<'T>
-let crop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.crop<'T>
+let cropSides<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.cropSides<'T>
 let squeeze<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.squeeze<'T>
 let concatenateAlong<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.concatenateAlong<'T>
 let permuteAxes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> order =
@@ -270,6 +271,10 @@ let vectorCrop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and
     ChunkFunctions.vectorCrop<'T>
 let cropXY minX maxX minY maxY =
     ChunkFunctions.cropXY minX maxX minY maxY
+let crop minX maxX minY maxY minZ maxZ =
+    ChunkFunctions.crop minX maxX minY maxY minZ maxZ
+let cropBoundary boundary =
+    ChunkFunctions.cropBoundary boundary
 let colorToVector3 = ChunkFunctions.colorToVector3
 let vectorDot = ChunkFunctions.vectorDot
 let vectorMagnitude = ChunkFunctions.vectorMagnitude
@@ -753,7 +758,7 @@ let maskAnd = ChunkFunctions.maskAnd
 let maskOr = ChunkFunctions.maskOr
 let maskXor = ChunkFunctions.maskXor
 let maskNot = ChunkFunctions.maskNot
-let convolveFixedKernel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
+let convolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
     ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel stackProcessingWorkers
 let convolveX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
     ChunkFunctions.convolveNativeXParallelCollect<'T> kernel stackProcessingWorkers
@@ -798,10 +803,18 @@ let gaussianFilterXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: str
     let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
     let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
     ChunkFunctions.gaussianFilterNativeParallelCollectXYZ<'T> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
-let gradientVector sigma radius =
+let gradientVector sigma windowSize =
+    let radius = radiusFromOddWindowSize "windowSize" windowSize
     ChunkFunctions.gradientVectorNativeParallelCollect stackProcessingWorkers sigma radius
-let gradientVectorXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ =
-    ChunkFunctions.gradientVectorNativeParallelCollectXYZ stackProcessingWorkers sigmaX radiusX sigmaY radiusY sigmaZ radiusZ
+let gradientVectorXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
+    let radiusX = radiusFromOddWindowSize "windowSizeX" windowSizeX
+    let radiusY = radiusFromOddWindowSize "windowSizeY" windowSizeY
+    let radiusZ = radiusFromOddWindowSize "windowSizeZ" windowSizeZ
+    ChunkFunctions.gradientVectorNativeParallelCollectXYZ
+        stackProcessingWorkers
+        sigmaX radiusX
+        sigmaY radiusY
+        sigmaZ radiusZ
 let gradientMagnitudeSquared sigma windowSize =
     let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
     ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollect sigma radius stackProcessingWorkers
