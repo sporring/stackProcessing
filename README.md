@@ -141,8 +141,8 @@ let availableMemory = 2UL * 1024UL * 1024UL * 1024UL
 
 source availableMemory
 |> read<float32> "../data/volume" ".tiff"
->=> gaussianFilter<float32> 1.0 (Some 7u)
->=> cast<float32,uint8>
+>=> gaussianFilter 1.0 (Some 7u)
+>=> cast<_, uint8>
 >=> write "../tmp/smoothedVolume" ".tiff"
 |> sink
 ```
@@ -180,6 +180,14 @@ Many samples accept a debug flag:
 dotnet run -- -d 1
 ```
 
+Debug levels are cumulative:
+
+| Level | Typical output |
+| ----- | -------------- |
+| `-d 1` | basic debug mode and debug-safe execution |
+| `-d 2` | plan composition, memory/cost summaries, Chunk allocation/refcount logs where enabled |
+| `-d 3` | per-item and `parallelCollect` batch traces for following streaming behaviour |
+
 Good samples to start with:
 
 | Sample | Demonstrates |
@@ -211,6 +219,16 @@ read Chunk slices
 For local 3D operations, StackProcessing can keep only the neighbouring slices needed by the algorithm. For example, a smoothing filter with a 10-slice depth does not need the whole volume in memory; it needs the local z-window and a small amount of bookkeeping.
 
 This is the main larger-than-memory advantage: the workflow can be written as a 3D image-processing task, while execution stays bounded by the local context of the operations.
+
+Memory is not estimated by simply adding every stage in a linear pipeline.
+Because the pipeline is pull-driven, early singleton stages often feed a
+travelling batch into the first stage that actually has to wait for a
+neighbourhood. Linear pipelines are therefore closer to the maximum live
+frontier plus batch and boundary slack. Fan-out is different: synchronized
+branches can require the sum of branch maxima plus shared input retention.
+This distinction is especially visible in separable filters such as Gaussian
+smoothing, where X and Y passes are slice-local while the Z pass owns the
+streaming halo.
 
 ## F# Interactive
 

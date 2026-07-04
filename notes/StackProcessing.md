@@ -66,7 +66,7 @@ open StackProcessing
 
 source availableMemory
 |> read<float32> "input" ".tiff"
->=> gaussianFilter<float32> 1.5 (Some 7u)
+>=> gaussianFilter 1.5 (Some 7u)
 >=> cast<_, uint8>
 >=> write "output" ".tiff"
 |> sink
@@ -194,8 +194,19 @@ stages can release consumed chunks correctly.
 
 `Stage.parallelCollect` is the workhorse for Chunk neighbourhood stages. It
 groups slices into bounded windows, lets worker-local functions produce zero,
-one, or many output chunks, and emits results in a controlled order. Histogram
-and statistics reducers use `Stage.parallelReduce` with worker-local
+one, or many output chunks, and emits results in a controlled order. Because
+the batch outputs are held until the batch has completed, a `parallelCollect`
+stage has a real hold-memory term: retained input/window chunks coexist with
+the output batch.
+
+For overlapping z-windows, StackProcessing uses a resource-aware wrapper around
+SlimPipeline's generic `parallelCollect`. It retains the overlapping suffix of
+each batch before worker functions run and releases that retention after the
+worker has finished, preventing one window from returning an ArrayPool buffer
+while a neighbouring window still needs it. For singleton windows, the same
+batching semantics apply, but there is no overlap suffix to retain.
+
+Histogram and statistics reducers use `Stage.parallelReduce` with worker-local
 accumulators and explicit merge functions.
 
 ## Streaming Binary Morphology
@@ -231,6 +242,27 @@ produces a 12-component Float32 vector chunk containing eigenvalues and three
 eigenvectors. Component-wise Gaussian smoothing is native-backed for Float32
 vector chunks.
 
+Gaussian filters in the public DSL take a standard deviation and an optional
+odd kernel size:
+
+```fsharp
+gaussianFilter 1.0 (Some 9u)
+gaussianFilter 1.0 None
+```
+
+`Some 9u` means a 9-tap kernel, not a stride or a batch size. `None` chooses
+the default odd kernel size from sigma. The number of worker outputs emitted
+together is controlled by StackProcessing's worker setting and
+`parallelCollect`; it is independent of the kernel size and stride, which
+remain local-filter semantics.
+
+For separable filters, X and Y passes are slice-local singleton-window stages,
+while Z owns the z-neighbourhood and boundary padding. Therefore a linear
+separable pipeline's peak memory is closer to the largest live frontier plus
+batch and boundary slack than to the sum of X, Y, and Z standalone peaks. See
+[ConvolutionStreamingNotes.md](ConvolutionStreamingNotes.md) for the detailed
+`smoothWGauss` accounting.
+
 ## Connected Components
 
 Connected components uses Chunk SAUF labelling for `UInt8` input and `UInt32`
@@ -263,6 +295,16 @@ StackProcessing supplies domain-specific cost models to SlimPipeline:
 - native calls carry native cost units
 - chunk maps and reducers carry pixel counts and worker counts
 - windowed operations carry halo, emit range, and slice-count context
+
+The image-memory model should respect the execution shape:
+
+- Linear pipelines combine mostly by maximum live frontier plus small
+  batch/boundary slack.
+- Fan-out combines branch maxima additively, plus shared input retention.
+- `parallelCollect` adds retained window/input chunks and a current output
+  batch.
+- Debug traces at `-d 3` can be used to compare the predicted live frontier
+  with actual ArrayPool create/return events.
 
 Probe collects measurements, fit estimates calibration coefficients, and
 inspect highlights model gaps. Runtime plan composition uses those coefficients

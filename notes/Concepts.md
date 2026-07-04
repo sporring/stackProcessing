@@ -170,6 +170,14 @@ on this shape. They group stream elements into bounded windows, process worker
 local chunks or accumulators, preserve output order where needed, and apply the
 same resource-release rules as ordinary streaming stages.
 
+`parallelCollect` is batch-oriented: it collects a batch of windows, computes
+them with workers, stores the batch outputs, and then yields those outputs in
+order. This gives deterministic output ordering, but it also means the memory
+model must include both the retained input/window frontier and the current
+batch's outputs. For overlapping z-windows, neighbouring workers may share
+chunks, so StackProcessing adds resource retention around the overlapping
+suffix before workers are allowed to release consumed slices.
+
 ## Resources And Reference Counting
 
 Chunks own pooled memory, so StackProcessing uses explicit retain/release
@@ -194,8 +202,32 @@ SlimPipeline estimates memory through `StageMemoryModel` and
 `StageMemoryEstimate`. Estimates distinguish input live memory, output live
 memory, work memory, retained memory, and peak memory.
 
-Plans accumulate the maximum estimated stage peak and reject plans that exceed
-the available memory budget unless debug mode is being used for exploration.
+Linear streaming memory is not generally the sum of every stage's standalone
+peak. In a pull-driven chain, early stages often produce a travelling batch
+that is consumed by the first downstream stage that must wait for more context.
+For linear pipelines, the useful mental model is:
+
+```text
+linear peak ~= max(live frontier of each stage) + batch/boundary slack
+```
+
+For fan-out, the situation is different. Synchronized branches may need their
+branch frontiers to be resident at the same time while shared inputs are
+retained for all consumers:
+
+```text
+fanout peak ~= shared input frontier + sum(branch maxima)
+```
+
+`parallelCollect` adds an explicit batch term because input windows and output
+batches coexist at the batch boundary. Boundary padding for windowed stages
+adds startup and end-of-stream terms, especially for local z-neighbourhood
+operators.
+
+Plans accumulate estimated peak memory and reject plans that exceed the
+available memory budget unless debug mode is being used for exploration. The
+current model is conservative and is refined with probe data and discrepancy
+reports.
 
 ## Time Cost Model
 
@@ -225,6 +257,14 @@ Stages and plans carry a lightweight `PipelineGraph` used for debug
 explanation, cost discrepancy logs, Studio lowering, and optimizer visibility.
 The graph records public stage structure while compound stages can still keep
 their implementation details internal.
+
+## Debug Levels
+
+Debug mode is levelled. `-d 1` enables basic debug-safe execution, `-d 2`
+prints plan composition and runtime summaries, and `-d 3` adds per-item and
+`parallelCollect` batch traces where stages expose them. Chunk allocation and
+reference-count logs are owned by StackProcessing/Chunk code, while
+SlimPipeline owns generic plan, stage, and batch tracing.
 
 ## Studio
 

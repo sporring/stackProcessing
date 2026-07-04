@@ -114,6 +114,11 @@ Important pipe constructors include:
 
 Pipes are intentionally close to `AsyncSeq`. They execute streams, but they do not by themselves carry the complete cost and graph information used by plans.
 
+At debug level 3, selected primitive pipes and stages print runtime progress
+such as per-item maps and `parallelCollect` batch starts. Compound pipes are
+kept quiet so the trace follows actual data movement rather than printing a
+large tree of composed pipe names before work begins.
+
 ## Profile
 
 `Profile` describes the broad streaming shape:
@@ -158,6 +163,28 @@ The current `Pipe.window` implementation handles z-padding directly. It:
 - records `EmitRange` and `ReleaseCount` so later stages can flatten/release correctly
 
 In StackProcessing, this window handling is what allows one-dimensional streaming over the z-axis while still expressing local 3D halo operations.
+
+### Parallel Collect
+
+`Pipe.parallelCollect` and `Stage.parallelCollect` process window batches:
+
+```text
+collect up to batchSize windows
+process the windows with Parallel.For
+store all outputs for the batch
+yield the outputs in order
+```
+
+This is intentionally deterministic: output ordering follows input/window
+ordering even when worker completion order varies. The memory consequence is
+that the retained input/window frontier and the current output batch coexist at
+batch boundaries.
+
+For singleton windows, a batch is just several independent stream elements.
+For overlapping windows, a batch represents several neighbouring windows whose
+items can share resources. SlimPipeline provides the generic batch/window
+shape. StackProcessing supplies chunk-aware retention so a worker cannot
+release a chunk still needed by another overlapping window.
 
 ## Stage
 
@@ -324,6 +351,28 @@ Calibration coefficients can be loaded through `StageTimeCalibration.loadJson`. 
 
 The cost model is intentionally generic. StackProcessing and the probe tools supply the domain-specific calibration data.
 
+For linear composition, memory peaks should usually be combined as maxima of
+live frontiers, not as a sum of every stage's isolated peak. A pull-driven
+pipeline moves batches through early stages and accumulates memory where a
+stage has to wait for a window, reducer state, or downstream synchronization.
+
+For fan-out, branch memory can be additive because synchronized branches may
+hold their own frontiers while shared inputs remain retained for all branches.
+`>=>>` therefore requires compatible streaming profiles. If a branch consumes
+the whole stream before emitting while another branch streams element-wise,
+the model must either reject that shape or account for an explicit buffer.
+
+`parallelCollect` contributes a separate hold term:
+
+```text
+parallelCollect peak ~= input/window frontier + output batch + boundary slack
+```
+
+For windowed local operators, boundary slack includes padding at the beginning
+and end of the stream. For image chunks, the StackProcessing layer refines
+this generic model using chunk sizes, worker counts, halo widths, and resource
+retention rules.
+
 ## Pipeline Graph
 
 `PipelineGraph` records stage structure:
@@ -375,6 +424,7 @@ Debug output can include:
 - estimated runtime or uncalibrated cost score
 - actual runtime
 - pipeline cost terms
+- per-item and `parallelCollect` batch traces at debug level 3
 
 This is the runtime side of the feedback loop used by the probe and fitting workflow.
 
