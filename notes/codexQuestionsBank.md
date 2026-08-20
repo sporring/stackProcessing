@@ -16,6 +16,10 @@ Questions to consider:
 
 - I'm worried about the many uses of unbox and box'ing. If it enters into hot loop, then that'll be costly: https://zetcode.com/fsharp/boxing-unboxing/
 
+
+- The parallel binary morphology path is not using parallelCollect; it uses a custom fromAsyncSeq line stage with its own running queue. So the profile change was relevant for convolve, but not for this hang. I’ll revert that parallelCollect profile change for now and focus on the custom binary morphology fork interaction.
+
+
 ---
 
 Ignore anything below here:
