@@ -16,5 +16,6 @@
   },
   "[tex]": {
     "editor.wordWrap": "on"
-  }
+  },
+  "cmake.sourceDirectory": "/Users/jrh630/repositories/stackProcessing/lowlevel"
 }
