@@ -18,6 +18,7 @@ More technical notes are in:
 - [notes/StackProcessing.md](notes/StackProcessing.md): how Chunk operations are bound to the streaming engine.
 - [notes/ChunkBackboneStageGaps.md](notes/ChunkBackboneStageGaps.md): current Chunk runtime status.
 - [notes/supportingSoftware.md](notes/supportingSoftware.md): build, test, calibration, and benchmark support tools.
+- [Experimental ChunkProcessing backend](docs/CHUNKPROCESSING.md): opt-in Rust kernels, limitations, and measured comparisons. The default build is unchanged.
 - [notes/dsl-stage-graph-enrichment.md](notes/dsl-stage-graph-enrichment.md): possible future optimizer/DSL graph work.
 
 Those notes are written for programmers, maintainers, and theoretically minded readers.

@@ -661,6 +661,9 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
 
     let plan = createKernelPlan kernel
     let nativeKernel = flattenKernelForNative kernel
+    let useChunkProcessing =
+        KernelBackend.select $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
+            (typeof<'T> = typeof<float32> && plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel)
     let outputBatchSize = batchSize
     let windowLength = plan.Depth
     let elementSize = uint64 (Marshal.SizeOf<'T>())
@@ -706,7 +709,12 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
             for chunk in chunks do
                 validateTypedSliceChunk "native convolution" width height chunk
 
-            convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
+            if useChunkProcessing then
+                if emitStart <> uint plan.PadZ || emitCount <> 1u || chunks.Length <> plan.Depth then
+                    invalidOp "Expected one centered output from a full convolution window."
+                [ KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel chunks ]
+            else
+                convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
 
     let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
         try
@@ -756,7 +764,8 @@ let private convolveNativeAxisChunk<'T when 'T: equality and 'T: (new: unit -> '
             invalidArg "items" $"Chunk native convolveZ expects {kernel.Length} slices, got {items.Length}."
         ChunkKernel.convolveNativeZ<'T> kernel items
 
-let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    useChunkProcessing
     axis
     (kernel: float32[])
     workers
@@ -795,10 +804,26 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
             |> List.truncate (int window.ReleaseCount)
             |> List.iter Chunk.decRef
 
+    let compute =
+        if useChunkProcessing then
+            let kx,ky,kz =
+                match axis with
+                | X -> kernel.Length,1,1
+                | Y -> 1,kernel.Length,1
+                | Z -> 1,1,kernel.Length
+            fun (items: Chunk<'T>[]) ->
+                let width,height,_ = items[0].Size
+                for item in items do
+                    validateTypedSliceChunk "Gaussian" (int width) (int height) item
+                KernelBackend.convolve kx ky kz kernel items
+                |> Chunk.withSameIndex items[kz/2]
+        else
+            convolveNativeAxisChunk<'T> axis kernel
+
     let singletonMapper _debug (window: Window<Chunk<'T>>) =
         let items = window.Items |> List.toArray
         try
-            [ convolveNativeAxisChunk<'T> axis kernel items ]
+            [ compute items ]
         finally
             items |> Array.iter Chunk.decRef
 
@@ -811,7 +836,7 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
             else
                 if items.Length <> windowLength then
                     invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
-                [ convolveNativeAxisChunk<'T> axis kernel items ]
+                [ compute items ]
         finally
             releaseConsumed window
 
@@ -839,6 +864,9 @@ let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit ->
             overlappingMapper
             memoryNeed
             id
+
+let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers =
+    convolveAxisStage<'T> false axis kernel workers
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers
@@ -924,7 +952,14 @@ let gaussianFilterNativeParallelCollectXYZ<'T when 'T: equality and 'T: (new: un
     let xKernel = gaussianKernel sigmaX radiusX
     let yKernel = gaussianKernel sigmaY radiusY
     let zKernel = gaussianKernel sigmaZ radiusZ
-    separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel workers
+    if KernelBackend.select $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
+        (typeof<'T> = typeof<float32> && zKernel.Length <= 11 &&
+         [xKernel;yKernel;zKernel] |> List.forall (Array.forall Single.IsFinite)) then
+        convolveAxisStage<'T> true X xKernel workers
+        --> convolveAxisStage<'T> true Y yKernel workers
+        --> convolveAxisStage<'T> true Z zKernel workers
+    else
+        separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel workers
 
 let gaussianFilterNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigma

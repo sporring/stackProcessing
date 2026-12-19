@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Compile Include="ChunkTests.fs" />
+    <Compile Include="BackendTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 </Project>

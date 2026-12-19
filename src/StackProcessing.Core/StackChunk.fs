@@ -2114,15 +2114,17 @@ let thresholdBinary (threshold: uint8) : Stage<Chunk<uint8>, Chunk<uint8>> =
 let private thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
     ChunkKernel.thresholdNativeChunk threshold chunk
 
-let private thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
-    ChunkKernel.thresholdToUInt8Chunk threshold chunk
-
 let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (threshold: double)
     : Stage<Chunk<'T>, Chunk<uint8>> =
+    let compute =
+        if KernelBackend.select $"threshold {typeof<'T>.Name}" (typeof<'T> = typeof<uint16>) then
+            KernelBackend.threshold (uint16 (Math.Clamp(Math.Ceiling threshold, 0.0, float UInt16.MaxValue)))
+        else
+            ChunkKernel.thresholdToUInt8Chunk<'T> threshold
     let mapper _debug chunk =
         try
-            thresholdToUInt8Chunk threshold chunk |> Chunk.withSameIndex chunk
+            compute chunk |> Chunk.withSameIndex chunk
         finally
             Chunk.decRef chunk
 
@@ -3038,9 +3040,13 @@ let medianPerreaultHebertUInt8DenseRollingBlockedZ radius = StackMedian.medianPe
 let medianPerreaultHebertUInt8DenseXFirstMaterialized radius = StackMedian.medianPerreaultHebertUInt8DenseXFirstMaterialized radius
 let medianPerreaultHebertUInt8DenseXBlock radius = StackMedian.medianPerreaultHebertUInt8DenseXBlock radius
 
-let binaryDilateZonohedral radius = StackBinaryMorphology.binaryDilateZonohedral radius
+let binaryDilateZonohedral radius =
+    KernelBackend.select "binaryDilate" false |> ignore
+    StackBinaryMorphology.binaryDilateZonohedral radius
 let binaryDilateZonohedralParallel radius windowSize = StackBinaryMorphology.binaryDilateZonohedralParallel radius windowSize
-let binaryErodeZonohedral radius = StackBinaryMorphology.binaryErodeZonohedral radius
+let binaryErodeZonohedral radius =
+    KernelBackend.select "binaryErode" false |> ignore
+    StackBinaryMorphology.binaryErodeZonohedral radius
 let binaryErodeZonohedralParallel radius windowSize = StackBinaryMorphology.binaryErodeZonohedralParallel radius windowSize
 let binaryOpeningZonohedral radius = StackBinaryMorphology.binaryOpeningZonohedral radius
 let binaryOpeningZonohedralParallel radius windowSize = StackBinaryMorphology.binaryOpeningZonohedralParallel radius windowSize

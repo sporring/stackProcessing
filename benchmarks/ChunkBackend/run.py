@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Paired DSL benchmark. Uses the repository benchmark environment (NumPy)."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import tempfile
+
+import numpy as np
+
+
+def cases():
+    for shape in [(17, 32, 48), (64, 96, 128), (48, 256, 320)]:
+        yield "memory", "threshold", shape, 0, 1
+        yield "memory", "convolve", shape, 3, 1
+    shape = (64, 96, 128)
+    for k in (5, 7, 11):
+        yield "memory", "convolve", shape, k, 1
+    for workers in (2, 3, 4, 6, 8):
+        yield "memory", "convolve", shape, 5, workers
+    for workers in (1, 3):
+        yield "memory", "gaussian", shape, 7, workers
+    for scope in ("tiff", "zarr"):
+        yield scope, "convolve", shape, 5, 3
+        yield scope, "threshold", shape, 0, 1
+
+
+def fixture(op, shape, k):
+    rng = np.random.default_rng(20261219)
+    if op == "threshold":
+        src = rng.integers(65536, size=shape, dtype=np.uint16)
+        return src, np.empty(0, np.float32), (src >= 32768).astype(np.uint8)
+    src = rng.uniform(-1, 1, shape).astype(np.float32)
+    if op == "convolve":
+        weights = np.random.default_rng(20261219+k).uniform(-1, 1, (k, k, k))
+        weights = (weights / np.abs(weights).sum()).astype(np.float32)
+    else:
+        taps = np.exp(-0.5 * (np.arange(k) - k//2)**2)
+        taps /= taps.sum()
+        weights = np.einsum("i,j,k->ijk", taps, taps, taps)
+    size = tuple(n + k - 1 for n in shape)
+    a = np.fft.rfftn(src.astype(float), s=size, axes=(0, 1, 2))
+    b = np.fft.rfftn(np.flip(weights).astype(float), s=size, axes=(0, 1, 2))
+    full = np.fft.irfftn(a*b, s=size, axes=(0, 1, 2))
+    return src, weights, full[tuple(slice(k//2, k//2+n) for n in shape)].copy()
+
+
+def run(dll, mode, scope, op, src, weights, workers, k):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp)
+        src.tofile(path / "src")
+        weights.tofile(path / "weights")
+        d, h, w = src.shape
+        command = ["dotnet", dll, path, scope, op, *map(str, (w, h, d, k, workers))]
+        env = dict(os.environ, STACKPROCESSING_BACKEND=mode, DOTNET_TieredCompilation="0")
+        # PeakWorkingSet64 returns zero on macOS. Obtain per-child peak RSS
+        # from wait4, not the high-water mark across previous children.
+        with (path / "log").open("w+") as log, subprocess.Popen(command, env=env, stdout=log) as proc:
+            if hasattr(os, "wait4"):
+                _, status, usage = os.wait4(proc.pid, 0)
+                proc.returncode = os.waitstatus_to_exitcode(status)
+            else:
+                proc.wait(timeout=180)
+            log.seek(0)
+            if proc.returncode:
+                raise RuntimeError(f"{mode} {scope} {op} exited {proc.returncode}: {log.read()}")
+            report = json.loads(log.read().splitlines()[-1])
+            if hasattr(os, "wait4"):
+                report["rss"] = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+        dtype = np.uint8 if op == "threshold" else np.float32
+        output = np.fromfile(path / "result", dtype=dtype).reshape(src.shape)
+        return output, report
+
+
+def check(output, expected):
+    err = np.abs(output.astype(float) - expected)
+    tol = 0 if output.dtype == np.uint8 else 1e-6 * (1 + np.abs(expected))
+    if not np.all(err <= tol):
+        raise ValueError(f"Failed full-volume validation, max error {err.max()}")
+    return err.max()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dll", type=Path)
+    parser.add_argument("csv", type=Path)
+    parser.add_argument("--scope", choices=["memory", "tiff", "zarr"])
+    parser.add_argument("--reverse", action="store_true", help="Reverse each backend pair")
+    args = parser.parse_args()
+    with args.csv.open("x", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow(["scope", "op", "zyx", "k", "workers", "mode", "median_ms",
+                         "Mvox_s", "rss_bytes", "peak_live_bytes", "managed_bytes",
+                         "rents", "returns", "rust_calls", "max_error", "pair_error",
+                         "output_sha256", "first_ms", "warm1_ms", "warm2_ms",
+                         *[f"run{i}_ms" for i in range(1, 8)]])
+        for i, (scope, op, shape, k, workers) in enumerate(cases()):
+            if args.scope and scope != args.scope:
+                continue
+            src, weights, ref = fixture(op, shape, k)
+            modes = ("stack", "require") if i % 2 == 0 else ("require", "stack")
+            if args.reverse:
+                modes = modes[::-1]
+            pair = {m: run(args.dll, m, scope, op, src, weights, workers, k) for m in modes}
+            delta = check(pair["require"][0], pair["stack"][0])
+            errors = {m: check(pair[m][0], ref) for m in modes}
+            for m, (out, r) in pair.items():
+                ms = statistics.median(r["samples"][3:])
+                writer.writerow([scope, op, "x".join(map(str, shape)), k, workers, m,
+                                 ms, src.size/ms/1000, r["rss"], r["peak"],
+                                 statistics.median(r["allocations"][3:]), r["rentals"],
+                                 r["returns"], r["calls"], errors[m], delta,
+                                 hashlib.sha256(out).hexdigest(), *r["samples"]])
+                print(scope, op, shape, k, workers, m, round(ms, 3), flush=True)
+            stream.flush()
+
+
+if __name__ == "__main__":
+    main()

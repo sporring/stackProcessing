@@ -7,6 +7,17 @@
         <ZarrNetProject Condition="'$(ZarrNetProject)' == ''">../../../Zarr.NET/Zarr.NET.csproj</ZarrNetProject>
     </PropertyGroup>
 
+    <PropertyGroup Condition="'$(ChunkProcessingAssembly)' != ''">
+        <DefineConstants>$(DefineConstants);CHUNKPROCESSING</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(ChunkProcessingAssembly)' != ''">
+        <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
+    </ItemGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="StackProcessing.Tests" />
+        <InternalsVisibleTo Include="ChunkBackend" />
+    </ItemGroup>
+
     <Target Name="EnsureZarrNetProject" BeforeTargets="CoreCompile" Condition="!Exists('$(ZarrNetProject)')">
       <Error Text="Zarr.NET project not found at '$(ZarrNetProject)'. Clone https://github.com/sporring/Zarr.NET.git next to stackProcessing, or build with /p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj." />
     </Target>
@@ -37,6 +48,7 @@
 
     <ItemGroup>
         <Compile Include="StackCore.fs" />
+        <Compile Include="KernelBackend.fs" />
         <Compile Include="StackMedian.fs" />
         <Compile Include="StackBinaryMorphology.fs" />
         <Compile Include="StackConvolve.fs" />

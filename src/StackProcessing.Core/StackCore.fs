@@ -423,39 +423,81 @@ let parallelCollectWithResourceWindow<'S, 'T>
     memoryNeed
     elementTransformation
     : Stage<'S, 'T> =
-    let resourceOps =
-        fanoutResourceOps<'S>()
+    match fanoutResourceOps<'S>() with
+    | None ->
+        Stage.parallelCollect name windowSize batchSize stride pad zeroMaker mapper memoryNeed elementTransformation
+    | Some ops ->
+        if windowSize < 1 || batchSize < 1 || stride < 1 || pad < 0 then
+            invalidArg "windowSize" "Expected positive window, batch and stride and nonnegative padding."
+        let releaseOutput =
+            match fanoutResourceOps<'T>() with
+            | Some outputs -> outputs.Release
+            | None -> ignore
 
-    let retainedOverlapCount =
-        max 0 (windowSize - stride)
+        let processBatch debug (pending: ResizeArray<'S>) (batch: Window<'S>[]) =
+            if debug && batchSize > 1 && DebugLevel.current() >= 3u then
+                printfn $"[{name}] Processing batch of {batch.Length} windows"
 
-    let retainedMapper debug (window: Window<'S>) =
-        match resourceOps with
-        | Some ops when retainedOverlapCount > 0 ->
-            let retainedItems =
-                window.Items
-                |> List.skip (max 0 (window.Items.Length - retainedOverlapCount))
+            // Mappers own their release prefixes. Reserve each shared prefix
+            // once before starting workers, independent of execution order.
+            let consumed = batch |> Array.sumBy (fun w -> min w.Items.Length (int w.ReleaseCount))
+            let firstShared =
+                if batch.Length > 1 && windowSize > stride then min stride consumed else consumed
+            let results = Array.create batch.Length []
+            let started = Array.zeroCreate<bool> batch.Length
+            let run i =
+                started[i] <- true
+                results[i] <- mapper debug batch[i]
 
-            retainedItems |> List.iter ops.Retain
             try
-                mapper debug window
-            finally
-                retainedItems |> List.iter ops.Release
-        | None ->
-            mapper debug window
-        | Some _ ->
-            mapper debug window
+                for j = firstShared to consumed - 1 do ops.Retain pending[j]
+                try
+                    if batch.Length = 1 then run 0
+                    else System.Threading.Tasks.Parallel.For(0,batch.Length,Action<int> run) |> ignore
+                finally
+                    // Parallel.For may skip workers after the first error.
+                    for i = 0 to batch.Length - 1 do
+                        if not started[i] then
+                            batch[i].Items |> List.truncate (int batch[i].ReleaseCount) |> List.iter ops.Release
+                    for j = firstShared to consumed - 1 do ops.Release pending[j]
+                    pending.RemoveRange(0,consumed)
+                results
+            with _ ->
+                for items in results do List.iter releaseOutput items
+                reraise()
 
-    Stage.parallelCollect
-        name
-        windowSize
-        batchSize
-        stride
-        pad
-        zeroMaker
-        retainedMapper
-        memoryNeed
-        elementTransformation
+        let apply debug input = asyncSeq {
+            // Track arrivals, including an incomplete window if upstream stops.
+            let pending = ResizeArray<'S>()
+            let track item =
+                pending.Add item
+                item
+            let padding index source =
+                let item = zeroMaker index source
+                // splitAt can read ahead. Left padding always precedes real input.
+                if index < 0 then pending.Insert(index + pad, item)
+                else pending.Add item
+                item
+
+            let windows = Stage.window name (uint windowSize) (uint pad) padding (uint stride)
+            let stream = (windows.Build()).Apply debug (AsyncSeq.map track input)
+            try
+                for batch in AsyncSeq.chunkBySize batchSize stream do
+                    let results = processBatch debug pending batch
+                    try
+                        for i = 0 to results.Length - 1 do
+                            while not results[i].IsEmpty do
+                                let item = results[i].Head
+                                results[i] <- results[i].Tail
+                                yield item
+                    finally
+                        for items in results do List.iter releaseOutput items
+            finally
+                for item in pending do ops.Release item
+        }
+
+        Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+            (StageMemoryModel.fromSinglePeak Map memoryNeed) elementTransformation
 
 let skip count : Stage<'S, 'S> =
     let releaseDropped =
