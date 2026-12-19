@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Binary dilation grows foreground regions in a UInt8 mask.
 open StackProcessing
 

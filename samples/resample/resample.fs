@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Resample a synthetic stack by scale factors.
 open StackProcessing
 

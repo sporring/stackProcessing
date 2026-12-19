@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Resize a stack to an explicit x/y/z size.
 open StackProcessing
 

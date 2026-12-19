@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Remove small connected foreground components from a binary stack.
 open StackProcessing
 

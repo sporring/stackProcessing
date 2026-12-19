@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Binary contour extracts foreground boundaries from a UInt8 mask.
 open StackProcessing
 

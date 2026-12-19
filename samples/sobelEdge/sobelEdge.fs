@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Detect edges with the Sobel operator.
 open StackProcessing
 

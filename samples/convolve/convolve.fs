@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Custom convolution with a small 3D sharpening kernel.
 open StackProcessing
 

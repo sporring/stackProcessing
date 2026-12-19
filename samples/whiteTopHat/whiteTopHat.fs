@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Extract small foreground structures with a binary zonohedral white top-hat filter.
 open StackProcessing
 

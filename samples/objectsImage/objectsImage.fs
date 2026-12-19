@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Stream connected objects from a binary stack to disk.
 open StackProcessing
 

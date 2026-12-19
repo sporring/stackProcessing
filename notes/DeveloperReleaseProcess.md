@@ -22,7 +22,7 @@ A developer release should contain:
 - `notes/` or a short release README with the commands below;
 - optional tiny TIFF stacks for smoke testing.
 
-Do not ask testers to reconstruct dependencies by hand. The release archive should already include the native helper binaries that match the platform.
+Include platform-native helper binaries only after checking the linked components and clearing the artifact for redistribution. See the [licensing policy](../docs/LICENSING.md#release-checks) and [third-party notices](../THIRD_PARTY_NOTICES.md).
 
 ## Versioning
 
@@ -46,13 +46,13 @@ Install dotnet, e.g., on Ubuntu
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git dotnet-sdk-10.0 build-essential cmake pkg-config libfftw3-dev
+sudo apt-get install -y git dotnet-sdk-10.0 build-essential cmake pkg-config libfftw3-dev libtiff-dev
 ```
 
 On macOS, install Homebrew and then:
 
 ```bash
-brew install git dotnet cmake pkg-config fftw
+brew install git dotnet cmake pkg-config fftw libtiff
 ```
 
 If multiple .NET SDKs are installed, confirm that `dotnet --version` reports a
@@ -68,7 +68,7 @@ in-place updates. Install:
 - Visual Studio 2026 Build Tools or Visual Studio 2026 with the C++ desktop
   workload;
 - CMake;
-- vcpkg, or another explicit source of FFTW binaries.
+- vcpkg, or another explicit source of FFTW and LibTIFF binaries.
 
 One possible PowerShell setup is:
 
@@ -79,12 +79,12 @@ winget install --id Kitware.CMake --exact
 winget install --id Microsoft.VisualStudio.2026.BuildTools --exact
 ```
 
-Install vcpkg and the native FFTW dependency:
+Install vcpkg and the native dependencies:
 
 ```powershell
 git clone https://github.com/microsoft/vcpkg C:\dev\vcpkg
 C:\dev\vcpkg\bootstrap-vcpkg.bat
-C:\dev\vcpkg\vcpkg.exe install fftw3:x64-windows
+C:\dev\vcpkg\vcpkg.exe install fftw3:x64-windows tiff:x64-windows
 $env:VCPKG_ROOT = "C:\dev\vcpkg"
 ```
 
@@ -95,9 +95,8 @@ as Linux and macOS. Build the low-level native helper on Windows with:
 powershell -ExecutionPolicy Bypass -File .\lowlevel\build.ps1
 ```
 
-This writes `lib\lowlevel.dll`. If vcpkg supplies FFTW as a separate runtime
-DLL, keep the FFTW DLL beside `lowlevel.dll` or make it visible through `PATH`
-before running StackProcessing.
+This writes `lib\lowlevel.dll`. For local use, make any required FFTW and
+LibTIFF runtime DLLs visible beside `lowlevel.dll` or through `PATH`.
 
 Clone StackProcessing and the current Zarr.NET fork side by side. The Chunk
 Zarr stages use APIs that are still moving, so this developer version expects a
@@ -151,18 +150,11 @@ StackProcessing-v0.1.0-rc1-windows-x64.zip
 StackProcessing-v0.1.0-rc1-linux-x64.tar.gz
 ```
 
-Each archive should contain the repository tree and the matching `lib/` native files. Avoid including large benchmark outputs, raw input/output stacks, or `tmp/`.
+Build each archive from an explicit file list. Include `LICENSE`, `THIRD_PARTY_NOTICES.md`, the applicable dependency license and notice files, and instructions for obtaining the exact covered source. Review FFTW and the Zarr.NET fork together when both are shipped. Include only cleared `lib/` binaries and fixtures. Exclude the historical SimpleITK archive, generated benchmark build tree, raw data, and local build outputs from the default release archive.
 
-Suggested cleanup before creating the archive:
-
-```bash
-dotnet clean StackProcessing.sln --configuration Release
-rm -rf tmp
-find . -type d -name bin -prune -exec rm -rf {} +
-find . -type d -name obj -prune -exec rm -rf {} +
-```
-
-Then recreate a Release build if you want the archive to include built binaries:
+Use a staging directory for the release file list. If the archive includes
+cleared managed binaries, build from the tag and stage only the products
+listed in the artifact inventory:
 
 ```bash
 dotnet build StackProcessing.sln --configuration Release --nologo

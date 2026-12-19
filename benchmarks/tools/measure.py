@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Run a benchmark command and append wall-time/peak-RSS data to CSV.
 
 This wrapper keeps measurement independent of each backend. It uses only the

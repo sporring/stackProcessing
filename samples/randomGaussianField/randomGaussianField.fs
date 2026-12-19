@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Generate synthetic noise, smooth it, and display its image histogram.
 open StackProcessing
 

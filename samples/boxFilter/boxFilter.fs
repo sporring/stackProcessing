@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Separable uniform box filtering.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Create a 2D polygon mask and repeat it into a small 3D stack.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Correct slowly varying slice-wise intensity bias in an image stack.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Streams connected objects from the synthetic object image and plots object-size histogram.
 open StackProcessing
 

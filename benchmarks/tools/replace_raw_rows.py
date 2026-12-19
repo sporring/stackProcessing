@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Replace benchmark raw.csv rows with rows from another raw CSV."""
 
 from __future__ import annotations

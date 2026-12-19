@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Paint a binary object fixture with enclosed holes for fillSmallHoles.
 open System
 open StackProcessing

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Resample one small chunked volume with affine trilinear interpolation.
 open StackProcessing
 open TinyLinAlg

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Runs marching cubes on the binary object image and writes a mesh file.
 open StackProcessing
 

@@ -1,0 +1,6 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<Project>
+  <PropertyGroup Condition="'$(PackageLicenseExpression)' == '' And '$(PackageLicenseFile)' == '' And '$(PackageLicenseUrl)' == ''">
+    <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+</Project>

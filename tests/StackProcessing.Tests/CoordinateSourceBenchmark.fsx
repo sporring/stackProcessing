@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #I "../../src/StackProcessing.Probe/bin/Debug/net10.0"
 #I "../../src/StackProcessing/bin/Debug/net10.0"
 

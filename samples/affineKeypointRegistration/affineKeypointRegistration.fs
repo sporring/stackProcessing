@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Fit an affine transform from streamed 3D point-set correspondences.
 open System
 open System.Globalization

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Run a focused Zarr halo-layout comparison.
 
 The experiment holds the logical image and operation fixed while varying the

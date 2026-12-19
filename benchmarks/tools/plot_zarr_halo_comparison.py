@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Plot the focused Zarr halo chunk-size comparison."""
 
 from __future__ import annotations

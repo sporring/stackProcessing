@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Detect Harris 3D keypoints and write them as a CSV point set.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Equalize stack intensities from a histogram estimated from random slices.
 open StackProcessing
 

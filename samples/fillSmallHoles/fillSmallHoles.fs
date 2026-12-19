@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Fill small enclosed background regions in a UInt8 mask.
 open StackProcessing
 

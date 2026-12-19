@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Estimate a moments threshold from sampled slices, then threshold the full stack.
 open StackProcessing
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Create publication-oriented PDF figures from benchmark summary rows."""
 
 from __future__ import annotations

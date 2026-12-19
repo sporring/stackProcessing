@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Run the StackProcessing chunk dilation parallel window benchmark grid."""
 
 from __future__ import annotations

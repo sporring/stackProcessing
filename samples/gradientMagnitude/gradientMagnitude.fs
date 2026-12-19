@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Highlight edges by computing gradient magnitude.
 open StackProcessing
 

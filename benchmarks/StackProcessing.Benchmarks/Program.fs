@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 open System
 open System.Buffers
 open System.Diagnostics

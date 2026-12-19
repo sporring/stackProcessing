@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 dotnet test StackProcessing.Tests.fsproj \
   --tl:off \
   --no-build \

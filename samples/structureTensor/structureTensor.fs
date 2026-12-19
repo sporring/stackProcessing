@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Computes the Chunk structure tensor, decomposes it, and writes the first
 // eigenvector as RGB color chunk slices.
 open StackProcessing

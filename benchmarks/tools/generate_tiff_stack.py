@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Generate deterministic TIFF stack inputs for all benchmark backends."""
 
 from __future__ import annotations

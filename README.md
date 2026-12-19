@@ -300,3 +300,7 @@ StackProcessing builds on excellent open-source work, including:
 ## How To Cite
 
 Sporring, J. and Stansby, D. Larger than memory image processing, January 2026, [https://arxiv.org/abs/2601.18407](https://arxiv.org/abs/2601.18407)
+
+## License
+
+StackProcessing is licensed under the [Mozilla Public License, version 2.0 (MPL-2.0)](LICENSE). Incorporated third-party material and external dependencies carry their own terms. See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for attribution and [Licensing](docs/LICENSING.md) for redistribution, native dependencies, and outstanding provenance checks.

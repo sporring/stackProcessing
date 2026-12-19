@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 module StackIO
 
 open SlimPipeline // Core processing model

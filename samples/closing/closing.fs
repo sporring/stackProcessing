@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Binary closing fills small background gaps in a 0/1 UInt8 mask.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+% SPDX-License-Identifier: MPL-2.0
 function bench_stack(varargin)
 %BENCH_STACK MATLAB TIFF-stack benchmark backend.
 % Example:

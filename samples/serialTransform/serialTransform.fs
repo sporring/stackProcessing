@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Estimate a coarse output envelope, then estimate and apply slice-wise affine transforms.
 open StackProcessing
 

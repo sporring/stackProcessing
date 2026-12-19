@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MPL-2.0
+// The Gorpho/pygorpho coefficient table retains its MIT notice. See THIRD_PARTY_NOTICES.md.
 module StackBinaryMorphology
 
 open System

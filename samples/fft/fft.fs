@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Run an FFT round-trip on a small synthetic volume.
 open System
 open StackProcessing

@@ -1,1 +1,2 @@
+# SPDX-License-Identifier: MPL-2.0
 reportgenerator -reports:coverage/coverage.cobertura.xml -targetdir:coverage-report -reporttypes:Html

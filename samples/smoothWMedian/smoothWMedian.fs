@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Remove impulse-like noise with a windowed median filter.
 open StackProcessing
 

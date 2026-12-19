@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Estimate a volume histogram from a random subset of slices.
 open StackProcessing
 

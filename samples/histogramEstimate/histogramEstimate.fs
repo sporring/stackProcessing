@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // To run, remember to:
 // export DYLD_LIBRARY_PATH=./StackPipeline/lib:$(pwd)/bin/Debug/net10.0
 open StackProcessing

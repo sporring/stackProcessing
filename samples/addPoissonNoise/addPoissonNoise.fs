@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Generate a Poisson noise stack.
 open StackProcessing
 

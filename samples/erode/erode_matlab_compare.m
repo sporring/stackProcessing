@@ -1,3 +1,4 @@
+% SPDX-License-Identifier: MPL-2.0
 % Compare StackProcessing binary erosion with MATLAB's 3D morphology.
 %
 % Run from the repository root or directly from this folder:

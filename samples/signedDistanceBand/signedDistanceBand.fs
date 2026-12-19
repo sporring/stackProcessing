@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Compute a band-limited signed distance map from a binary stack.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Binary opening removes small foreground details from a UInt8 mask.
 open StackProcessing
 

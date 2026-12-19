@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Estimate robust intensity limits from a histogram, then stretch/clamp outliers for inspection.
 open StackProcessing
 

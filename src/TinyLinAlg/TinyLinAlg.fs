@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 module TinyLinAlg
 // -------------------------
 // Small 3D linear algebra

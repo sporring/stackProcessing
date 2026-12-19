@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Resample one stack with a seeded random rigid affine transform.
 open StackProcessing
 open TinyLinAlg

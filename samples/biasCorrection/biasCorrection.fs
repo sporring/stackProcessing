@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Fit a simple polynomial bias model and apply it with and without a mask.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Enhance second-derivative structure with a Laplacian filter.
 open StackProcessing
 

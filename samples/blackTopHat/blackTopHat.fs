@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Extract small background holes with a binary zonohedral black top-hat filter.
 open StackProcessing
 

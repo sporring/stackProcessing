@@ -1,4 +1,5 @@
-﻿open StackProcessing
+﻿// SPDX-License-Identifier: MPL-2.0
+open StackProcessing
 
 [<EntryPoint>]
 let main arg =

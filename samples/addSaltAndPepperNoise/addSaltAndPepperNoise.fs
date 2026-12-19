@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Add salt-and-pepper noise to a zero-valued stack.
 open StackProcessing
 

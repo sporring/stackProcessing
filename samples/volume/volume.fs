@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Measure foreground volume from a thresholded volume file using Chunk stages.
 open StackProcessing
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Measure mask volume directly and surface area through marching cubes.
 open StackProcessing
 

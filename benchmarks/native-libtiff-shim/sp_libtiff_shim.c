@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>

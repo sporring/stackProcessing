@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Summarize raw benchmark measurements for tables and plots."""
 
 from __future__ import annotations

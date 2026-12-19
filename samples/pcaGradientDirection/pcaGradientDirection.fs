@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Write the dominant gradient direction estimated from the gradient covariance matrix as RGB color slices.
 open StackProcessing
 

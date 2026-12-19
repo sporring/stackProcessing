@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 param(
     [string]$VcpkgRoot = $env:VCPKG_ROOT,
     [string]$Triplet = "x64-windows"

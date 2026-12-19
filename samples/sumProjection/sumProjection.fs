@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Reduces a 3D image stack to one 2D summed projection image.
 open StackProcessing
 
