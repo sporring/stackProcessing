@@ -268,7 +268,7 @@ source availableMemory
 
 | Path | Purpose |
 | ---- | ------- |
-| `src/Chunk` | Chunk payloads, typed spans, ownership helpers, and ChunkFunctions. |
+| `src/Chunk` | Chunk payloads, ownership, ChunkProcessing adapters and the direct `ChunkCore.ChunkFunctions` API. |
 | `src/SlimPipeline` | Generic streaming, stages, plans, deferred execution, and cost metadata. |
 | `src/StackProcessing.Core` | Chunk IO, algorithms, windows, objects, points, registration, manifests, and more. |
 | `src/StackProcessing` | Public F# DSL re-exporting the StackProcessing API. |

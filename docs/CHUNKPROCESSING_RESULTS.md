@@ -1,5 +1,44 @@
 # ChunkProcessing experiments
 
+## Typed span stages
+
+Apple M1, macOS arm64, .NET 10 Release. Compared host `37b8a8a7` with
+the typed-span migration, both using the same ChunkProcessing working tree
+based on `68f9e20` with the typed-span update (subsequently `4df8344`).
+No runtime selector.
+[Script](../benchmarks/ChunkBackend/TypedSpans.fsx) and [raw timings](../benchmarks/ChunkBackend/results/typed-spans.csv).
+Use the [verification command](CHUNKPROCESSING.md#local-build-and-verification)
+with each build's assembly directory. Run order: old/new, new/old, fresh
+FSI processes with tiering off. Each cell shows both runs in that order
+by pair. Speedup = old median divided by new median.
+
+| UInt16 stage | Old ms | New ms | Speedup | Rentals old to new |
+|---|---:|---:|---:|---:|
+| Statistics | 0.488 / 0.482 | 0.172 / 0.176 | 2.83x / 2.73x | 0 to 0 |
+| Square sum projection | 1.476 / 1.482 | 0.153 / 0.161 | 9.67x / 9.23x | 1 to 1 |
+| Histogram, 16 bins | 12.097 / 11.720 | 2.781 / 2.818 | 4.35x / 4.16x | 0 to 0 |
+| Histogram, 4096 bins | 51.917 / 50.526 | 11.549 / 11.537 | 4.50x / 4.38x | 0 to 0 |
+| Cast to Float32 | 0.103 / 0.105 | 0.115 / 0.106 | 0.89x / 0.98x | 8 to 8 |
+| Inverted stretch | 2.056 / 2.031 | 0.379 / 0.376 | 5.42x / 5.41x | 24 to 8 |
+
+One streaming stage over eight resident 512 x 256 planes, repeating
+0..4095. Each run checks all outputs against analytical or scalar results
+before a warm-up and seven timed trials. Includes stage build, enumeration,
+result maps and releasing outputs, not file IO or planning. New rentals
+exclude the resident input. All timed trials returned as many as they
+rented. These are not zero-allocation pipelines: managed bytes per trial
+include F# enumeration and result construction. Projection fell from
+546,072 to 18,400 bytes and stretch from 6,317,880 to 13,096.
+The old DSL already delegated this particular cast to Rust; it showed
+no reliable improvement. Do not extrapolate these figures to other
+architectures, input distributions or disk-backed stacks.
+
+Release verification: 124/124 StackProcessing tests, 50/50 backend tests
+without lowlevel, separate missing-wrapper and missing-native checks, and
+the sibling's frozen threshold fixture. The new tests exercise the eight
+types, all distinct conversions, active subranges, checked dispatch, reuse,
+precision, bounds, inversion, cancellation and ownership.
+
 ## Required ChunkProcessing, no runtime selector
 
 StackProcessing based on `1cec8cd0`, ChunkProcessing working tree at

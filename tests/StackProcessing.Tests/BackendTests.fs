@@ -106,8 +106,159 @@ let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes 
             checkCalls before (int64 (passes*d))
         finally Array.iter Chunk.decRef sources)
 
+let private one stage input =
+    input |> apply stage |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.exactlyOne
+
+let private plane (values:'T[]) =
+    let c = Chunk.create<'T> (uint64 values.Length,1UL,1UL)
+    c.Bytes.AsSpan().Fill 193uy
+    values.AsSpan().CopyTo(Chunk.span c)
+    c
+
 let suite =
     testList "Backend" [
+        testCase "typed spans: direct dense counts share the accumulating kernel" <| fun _ ->
+            balanced (fun () ->
+                let src = plane [|Int16.MinValue; -1s; -1s; Int16.MaxValue|]
+                try
+                    let before = (KernelBackend.snapshot()).Calls
+                    let bins = StackChunk.histogramDenseCounts src
+                    StackChunk.addDenseChunkInto bins src
+                    match bins with
+                    | ChunkCore.ChunkFunctions.Int16Counts counts ->
+                        Expect.equal (counts[0],counts[32767],counts[65535],Array.sum counts) (2UL,4UL,2UL,8UL) "Signed domain, active samples only"
+                    | _ -> failtest "Wrong histogram domain"
+                    let empty = StackChunk.histogramDenseBytes<byte> [||] 0
+                    Expect.isTrue (Map.isEmpty empty) "Empty input"
+                    checkCalls before 3L
+                finally Chunk.decRef src)
+
+        testCase "typed spans: host Int64 widening does not round through double" <| fun _ ->
+            balanced (fun () ->
+                let x = (1L <<< 60) + (1L <<< 36) + 1L
+                let src = plane [|x; -x|]
+                let dst = AsyncSeq.singleton src |> one StackChunk.castToFloat32<int64>
+                try Expect.sequenceEqual ((Chunk.span dst).ToArray()) [|float32 x; float32 -x|] "Single rounding"
+                finally Chunk.decRef dst)
+
+        testCase "typed spans: every distinct cast pair uses one destination" <| fun _ ->
+            balanced (fun () ->
+                let checkSource (convert:int -> 'T) =
+                    let c = plane (Array.map convert [|0;1;13;42;127|])
+                            |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 7u
+                    let saved = Array.copy c.Bytes
+                    let checkTarget (target:int -> 'U) =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let created = (Chunk.stats()).Created
+                        let dst = Chunk.incRef c |> AsyncSeq.singleton |> one (cast<'T,'U>)
+                        try
+                            Expect.sequenceEqual ((Chunk.span dst).ToArray()) (Array.map target [|0;1;13;42;127|]) "Conversion"
+                            Expect.equal (dst.Size,dst.Index,dst.SourceDepth) (c.Size,c.Index,c.SourceDepth) "Cast metadata"
+                            Expect.equal ((Chunk.stats()).Created-created) 1L "One owned result"
+                            checkCalls before (if typeof<'T> = typeof<'U> then 0L else 1L)
+                        finally Chunk.decRef dst
+                    try
+                        checkTarget byte
+                        checkTarget sbyte
+                        checkTarget uint16
+                        checkTarget int16
+                        checkTarget uint32
+                        checkTarget int32
+                        checkTarget float32
+                        checkTarget float
+                        Expect.sequenceEqual c.Bytes saved "Source and tail"
+                    finally Chunk.decRef c
+                checkSource byte
+                checkSource sbyte
+                checkSource uint16
+                checkSource int16
+                checkSource uint32
+                checkSource int32
+                checkSource float32
+                checkSource float)
+
+        testCase "typed spans: narrowing, vector components and reader subranges" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let scalar = plane [|16777217u;UInt32.MaxValue|] |> AsyncSeq.singleton |> one (cast<uint32,int>)
+                try Expect.sequenceEqual ((Chunk.span scalar).ToArray()) [|16777217;Int32.MaxValue|] "No Float32 rounding"
+                finally Chunk.decRef scalar
+                let v : VectorChunk<double> =
+                    let a = plane [|Double.NaN;-2.5;2.5;3.5;Double.PositiveInfinity|]
+                    { SpatialSize=a.Size; Components=[|a;Chunk.incRef a|] }
+                let dst = AsyncSeq.singleton v |> one (vectorCast<double,int16>)
+                try
+                    for c in dst.Components do
+                        Expect.sequenceEqual ((Chunk.span c).ToArray()) [|0s;-2s;2s;4s;32767s|] "Nearest even and saturation"
+                finally Chunk.decRefVector dst
+                let result = Array.create 7 -1.f
+                ChunkCore.ChunkFunctions.castUInt8SpanToFloat32 (ReadOnlySpan [|0uy;255uy;128uy|]) (result.AsSpan(2,4))
+                Expect.sequenceEqual result [|-1.f;-1.f;0.f;255.f;128.f;-1.f;-1.f|] "Untouched prefix and tail"
+                checkCalls before 4L
+                let a = plane [|2us;7us|]
+                let bad : VectorChunk<uint16> = { SpatialSize=a.Size; Components=[|a;plane [|1us|]|] }
+                Expect.throws (fun () -> AsyncSeq.singleton bad |> one (vectorCast<uint16,float32>) |> Chunk.decRefVector)
+                    "Partial component cleanup")
+
+        testCase "typed spans: eight scalar reducers reset and stretch fuses" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:int -> 'T) =
+                    let chunks () = AsyncSeq.init 2L (fun _ -> plane (Array.map convert [|0;1;2;3;4|]))
+                    let stats = computeStats<'T> ()
+                    let histogram = imageHistogramLeftEdges<'T> [1.;2.;4.]
+                    let project : Stage<Chunk<'T>,Chunk<float32>> = sumProjection "square"
+                    let stretch : Stage<Chunk<'T>,Chunk<'T>> = intensityStretch 0. 4. 4. 0.
+                    let before = (KernelBackend.snapshot()).Calls
+                    for _ in 1..2 do
+                        let s = chunks () |> one stats
+                        Expect.equal (s.NumPixels,s.Min,s.Max,s.Sum,s.Mean) (10UL,0.,4.,20.,2.) "Ordered merge"
+                        Expect.floatClose Accuracy.high s.Var (20./9.) "Sample variance"
+                        let h = chunks () |> one histogram
+                        Expect.equal h.Counts (Map.ofList [1.,4UL;2.,4UL;4.,2UL]) "Accumulate, reset, clamp"
+                        let p = chunks () |> one project
+                        try Expect.sequenceEqual ((Chunk.span p).ToArray()) [|0.f;2.f;8.f;18.f;32.f|] "Square projection"
+                        finally Chunk.decRef p
+                        let src = plane (Array.map convert [|0;1;2;3;4|]) |> Chunk.withIndex (0,0,9)
+                        let created = (Chunk.stats()).Created
+                        let output = AsyncSeq.singleton src |> one stretch
+                        try
+                            Expect.equal ((Chunk.stats()).Created-created) 1L "No intermediate Float32 rentals"
+                            Expect.sequenceEqual ((Chunk.span output).ToArray()) (Array.map convert [|4;3;2;1;0|]) "Inverted range"
+                        finally Chunk.decRef output
+                    checkCalls before 16L
+                check byte
+                check sbyte
+                check uint16
+                check int16
+                check uint32
+                check int32
+                check float32
+                check float)
+
+        testCase "typed spans: special values, cancellation-sensitive moments and invalid bounds" <| fun _ ->
+            balanced (fun () ->
+                let h = plane [|nan;infinity;-infinity;-2.;0.;19.|] |> AsyncSeq.singleton |> one (imageHistogramLeftEdges [0.])
+                Expect.equal h.Counts (Map.ofList [0.,3UL]) "One bin, finite only"
+                let values = [|for i in -2..2 -> 1e12 + float i|]
+                let s = plane values |> AsyncSeq.singleton |> one (computeStats ())
+                Expect.equal (s.Mean,s.Var) (1e12,2.5) "Centered variance"
+                let squares = AsyncSeq.init 8L (fun _ -> plane [|1833us|]) |> one (sumProjection "square")
+                try Expect.equal (Chunk.span squares).[0] 26879108.f "Ordered Float32 additions, not one rounded product"
+                finally Chunk.decRef squares
+                let dst = plane [|0us;1us;2us;3us;4us;5us;6us;255us|] |> AsyncSeq.singleton |> one (intensityStretch 0. 6. 3. 0.)
+                try Expect.sequenceEqual ((Chunk.span dst).ToArray()) [|3us;2us;2us;2us;1us;0us;0us;0us|] "Fused inverted ties"
+                finally Chunk.decRef dst
+                for lo,hi in [1.,0.;0.,0.;1.,1.+1e-12;0.,infinity] do
+                    Expect.throwsT<ArgumentException> (fun () ->
+                        let stage : Stage<Chunk<uint16>,Chunk<uint16>> = intensityStretch lo hi 0. 255.
+                        ignore stage) "Invalid input bounds before consuming input"
+                let bad = asyncSeq { yield plane [|1us;2us|]
+                                     yield plane [|3us|] }
+                Expect.throws (fun () -> bad |> one (sumProjection "identity") |> Chunk.decRef) "Release projection on failure"
+                let cancelled = asyncSeq { yield plane [|1us;2us|]
+                                           raise (OperationCanceledException()) }
+                Expect.throws (fun () -> cancelled |> one (sumProjection "identity") |> Chunk.decRef) "Release on cancellation")
+
         testCase "geometry uses active spans and preserves Euler directions and sampling rules" <| fun _ ->
             balanced (fun () ->
                 let check (convert:int -> 'T) =
@@ -128,14 +279,14 @@ let suite =
                         let run stage =
                             AsyncSeq.singleton (Chunk.incRef c) |> apply stage
                             |> AsyncSeq.toListAsync |> Async.RunSynchronously |> List.exactlyOne
-                        run (ChunkFunctions.resample2DNative<'T> "nearest neighbour" 6u 2u 0.5 1.)
+                        run (StackChunk.resample2DNative<'T> "nearest neighbour" 6u 2u 0.5 1.)
                         |> verify 6UL [|2;4;4;6;6;0;8;10;10;12;12;0|]
-                        run (ChunkFunctions.resample2DNative<'T> "Linear" 6u 2u 0.5 1.)
+                        run (StackChunk.resample2DNative<'T> "Linear" 6u 2u 0.5 1.)
                         |> verify 6UL [|2;3;4;5;6;0;8;9;10;11;12;0|]
                         euler2DTransform<'T> (0.,0.,0.) (1.,0.) c |> verify 3UL [|0;2;4;0;8;10|]
-                        run (ChunkFunctions.euler2DTransformNative<'T> (0.,0.,0.) (1.,0.))
+                        run (StackChunk.euler2DTransformNative<'T> (0.,0.,0.) (1.,0.))
                         |> verify 3UL [|0;2;4;0;8;10|]
-                        run (ChunkFunctions.euler2DRotateNative<'T> (0.,0.) (Math.PI/2.))
+                        run (StackChunk.euler2DRotateNative<'T> (0.,0.) (Math.PI/2.))
                         |> verify 3UL [|2;8;0;0;0;0|]
                         Expect.sequenceEqual c.Bytes saved "Source and guard unchanged"
                         Expect.equal ((Chunk.stats()).Created-start) 5L "Only final outputs"
@@ -186,7 +337,7 @@ let suite =
                         c.Bytes.AsSpan().Fill 77uy
                         for i = 0 to w*h-1 do c.Bytes[i] <- if mask (i%w) (i/w) (int k) then 255uy else 0uy
                         c)
-                    |> apply (ChunkFunctions.signedDistanceBandNativeParallelCollect workers r stride)
+                    |> apply (StackChunk.signedDistanceBandNativeParallelCollect workers r stride)
                     |> AsyncSeq.iter (fun c ->
                         try
                             Expect.equal (c.Size,c.Index,c.SourceDepth) ((uint64 w,uint64 h,1UL),None,None) "Output"
@@ -795,7 +946,7 @@ let suite =
         testCase "dense histograms accumulate active signed and unsigned samples across batches" <| fun _ ->
             balanced (fun () ->
                 let check (values:'T[]) =
-                    for stage,merges in [imageHistogramDense<'T> (),0L; ChunkFunctions.histogramDenseReducerParallel<'T> 2,1L] do
+                    for stage,merges in [imageHistogramDense<'T> (),0L; StackChunk.histogramDenseReducerParallel<'T> 2,1L] do
                         let before = (KernelBackend.snapshot()).Calls
                         let results =
                             AsyncSeq.init 5L (fun _ ->
@@ -869,11 +1020,17 @@ let suite =
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
                       (fun () -> medianInt32 1 |> ignore)
                       (fun () -> sobelMagnitude () |> ignore)
-                      (fun () -> ChunkFunctions.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)
+                      (fun () -> StackChunk.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)
                       (fun () -> signedDistanceBand 2u 3u |> ignore) ]
                 let selections =
                     [ (fun () -> threshold<int16> -1.5 |> ignore)
                       (fun () -> imageHistogramDense<byte> () |> ignore)
+                      (fun () -> imageHistogramLeftEdges<int32> [0.;1.] |> ignore)
+                      (fun () -> computeStats<double> () |> ignore)
+                      (fun () -> sumProjection<uint16> "square" |> ignore)
+                      (fun () -> (cast<double,byte>).Build() |> ignore)
+                      (fun () -> (vectorCast<double,byte>).Build() |> ignore)
+                      (fun () -> (intensityStretch 0. 1. 1. 0. : Stage<Chunk<uint16>,Chunk<uint16>>).Build() |> ignore)
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
                 for select in mandatory @ selections do
@@ -956,9 +1113,9 @@ let suite =
                     let short () = { make () with ByteLength = 4 }
                     let run stage inputs =
                         AsyncSeq.ofSeq inputs |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
-                    Expect.throws (fun () -> run (ChunkFunctions.resample2DNative<byte> "linear" 3u 1u 1. 1.)
+                    Expect.throws (fun () -> run (StackChunk.resample2DNative<byte> "linear" 3u 1u 1. 1.)
                                                    [short ()]) "Short XY plane"
-                    Expect.throws (fun () -> run (ChunkFunctions.signedDistanceBandNativeParallelCollect 1 2u 3u)
+                    Expect.throws (fun () -> run (StackChunk.signedDistanceBandNativeParallelCollect 1 2u 3u)
                                                    [make (); make (); short (); make (); make ()]) "Short mask"
                     let after = KernelBackend.snapshot()
                     Expect.equal (after.Errors-before.Errors,after.Calls-before.Calls) (2L,0L) "No silent retry")

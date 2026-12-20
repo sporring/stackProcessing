@@ -1,17 +1,34 @@
 # Can we retire ChunkFunctions.fs?
 
-**Not as a deletion.** At StackProcessing `52fae2c6` (branch
-`chunkProcessingBackend`), [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs)
-still contains active code. Retiring the *file*, removing a *public module*
-and replacing numerical *kernels* are separate decisions. The first is a
-source reorganization; the second can break callers and saved scripts. The
-third is where speed and memory improvements are possible.
+**Not yet.** The typed-span migration from StackProcessing `37b8a8a7`
+reduced [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) from 3,236 to
+2,429 lines. The global stage module has been renamed to
+[StackChunk](../src/StackProcessing.Core/StackChunk.fs). Only
+`ChunkCore.ChunkFunctions` retains the name. The public DSL is unchanged;
+direct users of the old stage module must requalify and rebuild.
 
-Compared with the ChunkProcessing working tree at `68f9e20`, including
-`docs/STACKPROCESSING_HANDOVER.md`. This is a source audit, not a new
-performance comparison. [Current dispatch](CHUNKPROCESSING.md#what-is-wired-up)
-and [proposed binding work](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings)
-are separate from historical backend experiments.
+- Direct and streaming statistics, all 56 distinct typed casts, reader
+  widening, dense accumulation and binned counts now share
+  [NativeKernels](../src/Chunk/NativeKernels.fs). Scalar stretch is fused;
+  sum projection updates the pooled result directly. The old specialized
+  cast and statistics loops and two unused private helpers were removed.
+- Keep layout and metadata, arbitrary callbacks, sparse keys, 64-bit integer
+  paths and FFTW on the host. The direct in-type threshold is **not** the
+  DSL byte-mask threshold. Do not remove the former as a duplicate.
+- Next: [ordered equalization and noise](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings).
+  Account for the sparse representation returned by the dense image stage,
+  per-enumeration rank state, and random-stream reproducibility.
+  See [current routing](CHUNKPROCESSING.md#what-is-wired-up) and
+  [measurements](CHUNKPROCESSING_RESULTS.md#typed-span-stages).
+- The sibling now references compiled assemblies. Its frozen UInt16 fixture
+  passed against this build. Its stencil benchmark calls `addDenseChunkInto`,
+  which now also uses Rust. Use a separate older build for historical baselines.
+
+## Historical audit: StackProcessing 52fae2c6
+
+The counts, line numbers and recommendations below describe that revision
+against ChunkProcessing `68f9e20` before the typed-span delivery. They are
+not a current backlog. In particular, the stage name and routing changed.
 
 ## Callers and scope
 
@@ -87,54 +104,3 @@ production lets, not all transitive uses.
 | [2272–2584](../src/Chunk/ChunkFunctions.fs#L2272) | 5 | Resampling/Euler and vector orchestration plus direct wrappers for filters, stencils and distance. Already borrow through [NativeKernels](../src/Chunk/NativeKernels.fs). Keep the scheduler and releases in F#. |
 | [2585–2909](../src/Chunk/ChunkFunctions.fs#L2585) | 23 | Sparse dictionaries, dense counts, binned counts, merge and conversion. Many direct roots are [forwarders](../src/StackProcessing.Core/StackChunk.fs#L2292). Dense stage accumulation and merges are already Rust. Exact sparse keys and result maps are host data structures. |
 | [2910–3236](../src/Chunk/ChunkFunctions.fs#L2910) | 3 | Three stateful equalization models. Rust has unsigned dense equalization, not a drop-in .NET API for all three. Keep rank state per enumeration in stream order. |
-
-## Recommended sequence
-
-1. **Use the available casts first.** [Scalar cast](../src/StackProcessing.Core/StackChunk.fs#L2011)
-   uses `Native.CastInto` for UInt8/UInt16 to and from Float32.
-   [vectorCast](../src/StackProcessing.Core/StackChunk.fs#L2026) still uses
-   the generic double path per component. Share a span-level converter for
-   those four pairs, not a stage that releases the borrowed component.
-   Also benchmark [reader casts](../src/StackProcessing.Core/StackIO.fs#L501)
-   and the [TIFF scratch path](../src/StackProcessing.Core/StackIO.fs#L646)
-   against their existing SIMD loops. Preserve destination offsets, ownership
-   on partial failure, inactive tails and same-type copy vs identity semantics.
-2. **Consolidate existing reductions.** Reuse `StatisticsOf` for eligible
-   direct Float32 callers after checking the large-offset variance fixture.
-   For signed/unsigned 8/16-bit dense helpers distinguish `HistogramInto`
-   (overwrite), `AccumulateHistogramInto` (increment) and `MergeCounts`
-   (checked merge). Keep short-array tests, domain checks, empty inputs and
-   overflow behavior explicit. Test and measure the actual callers before
-   replacing SIMD code. Do not request new bindings for these routes.
-3. **Request typed statistics and binned accumulation**, then additional
-   conversions and fused stretch. [Left-edge reduction](../src/StackProcessing.Core/StackChunk.fs#L2621)
-   currently validates/copies edges and allocates new counts per chunk.
-   A single accumulating destination removes that repeated work.
-4. **Address equalization and noise separately.** [Dense stage output](../src/StackProcessing.Core/StackChunk.fs#L2585)
-   is a histogram of nonzero map entries. [Equalization dispatch](../src/StackProcessing.Core/StackChunk.fs#L2694)
-   takes that result down the **sparse** path, not the dense path. Dense-only
-   Rust support will not migrate that pipeline. Test repeated enumeration:
-   today's stage captures the mutable mapper at construction.
-5. **Only then shrink the module.** Separate host layout, FFTW and adapters
-   behind stable public names if needed. Keep `Chunk.fs` and the assembly
-   identity independent of that decision. Re-run consumer builds, dispatch
-   and pool tests, plus matched one- and multi-worker benchmarks. No
-   permission to remove public APIs follows from zero local callers.
-
-## Sibling compatibility
-
-* At the audited revisions, running the sibling's
-  `reference/stackprocessing/check.fsx` with `--lib:src/Chunk` failed with
-  FS0039 at the first `NativeKernels` use. Its two source loads omit that
-  module. A temporary copy referencing a fresh Release `ChunkProcessing.dll`
-  and `Chunk.Core.dll` instead passed the original UInt16 fixture. This
-  checks integration; it does not independently validate the Rust kernel.
-* Update that script and `bindings/dotnet/check.fsx` in ChunkProcessing.
-  For missing-native tests, the latter cannot use `thresholdToUInt8Chunk`
-  as a fallback because that now requires the same runtime. Use a fixture
-  or independent scalar oracle and assert missing-runtime behavior separately.
-* `benchmarks/StackBench.fs` uses that threshold wrapper;
-  `benchmarks/stencils.fsx` uses the four direct stencils and
-  `addDenseChunkInto`. Label runtime comparisons accurately. For historical
-  C++ baselines, the sibling's axis and median probes need the pre-retirement
-  library at StackProcessing `1cec8cd0`, not today's TIFF/FFTW helper.

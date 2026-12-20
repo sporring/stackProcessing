@@ -2611,7 +2611,7 @@ let stackProcessingSupportSuite =
                 let actual =
                     source (2UL * 1024UL * 1024UL * 1024UL)
                     |> read<uint8> inputDir suffix
-                    >=> ChunkFunctions.histogramDenseReducer<uint8> ()
+                    >=> StackChunk.histogramDenseReducer<uint8> ()
                     |> drain
 
                 Expect.equal actual.Counts (Map.ofList [ 0uy, 1UL; 1uy, 2UL; 2uy, 3UL; 3uy, 2UL ]) "Chunk dense histogram should fold pixels read directly into pooled slice chunks."

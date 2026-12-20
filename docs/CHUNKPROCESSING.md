@@ -1,5 +1,61 @@
 # ChunkProcessing integration contract
 
+## Typed spans and stage names
+
+Target: StackProcessing `37b8a8a7` with the ChunkProcessing typed-span
+delivery (`4df8344`, including `TypedSpans.g.cs`). Rebuild both binaries together.
+The stage module is `StackChunk` (formerly global `ChunkFunctions`); the
+`StackProcessing` DSL and `ChunkCore.ChunkFunctions` chunk API keep their
+names. Direct users of the old stage module must requalify and rebuild.
+
+For signed and unsigned 8/16/32-bit integers, Float32 and Float64:
+
+- `Native.StatisticsOf(src)` returns one partial per chunk. Keep centered
+  moments through ordered `Native.Merge`, sample variance, neutral empty
+  state, exact count/extrema and 1e-10 absolute plus relative tolerance
+  for ordinary finite moments. Include NaN in counts, not extrema.
+- `Native.AccumulateProjection(plane, op, sum)` updates a single pooled
+  Float32 result in Z order. Round each transformed term to Float32 before
+  addition. Use exact simple sums and 1e-6 absolute plus relative tolerance
+  for transcendental cases. Reject mismatched or thick slices and empty
+  streams. Release the accumulator on error or cancellation.
+- `Native.AccumulateBinnedInto(src, edges, counts)` increments one array
+  per enumeration. Validate finite increasing left edges, clamp both tails,
+  skip nonfinite values, reject overflow. Keep exact sparse keys separate.
+- Direct dense 8/16-bit counts and streaming partials share
+  `Native.AccumulateHistogramInto(src, counts)` for the whole integer domain.
+  Start new counts at zero, add into existing arrays without clearing,
+  accept empty spans and offset signed samples by the domain minimum.
+  Keep the public general count-array addition contract distinct from
+  the checked, disjoint partial merges in the parallel reducer.
+- `Native.CastInto(src, dst)` handles 56 distinct pairs in one pass on
+  active spans, including individual vector components and reader subranges.
+  Keep same-type copies, 64-bit integer conversions and ownership in F#.
+  Require exact saturated nearest-even integers (NaN to zero) and IEEE
+  floating conversion. No staging, boxing of pixels or per-pixel interop.
+- `Native.StretchInto(src, inLo, inHi, outLo, outHi, dst)` writes one
+  scalar result directly, no intermediate Float32 rentals. Input must
+  increase before and after narrowing, endpoints and narrowed scale/width
+  must be finite. Allow constant and inverted output. Use Float32 sample,
+  endpoints, scale and explicit FMA, clamp and round only at final store.
+  Reversed inputs are rejected; changed half ties are intentional.
+  Vector stretch and Int64/UInt64 remain separate host paths.
+
+Check dispatch deltas, tails and metadata, multi-chunk reuse, pool balance,
+failure cleanup and the existing large-offset regression. Compare against
+independent fixtures, not a second invocation of the same kernel.
+
+## Equalization dispatch
+
+`imageHistogramLeftEdges` and `imageHistogramFixedBins` emit
+`Histogram<float>` with `Some(FixedEdges(first,last,bins))` regardless of
+pixel type. For `histogramEqualization`, these keys are left edges, not
+exact samples. Use the ordered keys and all counts, including zeros;
+never infer uniform spacing from the endpoints. Reject inconsistent
+metadata before streaming. Rank samples within their bin in stream order,
+clamping finite tails to the outer bins. Untagged histograms and raw maps
+remain exact-key models and must match the pixel type.
+
 ## Current migration contract (supersedes earlier experiments)
 
 The native `lowlevel` ABI is now **FFTW and TIFF only**. ChunkProcessing
@@ -27,7 +83,7 @@ tables are historical comparisons with the retired kernels.
   original owner for all-disabled, never disable following derivatives.
   Not the reflected wide Gaussian. Native gradient/Hessian/Laplacian/Sobel
   use the stack-plane stencil contract, including mixed Float32 stores,
-  component order and trace order. No changes to geometry or reductions.
+  component order and trace order.
 * Native.MedianPlaneInto: UInt8/UInt16/Int32/Float32, total float order,
   count exterior zeros, collapse only singleton logical axes. Explicit
   algorithm selections remain explicit.
@@ -92,9 +148,9 @@ norms on the host.
   UnaryInto, ShiftScaleInto, RangeInto, CompareInto and CastInto on
   compatible active spans. No extra image or conversion pass. Preserve
   operand order, IEEE division, exact masks and saturated even rounding.
-- Reduce finite Float32 samples via StatisticsOf/Merge (sample variance),
-  AccumulateProjection in Z order and UpdateCovariance3/Covariance3Into
-  (population, row-major). State is private to one enumeration. Preserve
+- Reduce all eight scalar types via StatisticsOf/Merge (sample variance)
+  and AccumulateProjection in Z order. Three-component covariance remains
+  Float32 via UpdateCovariance3/Covariance3Into (population, row-major). State is private to one enumeration. Preserve
   empty-stream behavior. Use 1e-10 absolute plus relative tolerance for
   ordinary finite double statistics and covariance and the existing 1e-6
   Float32 criterion for projections and derivatives. Count each call.
@@ -229,8 +285,10 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 | One per emitted plane, including repeated end pairs |
 | signedDistanceBand | UInt8 mask to Float32 | One per nonempty slab, including a partial final slab |
-| Pointwise arithmetic, comparisons, ranges and casts | Compatible typed spans (see KernelBackend) | One per operation per chunk |
-| Statistics, projections and three-component covariance | Finite Float32 inputs | Ordered accumulation plus applicable merges or finalization |
+| Pointwise arithmetic, comparisons and ranges | Compatible typed spans (see KernelBackend) | One per operation per chunk |
+| cast, vectorCast, scalar intensityStretch | Eight scalar types above | One per nonempty component or scalar chunk; zero for same-type copy |
+| computeStats, sumProjection, imageHistogramLeftEdges/FixedBins | Eight scalar types | One per chunk plus ordered statistics merges |
+| Three-component covariance | Float32 inputs | Ordered accumulation plus finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
 | binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Final difference only, nonempty byte chunks | One per output; line passes still use StackProcessing |
 | vectorMagnitudeFloat32, vectorMagnitudeSquaredFloat32, projectVectorBasis | Three nonempty Float32 components | One per vector chunk, including all three projection outputs |
@@ -242,8 +300,8 @@ the resident XYZ kernel.
 Float32 convolution assumes finite samples and representable partials;
 the host does not scan images for eligibility. Median has its own total order.
 
-[NativeKernels.fs](../src/Chunk/NativeKernels.fs) shares plane kernels and
-thresholding across direct chunk calls and stages. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
+[NativeKernels.fs](../src/Chunk/NativeKernels.fs) shares plane kernels,
+thresholding and typed spans across direct chunk calls and stages. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
 adapts additional operations to the pipeline. An ABI check cannot guarantee
 every entry point exists. Missing bindings and failed native calls are errors.
 Counters are process-wide; check deltas in isolated tests and benchmarks.
@@ -274,6 +332,7 @@ bash lowlevel/build.sh
 dotnet build tests/StackProcessing.Tests -c Release
 dotnet tests/StackProcessing.Tests/bin/Release/net10.0/StackProcessing.Tests.dll --sequenced
 dotnet fsi --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/AxisProbe.fsx
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/TypedSpans.fsx
 dotnet build benchmarks/ChunkBackend -c Release
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py benchmarks/ChunkBackend/bin/Release/net10.0/ChunkBackend.dll tmp/migration.csv --migration
 ```

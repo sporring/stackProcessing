@@ -14,6 +14,7 @@ open BitMiracle.LibTiff.Classic
 open FSharp.Control
 open Image
 open StackProcessing
+open Microsoft.FSharp.Core.Operators
 open ZarrNET.Core
 open ZarrNET.Core.Nodes
 open ZarrNET.Core.OmeZarr.Coordinates
@@ -1348,8 +1349,8 @@ let private runChunkThresholdTyped<'T when 'T: equality and 'T: (new: unit -> 'T
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> ChunkFunctions.thresholdNative<'T> thresholdValue
-    >=> ChunkFunctions.castToUInt8<'T>
+    >=> StackChunk.thresholdNative<'T> thresholdValue
+    >=> StackChunk.castToUInt8<'T>
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1359,8 +1360,8 @@ let private runChunkThresholdParallelCollectTyped<'T when 'T: equality and 'T: (
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> ChunkFunctions.thresholdNativeParallelCollect<'T> thresholdValue workers
-    >=> ChunkFunctions.castToUInt8<'T>
+    >=> StackChunk.thresholdNativeParallelCollect<'T> thresholdValue workers
+    >=> StackChunk.castToUInt8<'T>
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1386,13 +1387,13 @@ let private runChunkBinaryDilate input output radius thresholdValue workers avai
         invalidArg "workers" $"Chunk binary dilation expects at least one worker/window, got {workers}."
     let dilation =
         if workers = 1 then
-            ChunkFunctions.binaryDilateZonohedral radius
+            StackChunk.binaryDilateZonohedral radius
         else
-            ChunkFunctions.binaryDilateZonohedralParallel radius workers
+            StackChunk.binaryDilateZonohedralParallel radius workers
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.thresholdBinary thresholdByte
+    >=> StackChunk.thresholdBinary thresholdByte
     >=> dilation
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1421,14 +1422,14 @@ let private runChunkConnectedComponents input output thresholdValue windowSize w
 
     let labelStage =
         match windowSize with
-        | Some size -> ChunkFunctions.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers size
-        | None -> ChunkFunctions.connectedComponentsSauf3DUInt8UInt32 ()
+        | Some size -> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers size
+        | None -> StackChunk.connectedComponentsSauf3DUInt8UInt32 ()
 
     let src = benchmarkSource availableMemory
     let labeled =
         src
         |> read<uint8> input ".tiff"
-        >=> ChunkFunctions.thresholdBinary thresholdByte
+        >=> StackChunk.thresholdBinary thresholdByte
         >=> labelStage
 
     match output with
@@ -1469,9 +1470,9 @@ let private runChunkConvolveTyped<'T when 'T: equality and 'T: (new: unit -> 'T)
     if native then
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernelNative<'T> kernel
+                StackChunk.convolveFixedKernelNative<'T> kernel
             else
-                ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+                StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
         src
         |> read<'T> input ".tiff"
@@ -1481,15 +1482,15 @@ let private runChunkConvolveTyped<'T when 'T: equality and 'T: (new: unit -> 'T)
     else
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernel<float32> kernel
+                StackChunk.convolveFixedKernel<float32> kernel
             else
-                ChunkFunctions.convolveFixedKernelParallel<float32> kernel workers
+                StackChunk.convolveFixedKernelParallel<float32> kernel workers
 
         src
         |> read<'T> input ".tiff"
-        >=> ChunkFunctions.castToFloat32<'T>
+        >=> StackChunk.castToFloat32<'T>
         >=> convolution
-        >=> ChunkFunctions.castFromFloat32<'T>
+        >=> StackChunk.castFromFloat32<'T>
         >=> write<'T> output ".tiff"
         |> sink
     0
@@ -1502,7 +1503,7 @@ let private runChunkMedianPhUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRolling (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseRolling (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1517,7 +1518,7 @@ let private runChunkMedianPhYBandsUInt8 input output radius workers availableMem
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
+    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1530,7 +1531,7 @@ let private runChunkMedianPhXFirstUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1543,7 +1544,7 @@ let private runChunkMedianPhXBlockUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseXBlock (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1556,7 +1557,7 @@ let private runChunkMedianPhXTransposeUInt8 input output radius availableMemory 
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1569,7 +1570,7 @@ let private runChunkMedianPhTreeUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTree (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingTree (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1582,7 +1583,7 @@ let private runChunkMedianPhBlockedZUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
+    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1597,7 +1598,7 @@ let private runChunkMedianQuickselectUInt16 input output radius workers availabl
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianQuickselectUInt16ParallelCollect (int radius) workers
+    >=> StackChunk.medianQuickselectUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1612,7 +1613,7 @@ let private runChunkMedianSortUInt16 input output radius workers availableMemory
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianSortUInt16ParallelCollect (int radius) workers
+    >=> StackChunk.medianSortUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1627,7 +1628,7 @@ let private runChunkMedianNativeNthUInt16 input output radius workers availableM
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementUInt16ParallelCollect (int radius) workers
+    >=> StackChunk.medianNativeNthElementUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1642,7 +1643,7 @@ let private runChunkMedianNativeNthUInt8 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementUInt8ParallelCollect (int radius) workers
+    >=> StackChunk.medianNativeNthElementUInt8ParallelCollect (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1657,7 +1658,7 @@ let private runChunkMedianNativeNthInt32 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<int32> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementInt32ParallelCollect (int radius) workers
+    >=> StackChunk.medianNativeNthElementInt32ParallelCollect (int radius) workers
     >=> write<int32> output ".tiff"
     |> sink
     0
@@ -1672,7 +1673,7 @@ let private runChunkMedianNativeNthFloat32 input output radius workers available
     let src = benchmarkSource availableMemory
     src
     |> read<float32> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementFloat32ParallelCollect (int radius) workers
+    >=> StackChunk.medianNativeNthElementFloat32ParallelCollect (int radius) workers
     >=> write<float32> output ".tiff"
     |> sink
     0
@@ -1844,9 +1845,9 @@ let private runZarrTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: 
         let kernel = uniformKernel3DFloat32 kernelSize
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernelNative<'T> kernel
+                StackChunk.convolveFixedKernelNative<'T> kernel
             else
-                ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+                StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
         src
         |> readZarrAlignedSlices<'T> 0u (depth - 1u) input 0 0 0 0
@@ -1917,9 +1918,9 @@ let private runZarrConvolveBreakdownTyped<'T when 'T: equality and 'T: (new: uni
     let kernel = uniformKernel3DFloat32 kernelSize
     let convolution =
         if workers = 1 then
-            ChunkFunctions.convolveFixedKernelNative<'T> kernel
+            StackChunk.convolveFixedKernelNative<'T> kernel
         else
-            ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+            StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
     match variant with
     | "read" ->
@@ -2057,6 +2058,8 @@ let private createBenchmarkByteChunk<'T when 'T: equality> size (bytes: byte[]) 
     if uint64 bytes.LongLength < expected then
         invalidArg "bytes" $"Benchmark chunk byte buffer length was {bytes.LongLength}, expected at least {expected}."
     { Size = size
+      Index = None
+      SourceDepth = None
       Bytes = bytes
       ByteLength = int expected
       Release = release
@@ -3237,7 +3240,7 @@ let private runChunkFftXYFloat32Zarr opts =
 
     src
     |> read<float32> input ".tiff"
-    >=> ChunkFunctions.fftXYFloat32ToComplex64InterleavedParallelCollect workers
+    >=> StackChunk.fftXYFloat32ToComplex64InterleavedParallelCollect workers
     >=> writeZarrComplex output "fft_xy" shape.Width shape.Height shape.Depth chunkSize chunkSize chunkSize 1.0 1.0 1.0 0
     |> sink
 
@@ -3292,7 +3295,7 @@ let private runChunkFftNativeFloat32Zarr opts =
         let src = benchmarkSource availableMemory
         src
         |> read<float32> input ".tiff"
-        >=> ChunkFunctions.fftXYFloat32ToComplex64InterleavedParallelCollect workers
+        >=> StackChunk.fftXYFloat32ToComplex64InterleavedParallelCollect workers
         >=> writeZarrComplex tempXY "fft_xy" shape.Width shape.Height shape.Depth chunkSize chunkSize chunkSize 1.0 1.0 1.0 0
         |> sink
 
@@ -4315,7 +4318,7 @@ let private runChunkHistogramDenseTyped<'T when 'T: equality and 'T: comparison 
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> if windowSize > 1 then ChunkFunctions.histogramDenseReducerParallel<'T> windowSize else ChunkFunctions.histogramDenseReducer<'T> ()
+        >=> if windowSize > 1 then StackChunk.histogramDenseReducerParallel<'T> windowSize else StackChunk.histogramDenseReducer<'T> ()
         |> drain
 
     ensureNonEmptyHistogram "chunk dense histogram" histogram
@@ -4325,7 +4328,7 @@ let private runChunkHistogramSparseTyped<'T when 'T: equality and 'T: comparison
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> if windowSize > 1 then ChunkFunctions.histogramReducerParallel<'T> windowSize else ChunkFunctions.histogramReducer<'T> ()
+        >=> if windowSize > 1 then StackChunk.histogramReducerParallel<'T> windowSize else StackChunk.histogramReducer<'T> ()
         |> drain
 
     ensureNonEmptyHistogram "chunk sparse histogram" histogram
@@ -4336,7 +4339,7 @@ let private runChunkHistogramLeftEdgesTyped<'T when 'T: equality and 'T: (new: u
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> ChunkFunctions.histogramLeftEdgesReducer<'T> leftEdges
+        >=> StackChunk.histogramLeftEdgesReducer<'T> leftEdges
         |> drain
 
     ensureNonEmptyHistogram "chunk left-edge histogram" histogram
@@ -4938,7 +4941,7 @@ let private symmetricEigenJacobiAllocLocal xx xy xz yy yz zz =
         rotate 1 2
 
     [ for i in 0 .. 2 ->
-        let vector = TinyLinAlg.normalize (TinyLinAlg.v3 v[0, i] v[1, i] v[2, i])
+        let vector = TinyLinAlg.v3Normalize (TinyLinAlg.v3 v[0, i] v[1, i] v[2, i])
         a[i, i], vector ]
     |> List.sortByDescending fst
 

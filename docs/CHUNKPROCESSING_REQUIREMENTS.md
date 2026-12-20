@@ -29,79 +29,18 @@ Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
 ## Remaining ChunkFunctions bindings
 
-Current priority after C++ retirement, based on the
-[caller audit](CHUNKFUNCTIONS_AUDIT.md) at StackProcessing `52fae2c6`
-and ChunkProcessing `68f9e20`. These are **proposed extensions**, not a list of existing overloads. T and U denote concrete .NET overloads, not runtime dtype flags.
-The eight scalar types here are signed/unsigned 8-, 16-, 32-bit integers,
-Float32 and Float64. Keep 64-bit integer conversions on the host until
-precision and saturation around 2^53 and the type limits are specified.
-The common ownership, errors and verification rules above apply to each.
+**Delivered and integrated** from the typed-span update (`4df8344`) with
+`TypedSpans.g.cs`: statistics and ordered projection, accumulating binned
+histograms, all 56 distinct scalar conversions and fused intensity stretch.
+See [host contract](CHUNKPROCESSING.md#typed-spans-and-stage-names) and
+[results](CHUNKPROCESSING_RESULTS.md#typed-span-stages). No further binding
+requests for these routes. The eight types are signed/unsigned 8-, 16- and
+32-bit integers, Float32 and Float64. Keep 64-bit integer conversions on
+the host until precision and saturation around 2^53 and the limits are
+specified. Reversed stretch input is invalid; inverted output is supported.
 
-### Statistics and projection
-
-```csharp
-Statistics StatisticsOf(ReadOnlySpan<T> src);
-void AccumulateProjection(ReadOnlySpan<T> plane, Projection op, Span<float> sum);
-```
-
-Extend the existing Float32 overloads to the other seven types. Start
-with byte and ushort. Rust `reductions::Statistics::from_samples` is f32 only;
-`accumulate_projection` is generic but the managed entry is not. Keep
-`Merge`, sample variance and the current five transformations. Widen
-**individual** samples directly to double, never via float or a converted
-image. Use O(1) state for statistics; update an existing XY sum in Z order.
-StackProcessing orders and merges partitions. Empty statistics are neutral;
-a singleton has zero variance. Define nonfinite behavior before routing
-Float64. No hidden scans for eligibility.
-
-Test signed extrema, 16,777,217, large-offset low-variance Float64,
-empty inputs, uneven splits and repeated runs. Require exact counts and
-extrema; for ordinary finite moments use 1e-10 absolute plus relative
-tolerance, and a centered high-precision reference for cancellation cases.
-Compare projection against ordered Float32 additions. Benchmark against
-the existing byte/ushort vector loops, not just scalar Welford.
-
-### Binned accumulation
-
-```csharp
-void AccumulateBinnedInto(ReadOnlySpan<T> src, ReadOnlySpan<double> leftEdges,
-                          Span<ulong> counts);
-```
-
-All eight types. Rust `reductions::binned_into` only accepts f64 and
-**clears** bins; retain that API separately. Increment existing counts
-without allocating a partial array or widening the source. Require equal,
-nonzero edge/count lengths and finite, strictly increasing edges. Skip
-nonfinite samples; use the last left edge <= sample, clamping underflow
-to bin zero and overflow to the last bin. Support one edge and nonuniform
-spacing. Checked overflow; discard partial state on execution failure.
-Use existing `MergeCounts` for worker partials. Test nonzero seeds, exact
-edges, both tails, NaN and infinities, invalid edges, overflow and equality
-of multiple calls to a single pass. Include many tiny chunks and many bins.
-
-### Conversions and fused intensity stretch
-
-```csharp
-void CastInto(ReadOnlySpan<T> src, Span<U> dst);
-void StretchInto(ReadOnlySpan<T> src, double inLo, double inHi,
-                 double outLo, double outHi, Span<T> dst);
-```
-
-`CastInto` already covers byte/ushort in both directions with Float32.
-No request for those pairs. Prioritize signed 8/16-bit and signed/unsigned
-32-bit to/from Float32, Float64 to/from Float32, then the remaining distinct
-pairs of the eight types. Rust `intensity::cast_into` with `From` does not
-cover saturating narrowing. Round nearest even, saturate, map NaN to zero
-for integer targets; do not pass integer-to-integer conversions through
-Float32. Test ties, infinities, signed boundaries, 16,777,217 and SIMD tails.
-
-For stretch, begin with Float32, byte and ushort. Preserve the existing
-Float32 working precision for scalar stages, narrow the double scale once,
-clamp endpoints, allow inverted **output** ranges and round only the final
-integer store. Specify nonfinite and reversed-input behavior before adoption.
-Reject zero input width. Test a reversed 0..255 ramp, endpoints, constant
-output and fractional ties. One loop into the caller's destination; no
-cast/temporary/filter/temporary/cast chain. Benchmark the end-to-end rentals.
+Next requests, in order: **ordered equalization**, then **noise**. T denotes
+concrete .NET overloads. The shared ownership and error rules above apply.
 
 ### Ordered equalization
 
@@ -178,11 +117,13 @@ avoid a second layout API without a measured need. The six finite difference
 tables do not justify another call per plane. Do not duplicate existing
 axis, median, dense accumulation, geometry, distance or stencil bindings.
 
-In the sibling, update `reference/stackprocessing/check.fsx` and
-`bindings/dotnet/check.fsx` to reference the compiled host pair rather
-than loading two F# source files. See the [reproduced failure and verified
-fixture workaround](CHUNKFUNCTIONS_AUDIT.md#sibling-compatibility).
-Keep the missing-native test independent of the Rust-backed host threshold.
+Both sibling check scripts now reference the compiled host pair.
+The frozen threshold fixture passes with the rebuilt assemblies.
+For comparisons in ChunkProcessing's `benchmarks/typed.fsx`, use a saved
+StackProcessing `37b8a8a7` build for the old SIMD helpers. Current
+`ChunkCore.ChunkFunctions.computeStats` and `castUInt8SpanToFloat32`
+already call the Rust binding, so those comparisons would measure adapter
+overhead, not F# versus Rust.
 
 ## Delivered computational C++ replacements
 
@@ -280,7 +221,7 @@ Do not implement squared norm by squaring a rounded square root. A future
 field-field dot product needs two sets of component spans, not a constant
 reference vector. No packed vector temporary.
 
-## 5. Pointwise passes (delivered except stretch)
+## 5. Pointwise passes (delivered)
 
 ```csharp
 void ArithmeticInto(Arithmetic op, ReadOnlySpan<float> a, ReadOnlySpan<float> b, Span<float> dst);
@@ -312,10 +253,9 @@ in F#. Match the selected operand for equality, NaN and +/-0 in min/max.
 Test scalar-left subtraction/division, zero divisors, NaNs, infinities,
 threshold endpoints, integer half ties, saturation and scalar/SIMD tails
 against the actual cast path. Keep incompatible combinations on the host.
-A later StretchInto(src, inLo, inHi, outLo, outHi, dst) should use one loop,
-including inverted output ranges, not three calls with image temporaries.
+StretchInto now handles inverted output ranges in one pass.
 
-## 6. Ordered reductions (initial types delivered)
+## 6. Ordered reductions (typed spans delivered)
 
 **Integrated:** `AccumulateHistogramInto(ReadOnlySpan<T> src, Span<ulong> bins)`
 for byte, sbyte, ushort and short. Increment existing bins directly
@@ -590,7 +530,7 @@ publish partly transformed outputs or retry after a native execution error.
   and cleanup. A bounded tile needs 8*D*validY*validX active bytes plus scratch
   and host IO buffers. Reduce XY tile size to fit the budget, not D. If one
   complete column and scratch cannot fit, report that constraint.
-- Compare against the [current batch cache](../src/Chunk/ChunkFunctions.fs#L604):
+- Compare against the [current batch cache](../src/Chunk/ChunkFunctions.fs):
   remove the 8*K*H*B-byte pinned intermediate and final batch copy, not the
   final packed output. Measure actual rented capacity separately from active
   bytes and RSS. Do not require dense callers to build a plane table.

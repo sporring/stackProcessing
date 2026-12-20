@@ -18,9 +18,12 @@ host at `1cec8cd0` separately, including its own native library.
 
 See the [ChunkFunctions caller audit](CHUNKFUNCTIONS_AUDIT.md) and
 [remaining binding requests](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings).
-The first opportunity is to reuse the four existing cast overloads for
-independently stored vector components. The next upstream priorities are
-typed statistics and accumulating left-edge histograms.
+[StackChunk](../src/StackProcessing.Core/StackChunk.fs) is now the stage
+module. The direct chunk API remains `ChunkCore.ChunkFunctions`.
+[Typed scalar operations](CHUNKPROCESSING.md#typed-spans-and-stage-names)
+now share native calls for direct chunks, reader casts and vector components.
+The next numerical candidates are ordered equalization and noise, not the
+pool, scheduling or FFTW.
 
 Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
 [StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)

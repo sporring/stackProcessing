@@ -40,6 +40,171 @@ let samples<'T when 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
     (bytes:byte[]) length =
     MemoryMarshal.Cast<byte,'T>(ReadOnlySpan<byte>(bytes,0,length))
 
+let isScalar<'T> =
+    let t = typeof<'T>
+    t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16> ||
+    t = typeof<uint32> || t = typeof<int32> || t = typeof<float32> || t = typeof<double>
+
+let statisticsOf (src:Chunk<'T>) =
+    invoke (fun () ->
+        if typeof<'T> = typeof<byte> then Native.StatisticsOf(samples<byte> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<sbyte> then Native.StatisticsOf(samples<sbyte> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<uint16> then Native.StatisticsOf(samples<uint16> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<int16> then Native.StatisticsOf(samples<int16> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<uint32> then Native.StatisticsOf(samples<uint32> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<int32> then Native.StatisticsOf(samples<int32> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<float32> then Native.StatisticsOf(samples<float32> src.Bytes src.ByteLength)
+        elif typeof<'T> = typeof<float> then Native.StatisticsOf(samples<float> src.Bytes src.ByteLength)
+        else invalidArg "src" "Unsupported statistics input.")
+
+let accumulateProjection (op:Projection) (src:Chunk<'T>) (dst:Chunk<float32>) =
+    invoke (fun () ->
+        let sum = Chunk.span dst
+        if typeof<'T> = typeof<byte> then Native.AccumulateProjection(samples<byte> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<sbyte> then Native.AccumulateProjection(samples<sbyte> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<uint16> then Native.AccumulateProjection(samples<uint16> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<int16> then Native.AccumulateProjection(samples<int16> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<uint32> then Native.AccumulateProjection(samples<uint32> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<int32> then Native.AccumulateProjection(samples<int32> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<float32> then Native.AccumulateProjection(samples<float32> src.Bytes src.ByteLength,op,sum)
+        elif typeof<'T> = typeof<float> then Native.AccumulateProjection(samples<float> src.Bytes src.ByteLength,op,sum)
+        else invalidArg "src" "Unsupported projection input.")
+
+let accumulateDense<'T> (bytes:byte[]) length (counts:uint64[]) : unit =
+    invoke (fun () ->
+        if typeof<'T> = typeof<byte> then
+            Native.AccumulateHistogramInto(samples<byte> bytes length,counts.AsSpan())
+        elif typeof<'T> = typeof<sbyte> then
+            Native.AccumulateHistogramInto(samples<sbyte> bytes length,counts.AsSpan())
+        elif typeof<'T> = typeof<uint16> then
+            Native.AccumulateHistogramInto(samples<uint16> bytes length,counts.AsSpan())
+        elif typeof<'T> = typeof<int16> then
+            Native.AccumulateHistogramInto(samples<int16> bytes length,counts.AsSpan())
+        else invalidArg "src" "Expected 8-bit or 16-bit integers.")
+
+let accumulateBinned<'T> (bytes:byte[]) length (edges:double[]) (counts:uint64[]) =
+    invoke (fun () ->
+        let bins = counts.AsSpan()
+        let left = ReadOnlySpan<double>(edges)
+        if typeof<'T> = typeof<byte> then Native.AccumulateBinnedInto(samples<byte> bytes length,left,bins)
+        elif typeof<'T> = typeof<sbyte> then Native.AccumulateBinnedInto(samples<sbyte> bytes length,left,bins)
+        elif typeof<'T> = typeof<uint16> then Native.AccumulateBinnedInto(samples<uint16> bytes length,left,bins)
+        elif typeof<'T> = typeof<int16> then Native.AccumulateBinnedInto(samples<int16> bytes length,left,bins)
+        elif typeof<'T> = typeof<uint32> then Native.AccumulateBinnedInto(samples<uint32> bytes length,left,bins)
+        elif typeof<'T> = typeof<int32> then Native.AccumulateBinnedInto(samples<int32> bytes length,left,bins)
+        elif typeof<'T> = typeof<float32> then Native.AccumulateBinnedInto(samples<float32> bytes length,left,bins)
+        elif typeof<'T> = typeof<float> then Native.AccumulateBinnedInto(samples<float> bytes length,left,bins)
+        else invalidArg "bytes" "Unsupported binned histogram input.")
+
+let stretch (lo:double) (hi:double) (start:double) (finish:double) (src:Chunk<'T>) : Chunk<'T> =
+    compute src.Size (fun dst ->
+        let output = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then Native.StretchInto(samples<byte> src.Bytes src.ByteLength,lo,hi,start,finish,output)
+        elif typeof<'T> = typeof<sbyte> then Native.StretchInto(samples<sbyte> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+        elif typeof<'T> = typeof<uint16> then Native.StretchInto(samples<uint16> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+        elif typeof<'T> = typeof<int16> then Native.StretchInto(samples<int16> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+        elif typeof<'T> = typeof<uint32> then Native.StretchInto(samples<uint32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+        elif typeof<'T> = typeof<int32> then Native.StretchInto(samples<int32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+        elif typeof<'T> = typeof<float32> then Native.StretchInto(samples<float32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+        elif typeof<'T> = typeof<float> then Native.StretchInto(samples<float> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,float>(output))
+        else invalidArg "src" "Unsupported stretch input.")
+
+// TIFF decodes into a borrowed subrange, not a separately owned chunk.
+let widenBytes (src:ReadOnlySpan<byte>) (dst:Span<float32>) =
+    try
+        Native.CastInto(src,dst)
+        Interlocked.Increment(&calls) |> ignore
+    with _ ->
+        Interlocked.Increment(&errors) |> ignore
+        reraise()
+
+// Closed generic type checks keep overload selection out of the pixel loop.
+// The binding has only concrete span overloads; do not convert via Float32.
+let cast (src:Chunk<'S>) : Chunk<'U> =
+    compute src.Size (fun dst ->
+        let output = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'S> = typeof<byte> then
+            let input = samples<byte> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<sbyte> then
+            let input = samples<sbyte> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<uint16> then
+            let input = samples<uint16> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<int16> then
+            let input = samples<int16> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<uint32> then
+            let input = samples<uint32> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<int32> then
+            let input = samples<int32> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<float32> then
+            let input = samples<float32> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float> then Native.CastInto(input, MemoryMarshal.Cast<byte,float>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        elif typeof<'S> = typeof<float> then
+            let input = samples<float> src.Bytes src.ByteLength
+            if typeof<'U> = typeof<byte> then Native.CastInto(input, output)
+            elif typeof<'U> = typeof<sbyte> then Native.CastInto(input, MemoryMarshal.Cast<byte,sbyte>(output))
+            elif typeof<'U> = typeof<uint16> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint16>(output))
+            elif typeof<'U> = typeof<int16> then Native.CastInto(input, MemoryMarshal.Cast<byte,int16>(output))
+            elif typeof<'U> = typeof<uint32> then Native.CastInto(input, MemoryMarshal.Cast<byte,uint32>(output))
+            elif typeof<'U> = typeof<int32> then Native.CastInto(input, MemoryMarshal.Cast<byte,int32>(output))
+            elif typeof<'U> = typeof<float32> then Native.CastInto(input, MemoryMarshal.Cast<byte,float32>(output))
+            else invalidArg "dst" "Unsupported cast target."
+        else invalidArg "src" "Unsupported cast source.")
+
 // Resolve the overload and narrow the DSL level once, before the first chunk.
 let thresholdInto<'T when 'T:equality> (level:double) : Chunk<'T> -> Chunk<byte> -> unit =
     let integer lo hi = Math.Clamp(Math.Ceiling level, lo, hi)

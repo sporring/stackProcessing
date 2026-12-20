@@ -331,7 +331,7 @@ let chunkSuite =
 
         testCase "Chunk structural transforms are exposed as Stack stages" <| fun _ ->
             let input = chunkFromInt32Pixels 2 1 [| 7; 8 |]
-            let outputs = runStageList (ChunkFunctions.pad<int32> 1u 1u 0u 0u 0u 0u -1) [ input ]
+            let outputs = runStageList (StackChunk.pad<int32> 1u 1u 0u 0u 0u 0u -1) [ input ]
             try
                 Expect.equal outputs.Length 1 "Chunk pad stage should emit one chunk."
                 Expect.equal outputs[0].Size (4UL, 1UL, 1UL) "Chunk pad stage should expose the padded size."
@@ -366,7 +366,7 @@ let chunkSuite =
 
         testCase "Chunk native 2D resample is exposed as a Stack stage" <| fun _ ->
             let input = chunkFromPixels 2 2 [| 1uy; 2uy; 3uy; 4uy |]
-            let outputs = runStageList (ChunkFunctions.resample2DNative<uint8> "NearestNeighbor" 2u 2u 1.0 1.0) [ input ]
+            let outputs = runStageList (StackChunk.resample2DNative<uint8> "NearestNeighbor" 2u 2u 1.0 1.0) [ input ]
             try
                 Expect.equal outputs.Length 1 "Chunk native resample stage should emit one chunk."
                 Expect.equal outputs[0].Size (2UL, 2UL, 1UL) "Chunk native resample stage should preserve requested shape."
@@ -406,7 +406,7 @@ let chunkSuite =
                     else
                         chunkFromPixels 5 1 [| 0uy; 0uy; 0uy; 0uy; 0uy |] ]
 
-            let outputs = runStageList (ChunkFunctions.signedDistanceBandNativeParallelCollect 2 2u 1u) inputs
+            let outputs = runStageList (StackChunk.signedDistanceBandNativeParallelCollect 2 2u 1u) inputs
             try
                 Expect.equal outputs.Length 5 "Signed distance band stage should preserve slice count."
                 let values = (Chunk.span<float32> outputs[2]).ToArray()
@@ -538,13 +538,13 @@ let chunkSuite =
             Chunk.decRef bx
             Chunk.decRef by
 
-            let dot = runStageList ChunkFunctions.vectorDotFloat32 [ a, b ]
+            let dot = runStageList StackChunk.vectorDotFloat32 [ a, b ]
             let magnitudeInputX = chunkFromFloat32Pixels 2 1 [| 3.0f; 0.0f |]
             let magnitudeInputY = chunkFromFloat32Pixels 2 1 [| 4.0f; 1.0f |]
             let magnitudeInput = Chunk.toVectorImage [ magnitudeInputX; magnitudeInputY ]
             Chunk.decRef magnitudeInputX
             Chunk.decRef magnitudeInputY
-            let magnitude = runStageList ChunkFunctions.vectorMagnitudeFloat32 [ magnitudeInput ]
+            let magnitude = runStageList StackChunk.vectorMagnitudeFloat32 [ magnitudeInput ]
 
             try
                 Expect.equal dot.Length 1 "vectorDotFloat32 stage should emit one scalar chunk."
@@ -580,7 +580,7 @@ let chunkSuite =
             finally
                 Chunk.decRef chunk
 
-        testCase "ChunkFunctions.computeStats uses typed numeric paths" <| fun _ ->
+        testCase "ChunkCore.ChunkFunctions.computeStats uses typed numeric paths" <| fun _ ->
             let expectedStats (values: float[]) : ChunkKernel.ChunkStats =
                 let first = values[0]
                 let mutable count = 1UL
@@ -642,7 +642,7 @@ let chunkSuite =
             finally
                 Chunk.decRef uint32Chunk
 
-        testCase "ChunkFunctions.computeStats SIMD paths match scalar moment reference on adversarial finite data" <| fun _ ->
+        testCase "ChunkCore.ChunkFunctions.computeStats typed paths match scalar moment reference on adversarial finite data" <| fun _ ->
             let expectedMomentStats (values: float[]) : ChunkKernel.ChunkStats =
                 let first = values[0]
                 let mutable minimum = first
@@ -735,7 +735,7 @@ let chunkSuite =
             withChunk (chunkFromFloat32Pixels 1025 1 largeOffsetValues) (fun chunk ->
                 checkStatsWith expectedWelfordStats "Float32 large offset small variance finite policy" Accuracy.medium (largeOffsetValues |> Array.map float) (ChunkKernel.computeStats chunk))
 
-        testCase "ChunkFunctions connectedComponentsSauf3DUInt8 labels 6-connected foreground across slices" <| fun _ ->
+        testCase "StackChunk connectedComponentsSauf3DUInt8 labels 6-connected foreground across slices" <| fun _ ->
             let width = 4
             let height = 3
             let inputs =
@@ -750,7 +750,7 @@ let chunkSuite =
                       0uy; 0uy; 1uy; 255uy |] ]
                 |> List.map (chunkFromPixels width height)
 
-            let outputs = runStageList (ChunkFunctions.connectedComponentsSauf3DUInt8 ()) inputs
+            let outputs = runStageList (StackChunk.connectedComponentsSauf3DUInt8 ()) inputs
 
             try
                 Expect.equal outputs.Length 3 "Chunk SAUF connected components should emit one UInt64 label slice per input slice."
@@ -773,7 +773,7 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions connectedComponentsSauf3DUInt8UInt32ParallelCollect stitches labels across subwindows" <| fun _ ->
+        testCase "StackChunk connectedComponentsSauf3DUInt8UInt32ParallelCollect stitches labels across subwindows" <| fun _ ->
             let width = 4
             let height = 3
             let inputs =
@@ -788,7 +788,7 @@ let chunkSuite =
                       0uy; 0uy; 1uy; 255uy |] ]
                 |> List.map (chunkFromPixels width height)
 
-            let outputs = runStageList (ChunkFunctions.connectedComponentsSauf3DUInt8UInt32ParallelCollect 2 2) inputs
+            let outputs = runStageList (StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect 2 2) inputs
 
             try
                 Expect.equal outputs.Length 3 "ParallelCollect SAUF should emit one UInt32 label slice per input slice."
@@ -811,9 +811,9 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions scalar arithmetic and pair arithmetic release inputs" <| fun _ ->
+        testCase "StackChunk scalar arithmetic and pair arithmetic release inputs" <| fun _ ->
             let scalarInput = chunkFromInt32Pixels 4 1 [| 1; 2; 3; 4 |]
-            let scalarOutput = runStageList (ChunkFunctions.addScalar 10) [ scalarInput ]
+            let scalarOutput = runStageList (StackChunk.addScalar 10) [ scalarInput ]
             try
                 Expect.equal scalarInput.RefCount.Value 0 "Scalar arithmetic should release the consumed input chunk."
                 Expect.equal scalarOutput.Length 1 "Scalar arithmetic should emit one chunk."
@@ -823,7 +823,7 @@ let chunkSuite =
 
             let left = chunkFromFloat32Pixels 3 1 [| 1.0f; 2.0f; 3.0f |]
             let right = chunkFromFloat32Pixels 3 1 [| 10.0f; 20.0f; 30.0f |]
-            let pairOutput = runStageList (ChunkFunctions.add<float32>) [ left, right ]
+            let pairOutput = runStageList (StackChunk.add<float32>) [ left, right ]
             try
                 Expect.equal left.RefCount.Value 0 "Pair arithmetic should release the left input chunk."
                 Expect.equal right.RefCount.Value 0 "Pair arithmetic should release the right input chunk."
@@ -831,10 +831,10 @@ let chunkSuite =
             finally
                 pairOutput |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions comparisons and mask operations produce UInt8 binary chunks" <| fun _ ->
+        testCase "StackChunk comparisons and mask operations produce UInt8 binary chunks" <| fun _ ->
             let left = chunkFromInt16Pixels 4 1 [| 1s; 5s; 7s; 9s |]
             let right = chunkFromInt16Pixels 4 1 [| 1s; 6s; 6s; 10s |]
-            let greater = runStageList (ChunkFunctions.greater<int16>) [ left, right ]
+            let greater = runStageList (StackChunk.greater<int16>) [ left, right ]
             try
                 Expect.sequenceEqual ((Chunk.span<uint8> greater[0]).ToArray()) [| 0uy; 0uy; 1uy; 0uy |] "greater should emit 0/1 mask values."
             finally
@@ -842,23 +842,23 @@ let chunkSuite =
 
             let maskA = chunkFromPixels 4 1 [| 1uy; 0uy; 1uy; 0uy |]
             let maskB = chunkFromPixels 4 1 [| 1uy; 1uy; 0uy; 0uy |]
-            let anded = runStageList ChunkFunctions.maskAnd [ maskA, maskB ]
+            let anded = runStageList StackChunk.maskAnd [ maskA, maskB ]
             try
                 Expect.sequenceEqual ((Chunk.span<uint8> anded[0]).ToArray()) [| 1uy; 0uy; 0uy; 0uy |] "maskAnd should preserve the 0/1 binary convention."
             finally
                 anded |> List.iter Chunk.decRef
 
             let maskC = chunkFromPixels 4 1 [| 1uy; 0uy; 2uy; 0uy |]
-            let notted = runStageList ChunkFunctions.maskNot [ maskC ]
+            let notted = runStageList StackChunk.maskNot [ maskC ]
             try
                 Expect.sequenceEqual ((Chunk.span<uint8> notted[0]).ToArray()) [| 0uy; 1uy; 0uy; 1uy |] "maskNot should map zero to one and any non-zero value to zero."
             finally
                 notted |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.thresholdNative SIMD paths produce in-type binary chunks with tails" <| fun _ ->
+        testCase "StackChunk.thresholdNative SIMD paths produce in-type binary chunks with tails" <| fun _ ->
             let uint8Pixels = Array.init 103 (fun i -> byte ((i * 37 + 11) &&& 0xFF))
             let uint8Input = chunkFromPixels 103 1 uint8Pixels
-            let uint8Output = runStageList (ChunkFunctions.thresholdNative<uint8> 127.0) [ uint8Input ]
+            let uint8Output = runStageList (StackChunk.thresholdNative<uint8> 127.0) [ uint8Input ]
             try
                 let expected = uint8Pixels |> Array.map (fun value -> if value >= 127uy then 1uy else 0uy)
                 Expect.sequenceEqual ((Chunk.span<uint8> uint8Output[0]).ToArray()) expected "UInt8 thresholdNative should match scalar threshold semantics."
@@ -867,7 +867,7 @@ let chunkSuite =
 
             let uint16Pixels = Array.init 131 (fun i -> uint16 ((i * 7919 + 1234) &&& 0xFFFF))
             let uint16Input = chunkFromUInt16Pixels 131 1 uint16Pixels
-            let uint16Output = runStageList (ChunkFunctions.thresholdNative<uint16> 32768.0) [ uint16Input ]
+            let uint16Output = runStageList (StackChunk.thresholdNative<uint16> 32768.0) [ uint16Input ]
             try
                 let expected = uint16Pixels |> Array.map (fun value -> if value >= 32768us then 1us else 0us)
                 Expect.sequenceEqual ((Chunk.span<uint16> uint16Output[0]).ToArray()) expected "UInt16 thresholdNative should match scalar threshold semantics."
@@ -876,30 +876,30 @@ let chunkSuite =
 
             let float32Pixels = Array.init 137 (fun i -> float32 ((i * 17) % 257) - 128.0f)
             let float32Input = chunkFromFloat32Pixels 137 1 float32Pixels
-            let float32Output = runStageList (ChunkFunctions.thresholdNative<float32> 0.5) [ float32Input ]
+            let float32Output = runStageList (StackChunk.thresholdNative<float32> 0.5) [ float32Input ]
             try
                 let expected = float32Pixels |> Array.map (fun value -> if value >= 0.5f then 1.0f else 0.0f)
                 Expect.sequenceEqual ((Chunk.span<float32> float32Output[0]).ToArray()) expected "Float32 thresholdNative should match scalar threshold semantics."
             finally
                 float32Output |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions Float32 intensity stages use span-sized outputs" <| fun _ ->
+        testCase "StackChunk Float32 intensity stages use span-sized outputs" <| fun _ ->
             let shiftedInput = chunkFromFloat32Pixels 4 1 [| -1.0f; 0.0f; 1.0f; 2.0f |]
-            let shifted = runStageList (ChunkFunctions.shiftScaleFloat32 (1.0: double) (2.0: double)) [ shiftedInput ]
+            let shifted = runStageList (StackChunk.shiftScaleFloat32 (1.0: double) (2.0: double)) [ shiftedInput ]
             try
                 Expect.sequenceEqual ((Chunk.span<float32> shifted[0]).ToArray()) [| 0.0f; 2.0f; 4.0f; 6.0f |] "shiftScaleFloat32 should apply (x + shift) * scale."
             finally
                 shifted |> List.iter Chunk.decRef
 
             let windowInput = chunkFromFloat32Pixels 4 1 [| -10.0f; 0.0f; 5.0f; 10.0f |]
-            let windowed = runStageList (ChunkFunctions.intensityStretchFloat32 (0.0: double) (10.0: double) (0.0: double) (1.0: double)) [ windowInput ]
+            let windowed = runStageList (StackChunk.intensityStretchFloat32 (0.0: double) (10.0: double) (0.0: double) (1.0: double)) [ windowInput ]
             try
                 Expect.sequenceEqual ((Chunk.span<float32> windowed[0]).ToArray()) [| 0.0f; 0.0f; 0.5f; 1.0f |] "intensityStretchFloat32 should clamp and scale the configured window."
             finally
                 windowed |> List.iter Chunk.decRef
 
             let flippedInput = chunkFromFloat32Pixels 17 1 (Array.init 17 (fun i -> float32 i))
-            let flipped = runStageList (ChunkFunctions.intensityStretchFloat32 (0.0: double) (16.0: double) (255.0: double) (0.0: double)) [ flippedInput ]
+            let flipped = runStageList (StackChunk.intensityStretchFloat32 (0.0: double) (16.0: double) (255.0: double) (0.0: double)) [ flippedInput ]
             try
                 let expected = Array.init 17 (fun i -> 255.0f - float32 i * (255.0f / 16.0f))
                 Expect.sequenceEqual ((Chunk.span<float32> flipped[0]).ToArray()) expected "intensityStretchFloat32 should support descending output ranges on the vector path."
@@ -924,7 +924,7 @@ let chunkSuite =
                         9uy, 1UL
                     ]
 
-                Expect.equal (ChunkFunctions.histogram chunk) expected "histogram should count repeated values."
+                Expect.equal (StackChunk.histogram chunk) expected "histogram should count repeated values."
             finally
                 Chunk.decRef chunk
 
@@ -939,7 +939,7 @@ let chunkSuite =
                 values[4] <- 0uy
 
                 let expected = Map.ofList [ 0uy, 2UL; 7uy, 1UL; 255uy, 2UL ]
-                Expect.equal (ChunkFunctions.histogramDense chunk) expected "histogramDense should count dense byte bins."
+                Expect.equal (StackChunk.histogramDense chunk) expected "histogramDense should count dense byte bins."
             finally
                 Chunk.decRef chunk
 
@@ -954,7 +954,7 @@ let chunkSuite =
                 values[4] <- 512us
 
                 let expected = Map.ofList [ 0us, 1UL; 512us, 2UL; 65535us, 2UL ]
-                Expect.equal (ChunkFunctions.histogramDense chunk) expected "histogramDense should count dense UInt16 bins."
+                Expect.equal (StackChunk.histogramDense chunk) expected "histogramDense should count dense UInt16 bins."
             finally
                 Chunk.decRef chunk
 
@@ -969,7 +969,7 @@ let chunkSuite =
                 values8[3] <- SByte.MaxValue
 
                 let expected8 = Map.ofList [ SByte.MinValue, 1UL; -1y, 2UL; SByte.MaxValue, 1UL ]
-                Expect.equal (ChunkFunctions.histogramDense chunk8) expected8 "histogramDense should return original int8 values, not shifted dense indices."
+                Expect.equal (StackChunk.histogramDense chunk8) expected8 "histogramDense should return original int8 values, not shifted dense indices."
 
                 let values16 = Chunk.span<int16> chunk16
                 values16[0] <- Int16.MinValue
@@ -978,7 +978,7 @@ let chunkSuite =
                 values16[3] <- Int16.MaxValue
 
                 let expected16 = Map.ofList [ Int16.MinValue, 1UL; -17s, 2UL; Int16.MaxValue, 1UL ]
-                Expect.equal (ChunkFunctions.histogramDense chunk16) expected16 "histogramDense should return original int16 values, not shifted dense indices."
+                Expect.equal (StackChunk.histogramDense chunk16) expected16 "histogramDense should return original int16 values, not shifted dense indices."
             finally
                 Chunk.decRef chunk16
                 Chunk.decRef chunk8
@@ -986,7 +986,7 @@ let chunkSuite =
         testCase "histogramDense rejects non-small-integer chunks" <| fun _ ->
             let chunk = Chunk.create<float32> (1UL, 1UL, 1UL)
             try
-                Expect.throws (fun () -> ChunkFunctions.histogramDense chunk |> ignore) "histogramDense should reject floating-point chunks."
+                Expect.throws (fun () -> StackChunk.histogramDense chunk |> ignore) "histogramDense should reject floating-point chunks."
             finally
                 Chunk.decRef chunk
 
@@ -1010,21 +1010,21 @@ let chunkSuite =
                         2.0, 2UL
                     ]
 
-                Expect.equal (ChunkFunctions.histogramLeftEdges [ 0.0; 1.0; 2.0 ] chunk) expected "left-edge histogram should clamp underflow to first bin and overflow to last bin."
+                Expect.equal (StackChunk.histogramLeftEdges [ 0.0; 1.0; 2.0 ] chunk) expected "left-edge histogram should clamp underflow to first bin and overflow to last bin."
             finally
                 Chunk.decRef chunk
 
         testCase "histogramLeftEdges rejects empty non-finite and unsorted edges" <| fun _ ->
             let chunk = Chunk.create<uint8> (1UL, 1UL, 1UL)
             try
-                Expect.throws (fun () -> ChunkFunctions.histogramLeftEdges [] chunk |> ignore) "Empty edge lists should be rejected."
-                Expect.throws (fun () -> ChunkFunctions.histogramLeftEdges [ 0.0; Double.NaN ] chunk |> ignore) "NaN edges should be rejected."
-                Expect.throws (fun () -> ChunkFunctions.histogramLeftEdges [ 1.0; 1.0 ] chunk |> ignore) "Duplicate edges should be rejected."
-                Expect.throws (fun () -> ChunkFunctions.histogramLeftEdges [ 2.0; 1.0 ] chunk |> ignore) "Descending edges should be rejected."
+                Expect.throws (fun () -> StackChunk.histogramLeftEdges [] chunk |> ignore) "Empty edge lists should be rejected."
+                Expect.throws (fun () -> StackChunk.histogramLeftEdges [ 0.0; Double.NaN ] chunk |> ignore) "NaN edges should be rejected."
+                Expect.throws (fun () -> StackChunk.histogramLeftEdges [ 1.0; 1.0 ] chunk |> ignore) "Duplicate edges should be rejected."
+                Expect.throws (fun () -> StackChunk.histogramLeftEdges [ 2.0; 1.0 ] chunk |> ignore) "Descending edges should be rejected."
             finally
                 Chunk.decRef chunk
 
-        testCase "ChunkFunctions.histogram counts byte-backed values directly" <| fun _ ->
+        testCase "StackChunk.histogram counts byte-backed values directly" <| fun _ ->
             let bytes = Array.zeroCreate<byte> 6
             bytes[0] <- 3uy
             bytes[1] <- 1uy
@@ -1034,9 +1034,9 @@ let chunkSuite =
             bytes[5] <- 3uy
 
             let expected = Map.ofList [ 1uy, 2UL; 3uy, 3UL; 9uy, 1UL ]
-            Expect.equal (ChunkFunctions.histogramBytes<uint8> bytes bytes.Length) expected "ChunkFunctions.histogramBytes should count values from the valid byte prefix."
+            Expect.equal (StackChunk.histogramBytes<uint8> bytes bytes.Length) expected "StackChunk.histogramBytes should count values from the valid byte prefix."
 
-        testCase "ChunkFunctions.histogramDense preserves signed abscissae from byte storage" <| fun _ ->
+        testCase "StackChunk.histogramDense preserves signed abscissae from byte storage" <| fun _ ->
             let values = [| Int16.MinValue; -2s; -2s; 0s; Int16.MaxValue |]
             let bytes = MemoryMarshal.AsBytes(values.AsSpan()).ToArray()
 
@@ -1048,13 +1048,13 @@ let chunkSuite =
                     Int16.MaxValue, 1UL
                 ]
 
-            Expect.equal (ChunkFunctions.histogramDenseBytes<int16> bytes bytes.Length) expected "Dense histograms should expose original signed bin values, not shifted storage indices."
+            Expect.equal (StackChunk.histogramDenseBytes<int16> bytes bytes.Length) expected "Dense histograms should expose original signed bin values, not shifted storage indices."
 
-        testCase "ChunkFunctions.addDenseInto adds compatible dense count arrays" <| fun _ ->
+        testCase "StackChunk.addDenseInto adds compatible dense count arrays" <| fun _ ->
             let target = ChunkKernel.UInt8Counts [| 1UL; 2UL; 3UL |]
             let source = ChunkKernel.UInt8Counts [| 10UL; 20UL; 30UL |]
 
-            ChunkFunctions.addDenseInto target source
+            StackChunk.addDenseInto target source
 
             match target with
             | ChunkKernel.UInt8Counts counts ->
@@ -1062,9 +1062,9 @@ let chunkSuite =
             | _ ->
                 failtest "Expected UInt8 dense counts."
 
-            Expect.throws (fun () -> ChunkFunctions.addDenseInto target (ChunkKernel.Int8Counts [| 1UL; 2UL; 3UL |])) "Dense add should reject incompatible integer domains."
+            Expect.throws (fun () -> StackChunk.addDenseInto target (ChunkKernel.Int8Counts [| 1UL; 2UL; 3UL |])) "Dense add should reject incompatible integer domains."
 
-        testCase "ChunkFunctions.histogramDenseCounts returns implicit-abscissa dense counts" <| fun _ ->
+        testCase "StackChunk.histogramDenseCounts returns implicit-abscissa dense counts" <| fun _ ->
             let chunk = Chunk.create<int8> (4UL, 1UL, 1UL)
             try
                 let values = Chunk.span<int8> chunk
@@ -1073,7 +1073,7 @@ let chunkSuite =
                 values[2] <- -1y
                 values[3] <- SByte.MaxValue
 
-                match ChunkFunctions.histogramDenseCounts chunk with
+                match StackChunk.histogramDenseCounts chunk with
                 | ChunkKernel.Int8Counts counts ->
                     Expect.equal counts[0] 1UL "Int8.MinValue should live at dense index 0."
                     Expect.equal counts[127] 2UL "-1 should live at dense index 127."
@@ -1084,7 +1084,7 @@ let chunkSuite =
             finally
                 Chunk.decRef chunk
 
-        testCase "ChunkFunctions.histogramLeftEdges includes empty bin abscissae" <| fun _ ->
+        testCase "StackChunk.histogramLeftEdges includes empty bin abscissae" <| fun _ ->
             let values = [| -10.0f; 0.5f; 100.0f |]
             let bytes = MemoryMarshal.AsBytes(values.AsSpan()).ToArray()
 
@@ -1095,9 +1095,9 @@ let chunkSuite =
                     20.0, 1UL
                 ]
 
-            Expect.equal (ChunkFunctions.histogramLeftEdgesBytes<float32> [ 0.0; 10.0; 20.0 ] bytes bytes.Length) expected "Left-edge histograms should keep all edge abscissae, including zero-count bins."
+            Expect.equal (StackChunk.histogramLeftEdgesBytes<float32> [ 0.0; 10.0; 20.0 ] bytes bytes.Length) expected "Left-edge histograms should keep all edge abscissae, including zero-count bins."
 
-        testCase "ChunkFunctions.addLeftEdgesInto adds only compatible left-edge histograms" <| fun _ ->
+        testCase "StackChunk.addLeftEdgesInto adds only compatible left-edge histograms" <| fun _ ->
             let target: ChunkKernel.LeftEdgeHistogram =
                 { ChunkKernel.LeftEdges = [| 0.0; 10.0; 20.0 |]
                   Counts = [| 1UL; 2UL; 3UL |] }
@@ -1106,16 +1106,16 @@ let chunkSuite =
                 { ChunkKernel.LeftEdges = [| 0.0; 10.0; 20.0 |]
                   Counts = [| 10UL; 20UL; 30UL |] }
 
-            ChunkFunctions.addLeftEdgesInto target source
+            StackChunk.addLeftEdgesInto target source
             Expect.sequenceEqual target.Counts [| 11UL; 22UL; 33UL |] "Left-edge add should mutate the target counts when edges match exactly."
 
             let incompatible: ChunkKernel.LeftEdgeHistogram =
                 { ChunkKernel.LeftEdges = [| 0.0; 5.0; 20.0 |]
                   Counts = [| 1UL; 1UL; 1UL |] }
 
-            Expect.throws (fun () -> ChunkFunctions.addLeftEdgesInto target incompatible) "Left-edge add should reject incompatible edge arrays."
+            Expect.throws (fun () -> StackChunk.addLeftEdgesInto target incompatible) "Left-edge add should reject incompatible edge arrays."
 
-        testCase "ChunkFunctions.histogramLeftEdgeCounts returns reusable edge and count arrays" <| fun _ ->
+        testCase "StackChunk.histogramLeftEdgeCounts returns reusable edge and count arrays" <| fun _ ->
             let chunk = Chunk.create<float32> (3UL, 1UL, 1UL)
             try
                 let values = Chunk.span<float32> chunk
@@ -1123,13 +1123,13 @@ let chunkSuite =
                 values[1] <- 11.0f
                 values[2] <- 99.0f
 
-                let histogram = ChunkFunctions.histogramLeftEdgeCounts [ 0.0; 10.0; 20.0 ] chunk
+                let histogram = StackChunk.histogramLeftEdgeCounts [ 0.0; 10.0; 20.0 ] chunk
                 Expect.sequenceEqual histogram.LeftEdges [| 0.0; 10.0; 20.0 |] "Left-edge count histograms should preserve explicit abscissae."
                 Expect.sequenceEqual histogram.Counts [| 1UL; 1UL; 1UL |] "Left-edge count histograms should store ordinates in a reusable count array."
             finally
                 Chunk.decRef chunk
 
-        testCase "ChunkFunctions dictionary helpers merge sparse histograms" <| fun _ ->
+        testCase "StackChunk dictionary helpers merge sparse histograms" <| fun _ ->
             let target = System.Collections.Generic.Dictionary<int, uint64>()
             target[1] <- 2UL
             target[3] <- 4UL
@@ -1138,15 +1138,15 @@ let chunkSuite =
             source[1] <- 5UL
             source[2] <- 7UL
 
-            ChunkFunctions.addDictionaryInto target source
-            Expect.equal (ChunkFunctions.dictionaryToMap target) (Map.ofList [ 1, 7UL; 2, 7UL; 3, 4UL ]) "Sparse dictionary add should update existing bins and add new bins."
+            StackChunk.addDictionaryInto target source
+            Expect.equal (StackChunk.dictionaryToMap target) (Map.ofList [ 1, 7UL; 2, 7UL; 3, 4UL ]) "Sparse dictionary add should update existing bins and add new bins."
 
-        testCase "ChunkFunctions.histogramReducer serially reduces sparse chunk histograms and releases chunks" <| fun _ ->
+        testCase "StackChunk.histogramReducer serially reduces sparse chunk histograms and releases chunks" <| fun _ ->
             let releaseCount = ref 0
             let chunk1 = manualChunk (3UL, 1UL, 1UL) [| 1uy; 2uy; 1uy |] 3 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
             let chunk2 = manualChunk (4UL, 1UL, 1UL) [| 2uy; 3uy; 3uy; 3uy |] 4 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
 
-            let results = runStageList (ChunkFunctions.histogramReducer<uint8> ()) [ chunk1; chunk2 ]
+            let results = runStageList (StackChunk.histogramReducer<uint8> ()) [ chunk1; chunk2 ]
 
             Expect.equal results.Length 1 "Histogram reducer should emit one final histogram."
             Expect.equal results[0].Counts (Map.ofList [ 1uy, 2UL; 2uy, 2UL; 3uy, 3UL ]) "Sparse chunk histogram reducer should merge all chunk counts."
@@ -1154,18 +1154,18 @@ let chunkSuite =
             Expect.equal chunk1.RefCount.Value 0 "First consumed chunk should have ref count zero."
             Expect.equal chunk2.RefCount.Value 0 "Second consumed chunk should have ref count zero."
 
-        testCase "ChunkFunctions.histogramDenseReducer serially reduces dense chunk histograms" <| fun _ ->
+        testCase "StackChunk.histogramDenseReducer serially reduces dense chunk histograms" <| fun _ ->
             let releaseCount = ref 0
             let chunk1 = manualChunk (3UL, 1UL, 1UL) [| 0uy; 255uy; 255uy |] 3 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
             let chunk2 = manualChunk (2UL, 1UL, 1UL) [| 7uy; 255uy |] 2 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
 
-            let results = runStageList (ChunkFunctions.histogramDenseReducer<uint8> ()) [ chunk1; chunk2 ]
+            let results = runStageList (StackChunk.histogramDenseReducer<uint8> ()) [ chunk1; chunk2 ]
 
             Expect.equal results.Length 1 "Dense histogram reducer should emit one final histogram."
             Expect.equal results[0].Counts (Map.ofList [ 0uy, 1UL; 7uy, 1UL; 255uy, 3UL ]) "Dense chunk histogram reducer should add compatible dense count arrays."
             Expect.equal releaseCount.Value 2 "Dense histogram reducer should decRef every consumed chunk."
 
-        testCase "ChunkFunctions.histogramReducerParallel reduces sparse chunk histograms with window size two" <| fun _ ->
+        testCase "StackChunk.histogramReducerParallel reduces sparse chunk histograms with window size two" <| fun _ ->
             let releaseCount = ref 0
             let chunks =
                 [ manualChunk (3UL, 1UL, 1UL) [| 1uy; 2uy; 1uy |] 3 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
@@ -1174,13 +1174,13 @@ let chunkSuite =
                   manualChunk (1UL, 1UL, 1UL) [| 8uy |] 1 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
                   manualChunk (2UL, 1UL, 1UL) [| 1uy; 8uy |] 2 (fun () -> releaseCount.Value <- releaseCount.Value + 1) ]
 
-            let results = runStageList (ChunkFunctions.histogramReducerParallel<uint8> 2) chunks
+            let results = runStageList (StackChunk.histogramReducerParallel<uint8> 2) chunks
 
             Expect.equal results.Length 1 "Parallel sparse histogram reducer should emit one final histogram."
             Expect.equal results[0].Counts (Map.ofList [ 1uy, 3UL; 2uy, 2UL; 4uy, 3UL; 8uy, 4UL ]) "Parallel sparse histogram reducer should merge worker dictionaries."
             Expect.equal releaseCount.Value chunks.Length "Parallel sparse histogram reducer should decRef every consumed chunk."
 
-        testCase "ChunkFunctions.histogramDenseReducerParallel reduces dense chunk histograms with window size two" <| fun _ ->
+        testCase "StackChunk.histogramDenseReducerParallel reduces dense chunk histograms with window size two" <| fun _ ->
             let releaseCount = ref 0
             let chunks =
                 [ manualChunk (3UL, 1UL, 1UL) [| 0uy; 255uy; 255uy |] 3 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
@@ -1189,7 +1189,7 @@ let chunkSuite =
                   manualChunk (1UL, 1UL, 1UL) [| 42uy |] 1 (fun () -> releaseCount.Value <- releaseCount.Value + 1)
                   manualChunk (2UL, 1UL, 1UL) [| 42uy; 255uy |] 2 (fun () -> releaseCount.Value <- releaseCount.Value + 1) ]
 
-            let results = runStageList (ChunkFunctions.histogramDenseReducerParallel<uint8> 2) chunks
+            let results = runStageList (StackChunk.histogramDenseReducerParallel<uint8> 2) chunks
 
             Expect.equal results.Length 1 "Parallel dense histogram reducer should emit one final histogram."
             Expect.equal results[0].Counts (Map.ofList [ 0uy, 2UL; 7uy, 3UL; 42uy, 2UL; 255uy, 4UL ]) "Parallel dense histogram reducer should merge worker count arrays."
@@ -1229,7 +1229,7 @@ let chunkSuite =
 
             Expect.equal results [ 6; 9; 12; 9 ] "parallelCollect should keep rolling-window semantics while batching windows separately."
 
-        testCase "ChunkFunctions.convolveFixedKernel applies a z-window kernel to UInt8 slices" <| fun _ ->
+        testCase "StackChunk.convolveFixedKernel applies a z-window kernel to UInt8 slices" <| fun _ ->
             let kernel = Array3D.zeroCreate<float32> 1 1 3
             kernel[0, 0, 0] <- 1.0f
             kernel[0, 0, 1] <- 2.0f
@@ -1240,7 +1240,7 @@ let chunkSuite =
                   chunkFromPixels 1 1 [| 20uy |]
                   chunkFromPixels 1 1 [| 30uy |] ]
 
-            let outputs = runStageList (ChunkFunctions.convolveFixedKernel<uint8> kernel) chunks
+            let outputs = runStageList (StackChunk.convolveFixedKernel<uint8> kernel) chunks
             try
                 Expect.equal outputs.Length 3 "Chunk convolution should preserve slice count for same-size zero-boundary convolution."
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<uint8> chunk)[0])
@@ -1249,7 +1249,7 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.convolveFixedKernelParallel matches serial float32 convolution" <| fun _ ->
+        testCase "StackChunk.convolveFixedKernelParallel matches serial float32 convolution" <| fun _ ->
             let width = 40
             let height = 3
             let depth = 5
@@ -1265,8 +1265,8 @@ let chunkSuite =
                                float32 (z * 1000 + y * width + x) |]
                     |> chunkFromFloat32Pixels width height ]
 
-            let serialOutputs = runStageList (ChunkFunctions.convolveFixedKernel<float32> kernel) (makeChunks ())
-            let parallelOutputs = runStageList (ChunkFunctions.convolveFixedKernelParallel<float32> kernel 3) (makeChunks ())
+            let serialOutputs = runStageList (StackChunk.convolveFixedKernel<float32> kernel) (makeChunks ())
+            let parallelOutputs = runStageList (StackChunk.convolveFixedKernelParallel<float32> kernel 3) (makeChunks ())
 
             try
                 Expect.equal parallelOutputs.Length serialOutputs.Length "Parallel chunk convolution should preserve the serial output count."
@@ -1279,7 +1279,7 @@ let chunkSuite =
                 parallelOutputs |> List.iter Chunk.decRef
                 serialOutputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.convolveFixedKernelNativeFloat32Parallel matches managed float32 convolution" <| fun _ ->
+        testCase "StackChunk.convolveFixedKernelNativeFloat32Parallel matches managed float32 convolution" <| fun _ ->
             let width = 9
             let height = 4
             let depth = 5
@@ -1296,8 +1296,8 @@ let chunkSuite =
                                float32 (z * 100 + y * width + x) / 10.0f |]
                     |> chunkFromFloat32Pixels width height ]
 
-            let managedOutputs = runStageList (ChunkFunctions.convolveFixedKernel<float32> kernel) (makeChunks ())
-            let nativeOutputs = runStageList (ChunkFunctions.convolveFixedKernelNativeFloat32Parallel kernel 2) (makeChunks ())
+            let managedOutputs = runStageList (StackChunk.convolveFixedKernel<float32> kernel) (makeChunks ())
+            let nativeOutputs = runStageList (StackChunk.convolveFixedKernelNativeFloat32Parallel kernel 2) (makeChunks ())
 
             try
                 Expect.equal nativeOutputs.Length managedOutputs.Length "Native chunk convolution should preserve the managed output count."
@@ -1312,7 +1312,7 @@ let chunkSuite =
                 nativeOutputs |> List.iter Chunk.decRef
                 managedOutputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.convolveFixedKernelNativeUInt8Parallel matches managed UInt8 convolution" <| fun _ ->
+        testCase "StackChunk.convolveFixedKernelNativeUInt8Parallel matches managed UInt8 convolution" <| fun _ ->
             let width = 11
             let height = 5
             let depth = 6
@@ -1329,8 +1329,8 @@ let chunkSuite =
                                uint8 ((z * 41 + y * 17 + x * 9 + x * y) % 256) |]
                     |> chunkFromPixels width height ]
 
-            let managedOutputs = runStageList (ChunkFunctions.convolveFixedKernel<uint8> kernel) (makeChunks ())
-            let nativeOutputs = runStageList (ChunkFunctions.convolveFixedKernelNativeUInt8Parallel kernel 3) (makeChunks ())
+            let managedOutputs = runStageList (StackChunk.convolveFixedKernel<uint8> kernel) (makeChunks ())
+            let nativeOutputs = runStageList (StackChunk.convolveFixedKernelNativeUInt8Parallel kernel 3) (makeChunks ())
 
             try
                 Expect.equal nativeOutputs.Length managedOutputs.Length "Native UInt8 chunk convolution should preserve the managed output count."
@@ -1492,8 +1492,8 @@ let chunkSuite =
             let pixels = [| for i in 0 .. width * height - 1 -> float32 i |]
             let makeInput () = chunkFromFloat32Pixels width height pixels
 
-            let direct = runStageList (ChunkFunctions.convolveNativeXParallelCollect<float32> (ChunkKernel.finiteDiffKernel1D 1u) 2) [ makeInput () ]
-            let finiteDiff = runStageList (ChunkFunctions.finiteDiffNativeXParallelCollect<float32> 1u 2) [ makeInput () ]
+            let direct = runStageList (StackChunk.convolveNativeXParallelCollect<float32> (ChunkKernel.finiteDiffKernel1D 1u) 2) [ makeInput () ]
+            let finiteDiff = runStageList (StackChunk.finiteDiffNativeXParallelCollect<float32> 1u 2) [ makeInput () ]
 
             try
                 Expect.equal direct.Length 1 "Direct X convolution should emit one slice."
@@ -1516,27 +1516,27 @@ let chunkSuite =
 
             let gradient =
                 runStageList
-                    (ChunkFunctions.gradientVectorNativeParallelCollect 2 1.0 0)
+                    (StackChunk.gradientVectorNativeParallelCollect 2 1.0 0)
                     stageSlices
 
             let hessian =
                 runStageList
-                    (ChunkFunctions.hessianUpperNativeParallelCollect 1.0 0 2)
+                    (StackChunk.hessianUpperNativeParallelCollect 1.0 0 2)
                     (makeSlices ())
 
             let laplacian =
                 runStageList
-                    (ChunkFunctions.laplacianNativeParallelCollect 1.0 0 2)
+                    (StackChunk.laplacianNativeParallelCollect 1.0 0 2)
                     (makeSlices ())
 
             let gradientMagnitudeSquared =
                 runStageList
-                    (ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollect 1.0 0 2)
+                    (StackChunk.gradientMagnitudeSquaredNativeParallelCollect 1.0 0 2)
                     (makeSlices ())
 
             let sobelMagnitude =
                 runStageList
-                    (ChunkFunctions.sobelMagnitudeNativeParallelCollect 2)
+                    (StackChunk.sobelMagnitudeNativeParallelCollect 2)
                     (makeSlices ())
 
             let expectedGradient = ChunkKernel.gradientVectorFromSmoothedNative expectedSlices
@@ -1611,10 +1611,10 @@ let chunkSuite =
 
             let inputs = [ for z in 0 .. depth - 1 -> makeSlice z ]
             let stage =
-                ChunkFunctions.structureTensorNativeParallelCollect 2 1.0 1 1.0 1
-                --> ChunkFunctions.symmetricMatrixEigenvectorFloat32 2 0u
-                --> ChunkFunctions.intensityStretch -1.0 1.0 0.0 255.0
-                --> ChunkFunctions.vectorCast<_, uint8>
+                StackChunk.structureTensorNativeParallelCollect 2 1.0 1 1.0 1
+                --> StackChunk.symmetricMatrixEigenvectorFloat32 2 0u
+                --> StackChunk.intensityStretch -1.0 1.0 0.0 255.0
+                --> StackChunk.vectorCast<_, uint8>
 
             let outputs = runStageList stage inputs
             try
@@ -1642,12 +1642,12 @@ let chunkSuite =
                 finally
                     outputs |> List.iter Chunk.decRef
 
-            expectNoOp "chunkAddNormalNoise" (ChunkFunctions.addNormalNoise<float32> 0.0 0.0)
-            expectNoOp "chunkAddSaltAndPepperNoise" (ChunkFunctions.addSaltAndPepperNoise<float32> 0.0 None None)
-            expectNoOp "chunkAddPoissonNoise" (ChunkFunctions.addPoissonNoise<float32> 0.0)
+            expectNoOp "chunkAddNormalNoise" (StackChunk.addNormalNoise<float32> 0.0 0.0)
+            expectNoOp "chunkAddSaltAndPepperNoise" (StackChunk.addSaltAndPepperNoise<float32> 0.0 None None)
+            expectNoOp "chunkAddPoissonNoise" (StackChunk.addPoissonNoise<float32> 0.0)
 
             let saltInput = chunkFromFloat32Pixels 3 2 pixels
-            let saltOutputs = runStageList (ChunkFunctions.addSaltAndPepperNoise<float32> 1.0 (Some 0.0) (Some 1.0)) [ saltInput ]
+            let saltOutputs = runStageList (StackChunk.addSaltAndPepperNoise<float32> 1.0 (Some 0.0) (Some 1.0)) [ saltInput ]
             try
                 let values = (Chunk.span<float32> saltOutputs.[0]).ToArray()
                 Expect.isTrue (values |> Array.forall (fun value -> value = 0.0f || value = 1.0f)) "Probability-one Float32 salt-and-pepper noise should emit only 0/1 values."
@@ -1657,7 +1657,7 @@ let chunkSuite =
             let floatPixels = [| 10.0; 20.0; 30.0; 40.0; 50.0; 60.0 |]
 
             let floatNormalInput = chunkFromFloat64Pixels 3 2 floatPixels
-            let floatNormalOutputs = runStageList (ChunkFunctions.addNormalNoise<float> 0.0 0.5) [ floatNormalInput ]
+            let floatNormalOutputs = runStageList (StackChunk.addNormalNoise<float> 0.0 0.5) [ floatNormalInput ]
             try
                 Expect.equal floatNormalOutputs.Length 1 "Float64 normal noise should emit one output."
                 Expect.equal floatNormalOutputs.[0].Size (3UL, 2UL, 1UL) "Float64 normal noise should preserve chunk size."
@@ -1667,7 +1667,7 @@ let chunkSuite =
                 floatNormalOutputs |> List.iter Chunk.decRef
 
             let floatShotInput = chunkFromFloat64Pixels 3 2 floatPixels
-            let floatShotOutputs = runStageList (ChunkFunctions.addPoissonNoise<float> 2.0) [ floatShotInput ]
+            let floatShotOutputs = runStageList (StackChunk.addPoissonNoise<float> 2.0) [ floatShotInput ]
             try
                 Expect.equal floatShotOutputs.Length 1 "Float64 Poisson noise should emit one output."
                 Expect.equal floatShotOutputs.[0].Size (3UL, 2UL, 1UL) "Float64 Poisson noise should preserve chunk size."
@@ -1677,7 +1677,7 @@ let chunkSuite =
                 floatShotOutputs |> List.iter Chunk.decRef
 
             let floatSaltInput = chunkFromFloat64Pixels 3 2 floatPixels
-            let floatSaltOutputs = runStageList (ChunkFunctions.addSaltAndPepperNoise<float> 1.0 (Some -1.0) (Some 2.0)) [ floatSaltInput ]
+            let floatSaltOutputs = runStageList (StackChunk.addSaltAndPepperNoise<float> 1.0 (Some -1.0) (Some 2.0)) [ floatSaltInput ]
             try
                 let values = (Chunk.span<float> floatSaltOutputs.[0]).ToArray()
                 Expect.isTrue (values |> Array.forall (fun value -> value = -1.0 || value = 2.0)) "Probability-one Float64 salt-and-pepper noise should emit the requested pepper/salt values."
@@ -1783,7 +1783,7 @@ let chunkSuite =
             finally
                 corrected |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions rolling PH median matches dense PH median" <| fun _ ->
+        testCase "StackChunk rolling PH median matches dense PH median" <| fun _ ->
             let width = 5
             let height = 4
             let depth = 6
@@ -1804,14 +1804,14 @@ let chunkSuite =
             let xFirstInputs = makeChunks ()
             let xBlockInputs = makeChunks ()
             let yBandInputs = makeChunks ()
-            let denseOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8Dense radius) denseInputs
-            let rollingOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseRolling radius) rollingInputs
-            let treeOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTree radius) treeInputs
-            let blockedZOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseRollingBlockedZ radius) blockedZInputs
-            let transposedOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius) transposedInputs
-            let xFirstOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseXFirstMaterialized radius) xFirstInputs
-            let xBlockOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseXBlock radius) xBlockInputs
-            let yBandOutputs = runStageList (ChunkFunctions.medianPerreaultHebertUInt8DenseRollingYBands radius 3) yBandInputs
+            let denseOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8Dense radius) denseInputs
+            let rollingOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRolling radius) rollingInputs
+            let treeOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingTree radius) treeInputs
+            let blockedZOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingBlockedZ radius) blockedZInputs
+            let transposedOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius) transposedInputs
+            let xFirstOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseXFirstMaterialized radius) xFirstInputs
+            let xBlockOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseXBlock radius) xBlockInputs
+            let yBandOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingYBands radius 3) yBandInputs
 
             try
                 Expect.equal rollingOutputs.Length denseOutputs.Length "Rolling PH median should preserve the dense PH output count."
@@ -1858,7 +1858,7 @@ let chunkSuite =
                 rollingOutputs |> List.iter Chunk.decRef
                 denseOutputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions nth-element median stages match sorted zero-padded reference" <| fun _ ->
+        testCase "StackChunk nth-element median stages match sorted zero-padded reference" <| fun _ ->
             let width = 5
             let height = 4
             let depth = 5
@@ -1910,20 +1910,20 @@ let chunkSuite =
             let uint16Inputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let int16Inputs = int16Slices |> Array.map (chunkFromInt16Pixels width height) |> Array.toList
             let float32Inputs = float32Slices |> Array.map (chunkFromFloat32Pixels width height) |> Array.toList
-            let uint8QuickOutputs = runStageList (ChunkFunctions.medianQuickselectUInt8 radius) uint8QuickInputs
-            let uint16Outputs = runStageList (ChunkFunctions.medianNthElementUInt16 radius) uint16Inputs
-            let int16Outputs = runStageList (ChunkFunctions.medianNthElementInt16 radius) int16Inputs
-            let float32Outputs = runStageList (ChunkFunctions.medianNthElementFloat32 radius) float32Inputs
+            let uint8QuickOutputs = runStageList (StackChunk.medianQuickselectUInt8 radius) uint8QuickInputs
+            let uint16Outputs = runStageList (StackChunk.medianNthElementUInt16 radius) uint16Inputs
+            let int16Outputs = runStageList (StackChunk.medianNthElementInt16 radius) int16Inputs
+            let float32Outputs = runStageList (StackChunk.medianNthElementFloat32 radius) float32Inputs
             let uint16QuickInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16QuickParallelInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16SortInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16SortParallelInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let int16QuickInputs = int16Slices |> Array.map (chunkFromInt16Pixels width height) |> Array.toList
-            let uint16QuickOutputs = runStageList (ChunkFunctions.medianQuickselectUInt16 radius) uint16QuickInputs
-            let uint16QuickParallelOutputs = runStageList (ChunkFunctions.medianQuickselectUInt16ParallelCollect radius 3) uint16QuickParallelInputs
-            let uint16SortOutputs = runStageList (ChunkFunctions.medianSortUInt16 radius) uint16SortInputs
-            let uint16SortParallelOutputs = runStageList (ChunkFunctions.medianSortUInt16ParallelCollect radius 3) uint16SortParallelInputs
-            let int16QuickOutputs = runStageList (ChunkFunctions.medianQuickselectInt16 radius) int16QuickInputs
+            let uint16QuickOutputs = runStageList (StackChunk.medianQuickselectUInt16 radius) uint16QuickInputs
+            let uint16QuickParallelOutputs = runStageList (StackChunk.medianQuickselectUInt16ParallelCollect radius 3) uint16QuickParallelInputs
+            let uint16SortOutputs = runStageList (StackChunk.medianSortUInt16 radius) uint16SortInputs
+            let uint16SortParallelOutputs = runStageList (StackChunk.medianSortUInt16ParallelCollect radius 3) uint16SortParallelInputs
+            let int16QuickOutputs = runStageList (StackChunk.medianQuickselectInt16 radius) int16QuickInputs
 
             try
                 let expectedUInt8 = reference 0uy uint8Slices
@@ -1972,7 +1972,7 @@ let chunkSuite =
                 uint16Outputs |> List.iter Chunk.decRef
                 uint8QuickOutputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions castToFloat32 widens signed and unsigned integer chunk spans" <| fun _ ->
+        testCase "StackChunk castToFloat32 widens signed and unsigned integer chunk spans" <| fun _ ->
             let width = 2 * System.Numerics.Vector<byte>.Count + 3
             let bytes = [| for i in 0 .. width - 1 -> uint8 ((i * 7) % 251) |]
             let signedBytes = [| for i in 0 .. width - 1 -> int8 ((i % 101) - 50) |]
@@ -1989,10 +1989,10 @@ let chunkSuite =
                 let expectedUInt16 = uint16Values.ToArray() |> Array.map float32
                 let expectedInt16 = int16Values.ToArray() |> Array.map float32
 
-                let uint8Output = runStageList ChunkFunctions.castToFloat32<uint8> [ uint8Chunk ]
-                let int8Output = runStageList ChunkFunctions.castToFloat32<int8> [ int8Chunk ]
-                let uint16Output = runStageList ChunkFunctions.castToFloat32<uint16> [ uint16Chunk ]
-                let int16Output = runStageList ChunkFunctions.castToFloat32<int16> [ int16Chunk ]
+                let uint8Output = runStageList StackChunk.castToFloat32<uint8> [ uint8Chunk ]
+                let int8Output = runStageList StackChunk.castToFloat32<int8> [ int8Chunk ]
+                let uint16Output = runStageList StackChunk.castToFloat32<uint16> [ uint16Chunk ]
+                let int16Output = runStageList StackChunk.castToFloat32<int16> [ int16Chunk ]
                 try
                     Expect.sequenceEqual ((Chunk.span<float32> uint8Output[0]).ToArray()) (bytes |> Array.map float32) "UInt8 cast should widen all byte values to Float32."
                     Expect.sequenceEqual ((Chunk.span<float32> int8Output[0]).ToArray()) (signedBytes |> Array.map float32) "Int8 cast should preserve negative values while widening to Float32."
@@ -2009,15 +2009,15 @@ let chunkSuite =
                 if uint16Chunk.RefCount.Value > 0 then Chunk.decRef uint16Chunk
                 if int16Chunk.RefCount.Value > 0 then Chunk.decRef int16Chunk
 
-        testCase "ChunkFunctions castFromFloat32 narrows signed integer chunks" <| fun _ ->
+        testCase "StackChunk castFromFloat32 narrows signed integer chunks" <| fun _ ->
             let input = chunkFromFloat32Pixels 4 1 [| -200.0f; -5.4f; 12.6f; 200.0f |]
-            let output = runStageList ChunkFunctions.castFromFloat32<int8> [ input ]
+            let output = runStageList StackChunk.castFromFloat32<int8> [ input ]
             try
                 Expect.sequenceEqual ((Chunk.span<int8> output[0]).ToArray()) [| SByte.MinValue; -5y; 13y; SByte.MaxValue |] "Int8 narrowing should round and clamp signed values."
             finally
                 output |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions castFromFloat32 narrows UInt8 and UInt16 with scalar clamp-round semantics" <| fun _ ->
+        testCase "StackChunk castFromFloat32 narrows UInt8 and UInt16 with scalar clamp-round semantics" <| fun _ ->
             let width = 2 * System.Numerics.Vector<byte>.Count + 7
             let pixels =
                 Array.init width (fun i ->
@@ -2035,7 +2035,7 @@ let chunkSuite =
                     | _ -> float32 ((i * 37) % 70000) + if i % 2 = 0 then 0.5f else 0.25f)
 
             let inputForUInt8 = chunkFromFloat32Pixels width 1 pixels
-            let uint8Output = runStageList ChunkFunctions.castFromFloat32<uint8> [ inputForUInt8 ]
+            let uint8Output = runStageList StackChunk.castFromFloat32<uint8> [ inputForUInt8 ]
             try
                 let expected =
                     pixels
@@ -2048,7 +2048,7 @@ let chunkSuite =
                 uint8Output |> List.iter Chunk.decRef
 
             let inputForUInt16 = chunkFromFloat32Pixels width 1 pixels
-            let uint16Output = runStageList ChunkFunctions.castFromFloat32<uint16> [ inputForUInt16 ]
+            let uint16Output = runStageList StackChunk.castFromFloat32<uint16> [ inputForUInt16 ]
             try
                 let expected =
                     pixels
@@ -2060,7 +2060,7 @@ let chunkSuite =
             finally
                 uint16Output |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.convolveFixedKernel supports Int32 chunks" <| fun _ ->
+        testCase "StackChunk.convolveFixedKernel supports Int32 chunks" <| fun _ ->
             let kernel = Array3D.zeroCreate<float32> 1 1 3
             kernel[0, 0, 0] <- 1.0f
             kernel[0, 0, 1] <- 2.0f
@@ -2071,7 +2071,7 @@ let chunkSuite =
                   chunkFromInt32Pixels 1 1 [| 20 |]
                   chunkFromInt32Pixels 1 1 [| -30 |] ]
 
-            let outputs = runStageList (ChunkFunctions.convolveFixedKernel<int32> kernel) chunks
+            let outputs = runStageList (StackChunk.convolveFixedKernel<int32> kernel) chunks
             try
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<int32> chunk)[0])
                 Expect.sequenceEqual values [ 40; -60; -40 ] "Int32 chunk convolution should preserve signed output values."
@@ -2079,7 +2079,7 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.binaryDilateZonohedral expands a UInt8 mask through chunk slices" <| fun _ ->
+        testCase "StackChunk.binaryDilateZonohedral expands a UInt8 mask through chunk slices" <| fun _ ->
             let width = 3
             let height = 3
             let depth = 3
@@ -2091,7 +2091,7 @@ let chunkSuite =
                         pixels[1 * width + 1] <- 1uy
                     chunkFromPixels width height pixels ]
 
-            let outputs = runStageList (ChunkFunctions.binaryDilateZonohedral 1u) chunks
+            let outputs = runStageList (StackChunk.binaryDilateZonohedral 1u) chunks
             try
                 Expect.equal outputs.Length depth "Chunk zonohedral dilation should preserve slice count."
 
@@ -2105,7 +2105,7 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.binaryDilateZonohedralParallel matches the serial chunk dilation" <| fun _ ->
+        testCase "StackChunk.binaryDilateZonohedralParallel matches the serial chunk dilation" <| fun _ ->
             let width = 5
             let height = 4
             let depth = 6
@@ -2120,8 +2120,8 @@ let chunkSuite =
                         pixels[2 * width + 3] <- 1uy
                     chunkFromPixels width height pixels ]
 
-            let serialOutputs = runStageList (ChunkFunctions.binaryDilateZonohedral 1u) (makeChunks ())
-            let parallelOutputs = runStageList (ChunkFunctions.binaryDilateZonohedralParallel 1u 3) (makeChunks ())
+            let serialOutputs = runStageList (StackChunk.binaryDilateZonohedral 1u) (makeChunks ())
+            let parallelOutputs = runStageList (StackChunk.binaryDilateZonohedralParallel 1u 3) (makeChunks ())
 
             try
                 Expect.equal parallelOutputs.Length serialOutputs.Length "Parallel chunk dilation should preserve the serial output count."
@@ -2134,7 +2134,7 @@ let chunkSuite =
                 parallelOutputs |> List.iter Chunk.decRef
                 serialOutputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions.binaryErodeZonohedral erodes a UInt8 mask through chunk slices" <| fun _ ->
+        testCase "StackChunk.binaryErodeZonohedral erodes a UInt8 mask through chunk slices" <| fun _ ->
             let width = 3
             let height = 3
             let depth = 3
@@ -2144,7 +2144,7 @@ let chunkSuite =
                     Array.create plane 1uy
                     |> chunkFromPixels width height ]
 
-            let outputs = runStageList (ChunkFunctions.binaryErodeZonohedral 1u) chunks
+            let outputs = runStageList (StackChunk.binaryErodeZonohedral 1u) chunks
             try
                 Expect.equal outputs.Length depth "Chunk zonohedral erosion should preserve slice count."
 
@@ -2158,7 +2158,7 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
-        testCase "ChunkFunctions parallel morphology stages match serial chunk morphology" <| fun _ ->
+        testCase "StackChunk parallel morphology stages match serial chunk morphology" <| fun _ ->
             let width = 5
             let height = 4
             let depth = 6
@@ -2191,20 +2191,20 @@ let chunkSuite =
 
             compareStages
                 "erosion"
-                (ChunkFunctions.binaryErodeZonohedral 1u)
-                (ChunkFunctions.binaryErodeZonohedralParallel 1u 3)
+                (StackChunk.binaryErodeZonohedral 1u)
+                (StackChunk.binaryErodeZonohedralParallel 1u 3)
 
             compareStages
                 "opening"
-                (ChunkFunctions.binaryOpeningZonohedral 1u)
-                (ChunkFunctions.binaryOpeningZonohedralParallel 1u 3)
+                (StackChunk.binaryOpeningZonohedral 1u)
+                (StackChunk.binaryOpeningZonohedralParallel 1u 3)
 
             compareStages
                 "closing"
-                (ChunkFunctions.binaryClosingZonohedral 1u)
-                (ChunkFunctions.binaryClosingZonohedralParallel 1u 3)
+                (StackChunk.binaryClosingZonohedral 1u)
+                (StackChunk.binaryClosingZonohedralParallel 1u 3)
 
-        testCase "ChunkFunctions binary morphology fork stages retain shared inputs" <| fun _ ->
+        testCase "StackChunk binary morphology fork stages retain shared inputs" <| fun _ ->
             let width = 5
             let height = 4
             let depth = 5
@@ -2228,14 +2228,14 @@ let chunkSuite =
                 finally
                     outputs |> List.iter Chunk.decRef
 
-            checkStage "binaryContourZonohedral" (ChunkFunctions.binaryContourZonohedral false)
-            checkStage "binaryContourZonohedralParallel" (ChunkFunctions.binaryContourZonohedralParallel false 3)
-            checkStage "binaryGradientZonohedral" (ChunkFunctions.binaryGradientZonohedral 1u)
-            checkStage "binaryGradientZonohedralParallel" (ChunkFunctions.binaryGradientZonohedralParallel 1u 3)
-            checkStage "binaryWhiteTopHatZonohedral" (ChunkFunctions.binaryWhiteTopHatZonohedral 1u)
-            checkStage "binaryBlackTopHatZonohedral" (ChunkFunctions.binaryBlackTopHatZonohedral 1u)
+            checkStage "binaryContourZonohedral" (StackChunk.binaryContourZonohedral false)
+            checkStage "binaryContourZonohedralParallel" (StackChunk.binaryContourZonohedralParallel false 3)
+            checkStage "binaryGradientZonohedral" (StackChunk.binaryGradientZonohedral 1u)
+            checkStage "binaryGradientZonohedralParallel" (StackChunk.binaryGradientZonohedralParallel 1u 3)
+            checkStage "binaryWhiteTopHatZonohedral" (StackChunk.binaryWhiteTopHatZonohedral 1u)
+            checkStage "binaryBlackTopHatZonohedral" (StackChunk.binaryBlackTopHatZonohedral 1u)
 
-        testCase "ChunkFunctions.histogramLeftEdgesReducer serially reduces compatible binned chunk histograms" <| fun _ ->
+        testCase "StackChunk.histogramLeftEdgesReducer serially reduces compatible binned chunk histograms" <| fun _ ->
             let releaseCount = ref 0
             let values1 = [| -1.0f; 0.5f; 11.0f |]
             let values2 = [| 19.0f; 20.0f; 99.0f |]
@@ -2244,29 +2244,65 @@ let chunkSuite =
             let chunk1 = manualChunk (3UL, 1UL, 1UL) bytes1 bytes1.Length (fun () -> releaseCount.Value <- releaseCount.Value + 1)
             let chunk2 = manualChunk (3UL, 1UL, 1UL) bytes2 bytes2.Length (fun () -> releaseCount.Value <- releaseCount.Value + 1)
 
-            let results = runStageList (ChunkFunctions.histogramLeftEdgesReducer<float32> [ 0.0; 10.0; 20.0 ]) [ chunk1; chunk2 ]
+            let results = runStageList (StackChunk.histogramLeftEdgesReducer<float32> [ 0.0; 10.0; 20.0 ]) [ chunk1; chunk2 ]
 
             Expect.equal results.Length 1 "Left-edge histogram reducer should emit one final histogram."
             Expect.equal results[0].Counts (Map.ofList [ 0.0, 2UL; 10.0, 2UL; 20.0, 2UL ]) "Left-edge chunk histogram reducer should add compatible ordinate arrays."
             Expect.equal results[0].Binning (Some(FixedEdges(0.0, 20.0, 3u))) "Left-edge reducer should preserve bin metadata."
             Expect.equal releaseCount.Value 2 "Left-edge histogram reducer should decRef every consumed chunk."
 
-        testCase "ChunkFunctions.chunkRepeat can reuse a polygon mask seed in multiple source plans" <| fun _ ->
+        testCase "histogramEqualization uses nonuniform left edges rather than sparse Float64 interpolation" <| fun _ ->
+            let histogram =
+                runStageList (StackProcessing.imageHistogramLeftEdges [0.; 3.; 8.; 16.])
+                    [chunkFromFloat64Pixels 4 1 [|-1.; 1.; 4.; 25.|]]
+                |> List.exactlyOne
+            // Counts 2,1,0,1. Scale 16/4; the empty bin maps to its CDF endpoint.
+            let stage = StackProcessing.histogramEqualization histogram
+            let inputs = [chunkFromFloat64Pixels 3 1 [|-5.; 3.; 8.|]; chunkFromFloat64Pixels 3 1 [|2.; 9.; 20.|]]
+            let outputs = runStageList stage inputs
+            try
+                Expect.equal (outputs |> List.map (fun c -> (Chunk.span c).ToArray()))
+                    [[|2.; 10.; 12.|]; [|6.; 12.; 14.|]] "Use all edges and carry ranks across chunks"
+                for c in inputs do Expect.equal c.RefCount.Value 0 "Release consumed inputs"
+            finally List.iter Chunk.decRef outputs
+
+        testCase "histogramEqualization accepts fixed-bin Float64 keys for UInt16 pixels" <| fun _ ->
+            let histogram =
+                runStageList (StackProcessing.imageHistogramFixedBins 0. 24. 3u)
+                    [chunkFromUInt16Pixels 4 1 [|0us; 11us; 12us; 24us|]]
+                |> List.exactlyOne
+            let stage : Stage<Chunk<uint16>, Chunk<uint16>> = StackProcessing.histogramEqualization histogram
+            let output = runStageList stage [chunkFromUInt16Pixels 4 1 [|1us; 1us; 14us; 99us|]] |> List.exactlyOne
+            try Expect.sequenceEqual ((Chunk.span output).ToArray()) [|3us; 9us; 15us; 21us|] "Pixel type is independent of edge type"
+            finally Chunk.decRef output
+
+        testCase "histogramEqualization distinguishes exact Float64 keys and rejects inconsistent binning" <| fun _ ->
+            let counts = Map.ofList [0., 2UL; 16., 2UL]
+            let stage = StackProcessing.histogramEqualization (Histogram.ofMap counts)
+            let output = runStageList stage [chunkFromFloat64Pixels 2 1 [|8.; 8.|]] |> List.exactlyOne
+            try Expect.sequenceEqual ((Chunk.span output).ToArray()) [|8.; 8.|] "Unseen exact keys still interpolate"
+            finally Chunk.decRef output
+            for first,last,bins in [0.,16.,3u; 1.,16.,2u; 0.,15.,2u] do
+                let invalid = Histogram.withFixedEdges first last bins counts
+                Expect.throwsT<ArgumentException> (fun () ->
+                    StackProcessing.histogramEqualization<float,_> invalid |> ignore) "Check metadata at stage construction"
+
+        testCase "StackChunk.chunkRepeat can reuse a polygon mask seed in multiple source plans" <| fun _ ->
             let polygon : Polygon2D =
                 [ { X = 1.0; Y = 1.0 }
                   { X = 3.0; Y = 1.0 }
                   { X = 3.0; Y = 3.0 }
                   { X = 1.0; Y = 3.0 } ]
-            let mask = ChunkFunctions.chunkPolygonMask 4u 4u polygon
+            let mask = StackChunk.chunkPolygonMask 4u 4u polygon
 
             let repeated () =
                 source (2UL * 1024UL * 1024UL * 1024UL)
-                |> ChunkFunctions.chunkRepeat mask 1u
+                |> StackChunk.chunkRepeat mask 1u
 
             let outputs =
                 (repeated (), repeated ())
                 ||> zip
-                >>=> ChunkFunctions.maximum<uint8>
+                >>=> StackChunk.maximum<uint8>
                 |> Plan.drainList "repeat-reused-polygon-mask"
 
             try

@@ -126,7 +126,7 @@ let private write<'T when 'T: equality> =
 
 let private cast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                           and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    ChunkFunctions.castChunk<'S, 'T>
+    StackChunk.castChunk<'S, 'T>
 
 let private addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean std =
     StackProcessing.addNormalNoise<'T> mean std
@@ -169,9 +169,9 @@ let private laplacian<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: str
 
 let private sqrt<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
     if typeof<'T> = typeof<float32> then
-        unbox (box ChunkFunctions.sqrtFloat32)
+        unbox (box StackChunk.sqrtFloat32)
     else
-        cast<'T, float32> --> ChunkFunctions.sqrtFloat32 --> cast<float32, 'T>
+        cast<'T, float32> --> StackChunk.sqrtFloat32 --> cast<float32, 'T>
 
 let private sqrtWindowed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (_windowSize: uint) =
     sqrt<'T>

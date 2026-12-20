@@ -3,7 +3,6 @@ module internal KernelBackend
 
 open System
 open System.Threading
-open System.Runtime.InteropServices
 open StackCore
 open ChunkCore.NativeKernels
 open ChunkProcessing
@@ -125,47 +124,25 @@ let range lo hi (src:Chunk<float32>) : Chunk<byte> =
     compute src.Size (fun dst ->
         Native.RangeInto(readFloats src,lo,hi,Chunk.span dst))
 
-let cast (src:Chunk<'T>) : Chunk<'U> =
-    compute src.Size (fun dst ->
-        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if typeof<'T> = typeof<byte> && typeof<'U> = typeof<float32> then
-            Native.CastInto(samples<byte> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
-        elif typeof<'T> = typeof<uint16> && typeof<'U> = typeof<float32> then
-            Native.CastInto(samples<uint16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
-        elif typeof<'T> = typeof<float32> && typeof<'U> = typeof<byte> then
-            Native.CastInto(samples<float32> src.Bytes src.ByteLength,active)
-        elif typeof<'T> = typeof<float32> && typeof<'U> = typeof<uint16> then
-            Native.CastInto(samples<float32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,uint16>(active))
-        else invalidArg "src" "Unsupported cast.")
-
-let accumulateHistogram (counts:uint64[]) (src:Chunk<'T>) : unit =
-    invoke (fun () ->
-        if typeof<'T> = typeof<byte> then
-            Native.AccumulateHistogramInto(samples<byte> src.Bytes src.ByteLength,counts.AsSpan())
-        elif typeof<'T> = typeof<sbyte> then
-            Native.AccumulateHistogramInto(samples<sbyte> src.Bytes src.ByteLength,counts.AsSpan())
-        elif typeof<'T> = typeof<uint16> then
-            Native.AccumulateHistogramInto(samples<uint16> src.Bytes src.ByteLength,counts.AsSpan())
-        elif typeof<'T> = typeof<int16> then
-            Native.AccumulateHistogramInto(samples<int16> src.Bytes src.ByteLength,counts.AsSpan())
-        else invalidArg "src" "Expected 8-bit or 16-bit integers.")
+let accumulateHistogram (counts:uint64[]) (src:Chunk<'T>) =
+    accumulateDense<'T> src.Bytes src.ByteLength counts
 
 let mergeHistogram (target:uint64[]) (source:uint64[]) : unit =
     invoke (fun () -> Native.MergeCounts(target.AsSpan(),ReadOnlySpan<uint64>(source)))
 
 type ProjectionOp = Identity | Abs | Squared | SqrtAbs | LogAbs
 
-let accumulateProjection op (src:Chunk<'T>) (sum:float32[]) =
+let accumulateProjection op (src:Chunk<'T>) (sum:Chunk<float32>) =
     let code =
         match op with
         | Identity -> Projection.Identity | Abs -> Projection.Abs | Squared -> Projection.Square
         | SqrtAbs -> Projection.SqrtAbs | LogAbs -> Projection.LogAbs
-    invoke (fun () -> Native.AccumulateProjection(samples<float32> src.Bytes src.ByteLength,code,sum.AsSpan()))
+    ChunkCore.NativeKernels.accumulateProjection code src sum
 
 let statistics () : (Chunk<'T> -> unit) * (unit -> ImageStats) =
     let mutable state = Statistics(Min=Double.PositiveInfinity,Max=Double.NegativeInfinity)
     let update (src:Chunk<'T>) =
-        let part = invoke (fun () -> Native.StatisticsOf(samples<float32> src.Bytes src.ByteLength))
+        let part = statisticsOf src
         state <- if state.Count = 0UL then part else invoke (fun () -> Native.Merge(state,part))
     let finish () =
         { NumPixels=state.Count; Min=state.Min; Max=state.Max; Sum=state.Sum

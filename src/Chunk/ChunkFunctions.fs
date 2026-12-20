@@ -115,9 +115,6 @@ module ChunkFunctions =
         checkedIntDimension "height" height,
         checkedIntDimension "depth" depth
 
-    let private createTypedLike<'T when 'T: equality> size =
-        Chunk.create<'T> size
-
     let private fillSpan value (span: Span<'T>) =
         for i in 0 .. span.Length - 1 do
             span[i] <- value
@@ -1082,405 +1079,14 @@ module ChunkFunctions =
           Sum = sum
           Var = var }
 
-    let private statsFromSumSq count minimum maximum sum sumSq =
-        let n = float count
-        let mean = sum / n
-        let var = if count > 1UL then max 0.0 ((sumSq - sum * sum / n) / (n - 1.0)) else 0.0
-        { NumPixels = count
-          Mean = mean
-          Std = sqrt var
-          Min = minimum
-          Max = maximum
-          Sum = sum
-          Var = var }
-
-    let private sumVectorUInt32 (v: Vector<uint32>) =
-        let mutable sum = 0.0
-        let mutable lane = 0
-        while lane < Vector<uint32>.Count do
-            sum <- sum + float v[lane]
-            lane <- lane + 1
-        sum
-
-    let private sumVectorUInt64 (v: Vector<uint64>) =
-        let mutable sum = 0.0
-        let mutable lane = 0
-        while lane < Vector<uint64>.Count do
-            sum <- sum + float v[lane]
-            lane <- lane + 1
-        sum
-
-    let private computeStatsUInt8Vector (values: Span<uint8>) =
-        let width = Vector<byte>.Count
-        let vectorEnd = values.Length - values.Length % width
-        let flushEvery = 4096
-        let mutable sum0 = Vector<uint32>.Zero
-        let mutable sum1 = Vector<uint32>.Zero
-        let mutable sum2 = Vector<uint32>.Zero
-        let mutable sum3 = Vector<uint32>.Zero
-        let mutable sq0 = Vector<uint32>.Zero
-        let mutable sq1 = Vector<uint32>.Zero
-        let mutable sq2 = Vector<uint32>.Zero
-        let mutable sq3 = Vector<uint32>.Zero
-        let mutable minAcc = Vector<byte>(Byte.MaxValue)
-        let mutable maxAcc = Vector<byte>(Byte.MinValue)
-        let mutable sum = 0.0
-        let mutable sumSq = 0.0
-        let mutable vectorsSinceFlush = 0
-
-        let flush () =
-            sum <- sum + sumVectorUInt32 sum0 + sumVectorUInt32 sum1 + sumVectorUInt32 sum2 + sumVectorUInt32 sum3
-            sumSq <- sumSq + sumVectorUInt32 sq0 + sumVectorUInt32 sq1 + sumVectorUInt32 sq2 + sumVectorUInt32 sq3
-            sum0 <- Vector<uint32>.Zero
-            sum1 <- Vector<uint32>.Zero
-            sum2 <- Vector<uint32>.Zero
-            sum3 <- Vector<uint32>.Zero
-            sq0 <- Vector<uint32>.Zero
-            sq1 <- Vector<uint32>.Zero
-            sq2 <- Vector<uint32>.Zero
-            sq3 <- Vector<uint32>.Zero
-            vectorsSinceFlush <- 0
-
-        let mutable i = 0
-        while i < vectorEnd do
-            let v = Vector<byte>(values.Slice(i, width))
-            minAcc <- Vector.Min(minAcc, v)
-            maxAcc <- Vector.Max(maxAcc, v)
-            let mutable lo16 = Vector<uint16>.Zero
-            let mutable hi16 = Vector<uint16>.Zero
-            Vector.Widen(v, &lo16, &hi16)
-            let mutable lo0 = Vector<uint32>.Zero
-            let mutable lo1 = Vector<uint32>.Zero
-            let mutable hi0 = Vector<uint32>.Zero
-            let mutable hi1 = Vector<uint32>.Zero
-            Vector.Widen(lo16, &lo0, &lo1)
-            Vector.Widen(hi16, &hi0, &hi1)
-            sum0 <- sum0 + lo0
-            sum1 <- sum1 + lo1
-            sum2 <- sum2 + hi0
-            sum3 <- sum3 + hi1
-            sq0 <- sq0 + lo0 * lo0
-            sq1 <- sq1 + lo1 * lo1
-            sq2 <- sq2 + hi0 * hi0
-            sq3 <- sq3 + hi1 * hi1
-            vectorsSinceFlush <- vectorsSinceFlush + 1
-            if vectorsSinceFlush = flushEvery then flush()
-            i <- i + width
-
-        flush()
-
-        let mutable minimum = float Byte.MaxValue
-        let mutable maximum = float Byte.MinValue
-        let mutable lane = 0
-        while lane < Vector<byte>.Count do
-            let minValue = float minAcc[lane]
-            let maxValue = float maxAcc[lane]
-            if minValue < minimum then minimum <- minValue
-            if maxValue > maximum then maximum <- maxValue
-            lane <- lane + 1
-
-        while i < values.Length do
-            let value = float values[i]
-            sum <- sum + value
-            sumSq <- sumSq + value * value
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            i <- i + 1
-
-        statsFromSumSq (uint64 values.Length) minimum maximum sum sumSq
-
-    let private computeStatsUInt16Vector (values: Span<uint16>) =
-        let width = Vector<uint16>.Count
-        let vectorEnd = values.Length - values.Length % width
-        let flushEvery = 4096
-        let mutable sum0 = Vector<uint32>.Zero
-        let mutable sum1 = Vector<uint32>.Zero
-        let mutable sq0 = Vector<uint64>.Zero
-        let mutable sq1 = Vector<uint64>.Zero
-        let mutable sq2 = Vector<uint64>.Zero
-        let mutable sq3 = Vector<uint64>.Zero
-        let mutable minAcc = Vector<uint16>(UInt16.MaxValue)
-        let mutable maxAcc = Vector<uint16>(UInt16.MinValue)
-        let mutable sum = 0.0
-        let mutable sumSq = 0.0
-        let mutable vectorsSinceFlush = 0
-
-        let flush () =
-            sum <- sum + sumVectorUInt32 sum0 + sumVectorUInt32 sum1
-            sumSq <- sumSq + sumVectorUInt64 sq0 + sumVectorUInt64 sq1 + sumVectorUInt64 sq2 + sumVectorUInt64 sq3
-            sum0 <- Vector<uint32>.Zero
-            sum1 <- Vector<uint32>.Zero
-            sq0 <- Vector<uint64>.Zero
-            sq1 <- Vector<uint64>.Zero
-            sq2 <- Vector<uint64>.Zero
-            sq3 <- Vector<uint64>.Zero
-            vectorsSinceFlush <- 0
-
-        let mutable i = 0
-        while i < vectorEnd do
-            let v = Vector<uint16>(values.Slice(i, width))
-            minAcc <- Vector.Min(minAcc, v)
-            maxAcc <- Vector.Max(maxAcc, v)
-            let mutable lo = Vector<uint32>.Zero
-            let mutable hi = Vector<uint32>.Zero
-            Vector.Widen(v, &lo, &hi)
-            sum0 <- sum0 + lo
-            sum1 <- sum1 + hi
-            let loSq = lo * lo
-            let hiSq = hi * hi
-            let mutable loSq0 = Vector<uint64>.Zero
-            let mutable loSq1 = Vector<uint64>.Zero
-            let mutable hiSq0 = Vector<uint64>.Zero
-            let mutable hiSq1 = Vector<uint64>.Zero
-            Vector.Widen(loSq, &loSq0, &loSq1)
-            Vector.Widen(hiSq, &hiSq0, &hiSq1)
-            sq0 <- sq0 + loSq0
-            sq1 <- sq1 + loSq1
-            sq2 <- sq2 + hiSq0
-            sq3 <- sq3 + hiSq1
-            vectorsSinceFlush <- vectorsSinceFlush + 1
-            if vectorsSinceFlush = flushEvery then flush()
-            i <- i + width
-
-        flush()
-
-        let mutable minimum = float UInt16.MaxValue
-        let mutable maximum = float UInt16.MinValue
-        let mutable lane = 0
-        while lane < Vector<uint16>.Count do
-            let minValue = float minAcc[lane]
-            let maxValue = float maxAcc[lane]
-            if minValue < minimum then minimum <- minValue
-            if maxValue > maximum then maximum <- maxValue
-            lane <- lane + 1
-
-        while i < values.Length do
-            let value = float values[i]
-            sum <- sum + value
-            sumSq <- sumSq + value * value
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            i <- i + 1
-
-        statsFromSumSq (uint64 values.Length) minimum maximum sum sumSq
-
-    let private computeStatsFloat32VectorAccurate (values: Span<float32>) =
-        let width = Vector<float32>.Count
-        let vectorEnd = values.Length - values.Length % width
-        let mutable sum0 = Vector<float>.Zero
-        let mutable sum1 = Vector<float>.Zero
-        let mutable sumSq0 = Vector<float>.Zero
-        let mutable sumSq1 = Vector<float>.Zero
-        let mutable minAcc = Vector<float32>(Single.PositiveInfinity)
-        let mutable maxAcc = Vector<float32>(Single.NegativeInfinity)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let v = Vector<float32>(values.Slice(i, width))
-            minAcc <- Vector.Min(minAcc, v)
-            maxAcc <- Vector.Max(maxAcc, v)
-            let mutable lo = Vector<float>.Zero
-            let mutable hi = Vector<float>.Zero
-            Vector.Widen(v, &lo, &hi)
-            sum0 <- sum0 + lo
-            sum1 <- sum1 + hi
-            sumSq0 <- sumSq0 + lo * lo
-            sumSq1 <- sumSq1 + hi * hi
-            i <- i + width
-
-        let mutable sum = 0.0
-        let mutable sumSq = 0.0
-        let mutable lane = 0
-        while lane < Vector<float>.Count do
-            sum <- sum + sum0[lane] + sum1[lane]
-            sumSq <- sumSq + sumSq0[lane] + sumSq1[lane]
-            lane <- lane + 1
-
-        let mutable minimum = Double.PositiveInfinity
-        let mutable maximum = Double.NegativeInfinity
-        lane <- 0
-        while lane < Vector<float32>.Count do
-            let minValue = float minAcc[lane]
-            let maxValue = float maxAcc[lane]
-            if minValue < minimum then minimum <- minValue
-            if maxValue > maximum then maximum <- maxValue
-            lane <- lane + 1
-
-        while i < values.Length do
-            let value = float values[i]
-            sum <- sum + value
-            sumSq <- sumSq + value * value
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            i <- i + 1
-
-        statsFromSumSq (uint64 values.Length) minimum maximum sum sumSq
-
-    let private computeStatsFloat32VectorStable (values: Span<float32>) =
-        let width = Vector<float32>.Count
-        let vectorEnd = values.Length - values.Length % width
-        let mutable sum0 = Vector<float>.Zero
-        let mutable sum1 = Vector<float>.Zero
-        let mutable minAcc = Vector<float32>(Single.PositiveInfinity)
-        let mutable maxAcc = Vector<float32>(Single.NegativeInfinity)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let v = Vector<float32>(values.Slice(i, width))
-            minAcc <- Vector.Min(minAcc, v)
-            maxAcc <- Vector.Max(maxAcc, v)
-            let mutable lo = Vector<float>.Zero
-            let mutable hi = Vector<float>.Zero
-            Vector.Widen(v, &lo, &hi)
-            sum0 <- sum0 + lo
-            sum1 <- sum1 + hi
-            i <- i + width
-
-        let mutable sum = 0.0
-        let mutable minimum = Double.PositiveInfinity
-        let mutable maximum = Double.NegativeInfinity
-        let mutable lane = 0
-        while lane < Vector<float>.Count do
-            sum <- sum + sum0[lane] + sum1[lane]
-            lane <- lane + 1
-
-        lane <- 0
-        while lane < Vector<float32>.Count do
-            let minValue = float minAcc[lane]
-            let maxValue = float maxAcc[lane]
-            if minValue < minimum then minimum <- minValue
-            if maxValue > maximum then maximum <- maxValue
-            lane <- lane + 1
-
-        while i < values.Length do
-            let value = float values[i]
-            sum <- sum + value
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            i <- i + 1
-
-        let count = uint64 values.Length
-        let mean = sum / float values.Length
-        let meanVector = Vector<float>(mean)
-        let mutable m2Acc0 = Vector<float>.Zero
-        let mutable m2Acc1 = Vector<float>.Zero
-        i <- 0
-
-        while i < vectorEnd do
-            let v = Vector<float32>(values.Slice(i, width))
-            let mutable lo = Vector<float>.Zero
-            let mutable hi = Vector<float>.Zero
-            Vector.Widen(v, &lo, &hi)
-            let delta0 = lo - meanVector
-            let delta1 = hi - meanVector
-            m2Acc0 <- m2Acc0 + delta0 * delta0
-            m2Acc1 <- m2Acc1 + delta1 * delta1
-            i <- i + width
-
-        let mutable m2 = 0.0
-        lane <- 0
-        while lane < Vector<float>.Count do
-            m2 <- m2 + m2Acc0[lane] + m2Acc1[lane]
-            lane <- lane + 1
-
-        while i < values.Length do
-            let delta = float values[i] - mean
-            m2 <- m2 + delta * delta
-            i <- i + 1
-
-        statsFromMoments count mean m2 minimum maximum sum
-
-    let private computeStatsFloat64Vector (values: Span<float>) =
-        let width = Vector<float>.Count
-        let vectorEnd = values.Length - values.Length % width
-        let mutable sumAcc = Vector<float>.Zero
-        let mutable sumSqAcc = Vector<float>.Zero
-        let mutable minAcc = Vector<float>(Double.PositiveInfinity)
-        let mutable maxAcc = Vector<float>(Double.NegativeInfinity)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let v = Vector<float>(values.Slice(i, width))
-            sumAcc <- sumAcc + v
-            sumSqAcc <- sumSqAcc + v * v
-            minAcc <- Vector.Min(minAcc, v)
-            maxAcc <- Vector.Max(maxAcc, v)
-            i <- i + width
-
-        let mutable sum = 0.0
-        let mutable sumSq = 0.0
-        let mutable minimum = Double.PositiveInfinity
-        let mutable maximum = Double.NegativeInfinity
-        let mutable lane = 0
-        while lane < Vector<float>.Count do
-            sum <- sum + sumAcc[lane]
-            sumSq <- sumSq + sumSqAcc[lane]
-            if minAcc[lane] < minimum then minimum <- minAcc[lane]
-            if maxAcc[lane] > maximum then maximum <- maxAcc[lane]
-            lane <- lane + 1
-
-        while i < values.Length do
-            let value = values[i]
-            sum <- sum + value
-            sumSq <- sumSq + value * value
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            i <- i + 1
-
-        statsFromSumSq (uint64 values.Length) minimum maximum sum sumSq
-
-    let inline private computeStatsTyped (values: Span< ^T>) =
-        let first = float values[0]
-        let mutable minimum = first
-        let mutable maximum = first
-        let mutable sum = first
-        let mutable sumSq = first * first
-        let mutable i = 1
-
-        while i < values.Length do
-            let value = float values[i]
-            if value < minimum then minimum <- value
-            if value > maximum then maximum <- value
-            sum <- sum + value
-            sumSq <- sumSq + value * value
-            i <- i + 1
-
-        let count = uint64 values.Length
-        let n = float values.Length
-        let mean = sum / n
-        let var = if values.Length > 1 then max 0.0 ((sumSq - sum * sum / n) / (n - 1.0)) else 0.0
-        { NumPixels = count
-          Mean = mean
-          Std = sqrt var
-          Min = minimum
-          Max = maximum
-          Sum = sum
-          Var = var }
-
     let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (chunk: Chunk<'T>)
-        =
-        let values = span<'T> chunk
-        if values.Length = 0 then
-            zeroStats
+        (chunk: Chunk<'T>) =
+        if NativeKernels.isScalar<'T> then
+            let s = NativeKernels.statisticsOf chunk
+            { NumPixels=s.Count; Mean=s.Mean; Std=s.StdDev; Min=s.Min; Max=s.Max; Sum=s.Sum; Var=s.Variance }
         else
-            let t = typeof<'T>
-            if t = typeof<uint8> then
-                computeStatsUInt8Vector (MemoryMarshal.Cast<'T, uint8>(values))
-            elif t = typeof<int8> then
-                computeStatsTyped (MemoryMarshal.Cast<'T, int8>(values))
-            elif t = typeof<uint16> then
-                computeStatsUInt16Vector (MemoryMarshal.Cast<'T, uint16>(values))
-            elif t = typeof<int16> then
-                computeStatsTyped (MemoryMarshal.Cast<'T, int16>(values))
-            elif t = typeof<uint32> then
-                computeStatsTyped (MemoryMarshal.Cast<'T, uint32>(values))
-            elif t = typeof<int32> then
-                computeStatsTyped (MemoryMarshal.Cast<'T, int32>(values))
-            elif t = typeof<float32> then
-                computeStatsFloat32VectorStable (MemoryMarshal.Cast<'T, float32>(values))
-            elif t = typeof<float> then
-                computeStatsFloat64Vector (MemoryMarshal.Cast<'T, float>(values))
+            let values = span<'T> chunk
+            if values.Length = 0 then zeroStats
             else
                 let first = Convert.ToDouble(box values[0])
                 let mutable count = 1UL
@@ -1538,24 +1144,6 @@ module ChunkFunctions =
             Int16.MaxValue
         else
             int16 (MathF.Round value)
-
-    let inline private clampRoundToInt32 (value: float32) =
-        if Single.IsNaN value then
-            0
-        elif value <= float32 Int32.MinValue then
-            Int32.MinValue
-        elif value >= float32 Int32.MaxValue then
-            Int32.MaxValue
-        else
-            int32 (MathF.Round value)
-
-    let inline private clampRoundToUInt32 (value: float32) =
-        if Single.IsNaN value || value <= 0.0f then
-            0u
-        elif value >= float32 UInt32.MaxValue then
-            UInt32.MaxValue
-        else
-            uint32 (MathF.Round value)
 
     let inline private clampRoundDoubleToSByte (value: double) =
         if Double.IsNaN value then
@@ -1629,46 +1217,6 @@ module ChunkFunctions =
         else
             uint64 (Math.Round value)
 
-    let private byteVectorToSingleVectors (source: ReadOnlySpan<byte>) =
-        let bytes = MemoryMarshal.Read<Vector<byte>>(source)
-        let mutable lo16 = Vector<uint16>.Zero
-        let mutable hi16 = Vector<uint16>.Zero
-        Vector.Widen(bytes, &lo16, &hi16)
-        let mutable loLo32 = Vector<uint32>.Zero
-        let mutable loHi32 = Vector<uint32>.Zero
-        let mutable hiLo32 = Vector<uint32>.Zero
-        let mutable hiHi32 = Vector<uint32>.Zero
-        Vector.Widen(lo16, &loLo32, &loHi32)
-        Vector.Widen(hi16, &hiLo32, &hiHi32)
-        Vector.ConvertToSingle(loLo32), Vector.ConvertToSingle(loHi32), Vector.ConvertToSingle(hiLo32), Vector.ConvertToSingle(hiHi32)
-
-    let private uint16VectorToSingleVectors (source: ReadOnlySpan<uint16>) =
-        let values = Vector<uint16>(source)
-        let mutable lo32 = Vector<uint32>.Zero
-        let mutable hi32 = Vector<uint32>.Zero
-        Vector.Widen(values, &lo32, &hi32)
-        Vector.ConvertToSingle(lo32), Vector.ConvertToSingle(hi32)
-
-    let private int8VectorToSingleVectors (source: ReadOnlySpan<sbyte>) =
-        let values = Vector<sbyte>(source)
-        let mutable lo16 = Vector<int16>.Zero
-        let mutable hi16 = Vector<int16>.Zero
-        Vector.Widen(values, &lo16, &hi16)
-        let mutable loLo32 = Vector<int32>.Zero
-        let mutable loHi32 = Vector<int32>.Zero
-        let mutable hiLo32 = Vector<int32>.Zero
-        let mutable hiHi32 = Vector<int32>.Zero
-        Vector.Widen(lo16, &loLo32, &loHi32)
-        Vector.Widen(hi16, &hiLo32, &hiHi32)
-        Vector.ConvertToSingle(loLo32), Vector.ConvertToSingle(loHi32), Vector.ConvertToSingle(hiLo32), Vector.ConvertToSingle(hiHi32)
-
-    let private int16VectorToSingleVectors (source: ReadOnlySpan<int16>) =
-        let values = Vector<int16>(source)
-        let mutable lo32 = Vector<int32>.Zero
-        let mutable hi32 = Vector<int32>.Zero
-        Vector.Widen(values, &lo32, &hi32)
-        Vector.ConvertToSingle(lo32), Vector.ConvertToSingle(hi32)
-
     let private thresholdUInt8Vector (threshold: byte) (inputPixels: Span<byte>) (outputPixels: Span<byte>) =
         let width = Vector<byte>.Count
         let vectorEnd = inputPixels.Length - inputPixels.Length % width
@@ -1729,67 +1277,8 @@ module ChunkFunctions =
         if outputPixels.Length < inputPixels.Length then
             invalidArg "outputPixels" $"Output span length {outputPixels.Length} is too small for {inputPixels.Length} widened UInt8 values."
 
-        let byteVectorWidth = Vector<byte>.Count
-        let floatVectorWidth = Vector<float32>.Count
-        let vectorEnd = inputPixels.Length - (inputPixels.Length % byteVectorWidth)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let inputSlice = inputPixels.Slice(i, byteVectorWidth)
-            let a, b, c, d = byteVectorToSingleVectors inputSlice
-            a.CopyTo(outputPixels.Slice(i, floatVectorWidth))
-            b.CopyTo(outputPixels.Slice(i + floatVectorWidth, floatVectorWidth))
-            c.CopyTo(outputPixels.Slice(i + 2 * floatVectorWidth, floatVectorWidth))
-            d.CopyTo(outputPixels.Slice(i + 3 * floatVectorWidth, floatVectorWidth))
-            i <- i + byteVectorWidth
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- float32 inputPixels[i]
-            i <- i + 1
-
-    let private clampRoundFloat32ToUInt32Vector (maximum: float32) (values: Vector<float32>) =
-        let zero = Vector<float32>.Zero
-        let maximumV = Vector<float32>(maximum)
-        let finiteValues = Vector.ConditionalSelect(Vector.Equals(values, values), values, zero)
-        Vector.ConvertToUInt32(Vector.Round(Vector.Min(maximumV, Vector.Max(zero, finiteValues))))
-
-    let private castFloat32ToUInt16Vector (inputPixels: Span<float32>) (outputPixels: Span<uint16>) =
-        let floatWidth = Vector<float32>.Count
-        let outputWidth = Vector<uint16>.Count
-        let vectorEnd = inputPixels.Length - inputPixels.Length % outputWidth
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let lo = clampRoundFloat32ToUInt32Vector 65535.0f (Vector<float32>(inputPixels.Slice(i, floatWidth)))
-            let hi = clampRoundFloat32ToUInt32Vector 65535.0f (Vector<float32>(inputPixels.Slice(i + floatWidth, floatWidth)))
-            Vector.NarrowWithSaturation(lo, hi).CopyTo(outputPixels.Slice(i, outputWidth))
-            i <- i + outputWidth
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToUInt16 inputPixels[i]
-            i <- i + 1
-
-    let private castFloat32ToUInt8Vector (inputPixels: Span<float32>) (outputPixels: Span<byte>) =
-        let floatWidth = Vector<float32>.Count
-        let uint16Width = Vector<uint16>.Count
-        let byteWidth = Vector<byte>.Count
-        let vectorEnd = inputPixels.Length - inputPixels.Length % byteWidth
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let a = clampRoundFloat32ToUInt32Vector 255.0f (Vector<float32>(inputPixels.Slice(i, floatWidth)))
-            let b = clampRoundFloat32ToUInt32Vector 255.0f (Vector<float32>(inputPixels.Slice(i + floatWidth, floatWidth)))
-            let c = clampRoundFloat32ToUInt32Vector 255.0f (Vector<float32>(inputPixels.Slice(i + 2 * floatWidth, floatWidth)))
-            let d = clampRoundFloat32ToUInt32Vector 255.0f (Vector<float32>(inputPixels.Slice(i + 3 * floatWidth, floatWidth)))
-            let lo16: Vector<uint16> = Vector.NarrowWithSaturation(a, b)
-            let hi16: Vector<uint16> = Vector.NarrowWithSaturation(c, d)
-            let mutable packed: Vector<byte> = Vector.NarrowWithSaturation(lo16, hi16)
-            MemoryMarshal.Write(outputPixels.Slice(i, byteWidth), &packed)
-            i <- i + byteWidth
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToByte inputPixels[i]
-            i <- i + 1
+        if not inputPixels.IsEmpty then
+            NativeKernels.widenBytes inputPixels (outputPixels.Slice(0,inputPixels.Length))
 
     let thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
         let output = Chunk.create<'T> chunk.Size
@@ -1845,245 +1334,6 @@ module ChunkFunctions =
     let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
         NativeKernels.threshold<'T> threshold chunk
 
-
-    let castChunkToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-        let output = Chunk.create<uint8> chunk.Size
-        try
-            let t = typeof<'T>
-            let outputPixels = output.Bytes.AsSpan(0, output.ByteLength)
-            if t = typeof<uint8> then
-                chunk.Bytes.AsSpan(0, chunk.ByteLength).CopyTo(outputPixels)
-            elif t = typeof<int8> then
-                let inputPixels = MemoryMarshal.Cast<byte, sbyte>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value <= 0y then 0uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<uint16> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value >= 255us then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<int16> then
-                let inputPixels = MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value <= 0s then 0uy elif value >= 255s then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<int32> then
-                let inputPixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value <= 0 then 0uy elif value >= 255 then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<uint32> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value >= 255u then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<int64> then
-                let inputPixels = MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value <= 0L then 0uy elif value >= 255L then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<uint64> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    let value = inputPixels[i]
-                    outputPixels[i] <- if value >= 255UL then 255uy else uint8 value
-                    i <- i + 1
-            elif t = typeof<float32> then
-                let inputPixels = MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                castFloat32ToUInt8Vector inputPixels outputPixels
-            elif t = typeof<float> then
-                let inputPixels = MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundToByte (float32 inputPixels[i])
-                    i <- i + 1
-            else
-                invalidArg "T" $"ChunkFunctions.castToUInt8 supports real numeric chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
-    let castChunkToFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-        let output = Chunk.create<float32> chunk.Size
-        try
-            let outputPixels = Chunk.span<float32> output
-            let t = typeof<'T>
-            if t = typeof<float32> then
-                let inputPixels = MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                inputPixels.CopyTo(outputPixels)
-            elif t = typeof<uint8> then
-                let inputPixels = ReadOnlySpan<byte>(chunk.Bytes, 0, chunk.ByteLength)
-                castUInt8SpanToFloat32 inputPixels outputPixels
-            elif t = typeof<int8> then
-                let inputPixels = MemoryMarshal.Cast<byte, sbyte>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let int8VectorWidth = Vector<sbyte>.Count
-                let floatVectorWidth = Vector<float32>.Count
-                let vectorEnd = inputPixels.Length - (inputPixels.Length % int8VectorWidth)
-                let mutable i = 0
-                while i < vectorEnd do
-                    let mutable inputPart = inputPixels.Slice(i, int8VectorWidth)
-                    let inputSlice = MemoryMarshal.CreateReadOnlySpan(&MemoryMarshal.GetReference(inputPart), int8VectorWidth)
-                    let a, b, c, d = int8VectorToSingleVectors inputSlice
-                    a.CopyTo(outputPixels.Slice(i, floatVectorWidth))
-                    b.CopyTo(outputPixels.Slice(i + floatVectorWidth, floatVectorWidth))
-                    c.CopyTo(outputPixels.Slice(i + 2 * floatVectorWidth, floatVectorWidth))
-                    d.CopyTo(outputPixels.Slice(i + 3 * floatVectorWidth, floatVectorWidth))
-                    i <- i + int8VectorWidth
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<uint16> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let uint16VectorWidth = Vector<uint16>.Count
-                let floatVectorWidth = Vector<float32>.Count
-                let vectorEnd = inputPixels.Length - (inputPixels.Length % uint16VectorWidth)
-                let mutable i = 0
-                while i < vectorEnd do
-                    let mutable inputPart = inputPixels.Slice(i, uint16VectorWidth)
-                    let inputSlice = MemoryMarshal.CreateReadOnlySpan(&MemoryMarshal.GetReference(inputPart), uint16VectorWidth)
-                    let a, b = uint16VectorToSingleVectors inputSlice
-                    a.CopyTo(outputPixels.Slice(i, floatVectorWidth))
-                    b.CopyTo(outputPixels.Slice(i + floatVectorWidth, floatVectorWidth))
-                    i <- i + uint16VectorWidth
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<int16> then
-                let inputPixels = MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let int16VectorWidth = Vector<int16>.Count
-                let floatVectorWidth = Vector<float32>.Count
-                let vectorEnd = inputPixels.Length - (inputPixels.Length % int16VectorWidth)
-                let mutable i = 0
-                while i < vectorEnd do
-                    let mutable inputPart = inputPixels.Slice(i, int16VectorWidth)
-                    let inputSlice = MemoryMarshal.CreateReadOnlySpan(&MemoryMarshal.GetReference(inputPart), int16VectorWidth)
-                    let a, b = int16VectorToSingleVectors inputSlice
-                    a.CopyTo(outputPixels.Slice(i, floatVectorWidth))
-                    b.CopyTo(outputPixels.Slice(i + floatVectorWidth, floatVectorWidth))
-                    i <- i + int16VectorWidth
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<int32> then
-                let inputPixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let vectorWidth = Vector<int32>.Count
-                let vectorEnd = inputPixels.Length - (inputPixels.Length % vectorWidth)
-                let mutable i = 0
-                while i < vectorEnd do
-                    Vector.ConvertToSingle(Vector<int32>(inputPixels.Slice(i, vectorWidth))).CopyTo(outputPixels.Slice(i, vectorWidth))
-                    i <- i + vectorWidth
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<uint32> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<int64> then
-                let inputPixels = MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<uint64> then
-                let inputPixels = MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<float> then
-                let inputPixels = MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- float32 inputPixels[i]
-                    i <- i + 1
-            else
-                invalidArg "T" $"ChunkFunctions.castToFloat32 supports real numeric chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
-    let castFloat32ToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<float32>) =
-        let output = Chunk.create<'T> chunk.Size
-        try
-            let inputPixels = Chunk.span<float32> chunk
-            let t = typeof<'T>
-            if t = typeof<float32> then
-                let outputPixels = MemoryMarshal.Cast<byte, float32>(output.Bytes.AsSpan(0, output.ByteLength))
-                inputPixels.CopyTo(outputPixels)
-            elif t = typeof<uint8> then
-                let outputPixels = output.Bytes.AsSpan(0, output.ByteLength)
-                castFloat32ToUInt8Vector inputPixels outputPixels
-            elif t = typeof<int8> then
-                let outputPixels = MemoryMarshal.Cast<byte, sbyte>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundToSByte inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<uint16> then
-                let outputPixels = MemoryMarshal.Cast<byte, uint16>(output.Bytes.AsSpan(0, output.ByteLength))
-                castFloat32ToUInt16Vector inputPixels outputPixels
-            elif t = typeof<int16> then
-                let outputPixels = MemoryMarshal.Cast<byte, int16>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundToInt16 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<int32> then
-                let outputPixels = MemoryMarshal.Cast<byte, int32>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundToInt32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<uint32> then
-                let outputPixels = MemoryMarshal.Cast<byte, uint32>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundToUInt32 inputPixels[i]
-                    i <- i + 1
-            elif t = typeof<int64> then
-                let outputPixels = MemoryMarshal.Cast<byte, int64>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundDoubleToInt64 (double inputPixels[i])
-                    i <- i + 1
-            elif t = typeof<uint64> then
-                let outputPixels = MemoryMarshal.Cast<byte, uint64>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- clampRoundDoubleToUInt64 (double inputPixels[i])
-                    i <- i + 1
-            elif t = typeof<float> then
-                let outputPixels = MemoryMarshal.Cast<byte, float>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- double inputPixels[i]
-                    i <- i + 1
-            else
-                invalidArg "T" $"ChunkFunctions.castFromFloat32 supports real numeric chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
 
     let private readRealAsDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (chunk: Chunk<'T>)
@@ -2166,17 +1416,39 @@ module ChunkFunctions =
         =
         if typeof<'S> = typeof<'T> then
             unbox (box (copyChunk chunk))
+        elif NativeKernels.isScalar<'S> && NativeKernels.isScalar<'T> then
+            if chunk.ByteLength = 0 then Chunk.create<'T> chunk.Size
+            else NativeKernels.cast chunk
         else
             let output = Chunk.create<'T> chunk.Size
             try
-                let count = chunk.ByteLength / Marshal.SizeOf<'S>()
-                for i in 0 .. count - 1 do
-                    writeNumericValue output i (readRealAsDouble chunk i)
+                // A Float64 intermediate can round a 64-bit integer onto a Float32 midpoint.
+                if typeof<'T> = typeof<float32> && typeof<'S> = typeof<int64> then
+                    let src = NativeKernels.samples<int64> chunk.Bytes chunk.ByteLength
+                    let dst = MemoryMarshal.Cast<byte,float32>(output.Bytes.AsSpan(0, output.ByteLength))
+                    for i = 0 to src.Length - 1 do dst[i] <- float32 src[i]
+                elif typeof<'T> = typeof<float32> && typeof<'S> = typeof<uint64> then
+                    let src = NativeKernels.samples<uint64> chunk.Bytes chunk.ByteLength
+                    let dst = MemoryMarshal.Cast<byte,float32>(output.Bytes.AsSpan(0, output.ByteLength))
+                    for i = 0 to src.Length - 1 do dst[i] <- float32 src[i]
+                else
+                    let count = chunk.ByteLength / Marshal.SizeOf<'S>()
+                    for i in 0 .. count - 1 do
+                        writeNumericValue output i (readRealAsDouble chunk i)
                 output
             with
             | _ ->
                 Chunk.decRef output
                 reraise()
+
+    let castChunkToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
+        castChunk<'T,uint8> chunk
+
+    let castChunkToFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
+        castChunk<'T,float32> chunk
+
+    let castFloat32ToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<float32>) =
+        castChunk<float32,'T> chunk
 
     let private copyTypedValue<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (input: Chunk<'T>)
@@ -2638,52 +1910,6 @@ module ChunkFunctions =
                 histogram <- histogram.Add(keyOfIndex index, count)
         histogram
 
-    let private denseCountsFromBytes<'Raw when 'Raw: (new: unit -> 'Raw) and 'Raw: struct and 'Raw :> ValueType>
-        (bytes: byte[])
-        byteLength
-        binCount
-        (indexOf: 'Raw -> int)
-        =
-        let values = MemoryMarshal.Cast<byte, 'Raw>(bytes.AsSpan(0, byteLength))
-        let counts = Array.zeroCreate<uint64> binCount
-        let mutable i = 0
-        while i < values.Length do
-            let index = indexOf values[i]
-            counts[index] <- counts[index] + 1UL
-            i <- i + 1
-        counts
-
-    let private addDenseCountsFromBytesInto<'Raw when 'Raw: (new: unit -> 'Raw) and 'Raw: struct and 'Raw :> ValueType>
-        (counts: uint64[])
-        (bytes: byte[])
-        byteLength
-        (indexOf: 'Raw -> int)
-        =
-        let values = MemoryMarshal.Cast<byte, 'Raw>(bytes.AsSpan(0, byteLength))
-        let mutable i = 0
-        while i < values.Length do
-            let index = indexOf values[i]
-            counts[index] <- counts[index] + 1UL
-            i <- i + 1
-
-    let histogramDenseCountsBytes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (bytes: byte[])
-        byteLength
-        =
-        let t = typeof<'T>
-        if t = typeof<uint8> then
-            UInt8Counts(denseCountsFromBytes<uint8> bytes byteLength 256 int)
-        elif t = typeof<int8> then
-            let offset = -int SByte.MinValue
-            Int8Counts(denseCountsFromBytes<int8> bytes byteLength 256 (fun value -> int value + offset))
-        elif t = typeof<uint16> then
-            UInt16Counts(denseCountsFromBytes<uint16> bytes byteLength 65536 int)
-        elif t = typeof<int16> then
-            let offset = -int Int16.MinValue
-            Int16Counts(denseCountsFromBytes<int16> bytes byteLength 65536 (fun value -> int value + offset))
-        else
-            invalidArg "T" $"ChunkFunctions.histogramDense supports only 8-bit and 16-bit integer chunks, but got {t.Name}. Use ChunkFunctions.histogram or a binned histogram instead."
-
     let addDenseInto target source =
         match target, source with
         | UInt8Counts targetCounts, UInt8Counts sourceCounts
@@ -2707,21 +1933,22 @@ module ChunkFunctions =
         else
             invalidArg "T" $"ChunkFunctions.histogramDense supports only 8-bit and 16-bit integer chunks, but got {t.Name}. Use ChunkFunctions.histogram or a binned histogram instead."
 
-    let addDenseChunkInto<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> target (chunk: Chunk<'T>) =
-        let t = typeof<'T>
+    let private accumulateDenseBytes<'T> target bytes byteLength =
         match target with
-        | UInt8Counts counts when t = typeof<uint8> ->
-            addDenseCountsFromBytesInto<uint8> counts chunk.Bytes chunk.ByteLength int
-        | Int8Counts counts when t = typeof<int8> ->
-            let offset = -int SByte.MinValue
-            addDenseCountsFromBytesInto<int8> counts chunk.Bytes chunk.ByteLength (fun value -> int value + offset)
-        | UInt16Counts counts when t = typeof<uint16> ->
-            addDenseCountsFromBytesInto<uint16> counts chunk.Bytes chunk.ByteLength int
-        | Int16Counts counts when t = typeof<int16> ->
-            let offset = -int Int16.MinValue
-            addDenseCountsFromBytesInto<int16> counts chunk.Bytes chunk.ByteLength (fun value -> int value + offset)
-        | _ ->
-            invalidArg "target" $"Dense histogram accumulator does not match chunk pixel type {t.Name}."
+        | UInt8Counts counts when typeof<'T> = typeof<uint8> -> NativeKernels.accumulateDense<uint8> bytes byteLength counts
+        | Int8Counts counts when typeof<'T> = typeof<int8> -> NativeKernels.accumulateDense<int8> bytes byteLength counts
+        | UInt16Counts counts when typeof<'T> = typeof<uint16> -> NativeKernels.accumulateDense<uint16> bytes byteLength counts
+        | Int16Counts counts when typeof<'T> = typeof<int16> -> NativeKernels.accumulateDense<int16> bytes byteLength counts
+        | _ -> invalidArg "target" $"Dense histogram accumulator does not match chunk pixel type {typeof<'T>.Name}."
+
+    let addDenseChunkInto<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> target (chunk: Chunk<'T>) =
+        accumulateDenseBytes<'T> target chunk.Bytes chunk.ByteLength
+
+    let histogramDenseCountsBytes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+        (bytes: byte[]) byteLength =
+        let target = emptyDenseCounts<'T> ()
+        accumulateDenseBytes<'T> target bytes byteLength
+        target
 
     let denseToMap<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> dense =
         let t = typeof<'T>
@@ -2765,23 +1992,6 @@ module ChunkFunctions =
             elif insertion >= edges.Length then edges.Length - 1
                 else insertion - 1
 
-    let private histogramLeftEdgesFromBytes<'Raw when 'Raw: (new: unit -> 'Raw) and 'Raw: struct and 'Raw :> ValueType>
-        (edges: float[])
-        (bytes: byte[])
-        byteLength
-        (toFloat: 'Raw -> float)
-        =
-        let values = MemoryMarshal.Cast<byte, 'Raw>(bytes.AsSpan(0, byteLength))
-        let counts = Array.zeroCreate<uint64> edges.Length
-        let mutable i = 0
-        while i < values.Length do
-            let value = toFloat values[i]
-            if not (Double.IsNaN value || Double.IsInfinity value) then
-                let bin = leftEdgeBin edges value
-                counts[bin] <- counts[bin] + 1UL
-            i <- i + 1
-        counts
-
     let validateLeftEdges (leftEdges: float seq) =
         let edges = leftEdges |> Seq.toArray
         if edges.Length = 0 then
@@ -2794,44 +2004,27 @@ module ChunkFunctions =
                 invalidArg "leftEdges" "Histogram left edges must be strictly increasing."
         edges
 
+    let internal accumulateLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+        (edges: float[]) (counts: uint64[]) (bytes: byte[]) byteLength =
+        if NativeKernels.isScalar<'T> then
+            NativeKernels.accumulateBinned<'T> bytes byteLength edges counts
+        else
+            let values = MemoryMarshal.Cast<byte, 'T>(bytes.AsSpan(0, byteLength))
+            for i = 0 to values.Length - 1 do
+                let value = Convert.ToDouble(box values[i])
+                if Double.IsFinite value then
+                    let bin = leftEdgeBin edges value
+                    counts[bin] <- counts[bin] + 1UL
+
     let histogramLeftEdgeCountsBytes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (leftEdges: float seq)
         (bytes: byte[])
         byteLength
         =
         let edges = validateLeftEdges leftEdges
-        let t = typeof<'T>
-        let counts =
-            if t = typeof<uint8> then
-                histogramLeftEdgesFromBytes<uint8> edges bytes byteLength float
-            elif t = typeof<int8> then
-                histogramLeftEdgesFromBytes<int8> edges bytes byteLength float
-            elif t = typeof<uint16> then
-                histogramLeftEdgesFromBytes<uint16> edges bytes byteLength float
-            elif t = typeof<int16> then
-                histogramLeftEdgesFromBytes<int16> edges bytes byteLength float
-            elif t = typeof<uint32> then
-                histogramLeftEdgesFromBytes<uint32> edges bytes byteLength float
-            elif t = typeof<int32> then
-                histogramLeftEdgesFromBytes<int32> edges bytes byteLength float
-            elif t = typeof<float32> then
-                histogramLeftEdgesFromBytes<float32> edges bytes byteLength float
-            elif t = typeof<float> then
-                histogramLeftEdgesFromBytes<float> edges bytes byteLength id
-            else
-                let values = MemoryMarshal.Cast<byte, 'T>(bytes.AsSpan(0, byteLength))
-                let counts = Array.zeroCreate<uint64> edges.Length
-                let mutable i = 0
-                while i < values.Length do
-                    let value = Convert.ToDouble(box values[i])
-                    if not (Double.IsNaN value || Double.IsInfinity value) then
-                        let bin = leftEdgeBin edges value
-                        counts[bin] <- counts[bin] + 1UL
-                    i <- i + 1
-                counts
-
-        { LeftEdges = edges
-          Counts = counts }
+        let counts = Array.zeroCreate<uint64> edges.Length
+        accumulateLeftEdges<'T> edges counts bytes byteLength
+        { LeftEdges = edges; Counts = counts }
 
     let private leftEdgesEqual (left: float[]) (right: float[]) =
         if left.Length <> right.Length then

@@ -1416,14 +1416,14 @@ let private measureHistogramUInt8 includeImageFunctions shape threshold repeat =
 
         let chunkActions =
             [ "chunk-histogram-dense", fun () ->
-                  let histogram = ChunkFunctions.histogramDense chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramDense returned an empty histogram."
+                  let histogram = StackChunk.histogramDense chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramDense returned an empty histogram."
               "chunk-histogram-leftedges-16", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges16 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram."
+                  let histogram = StackChunk.histogramLeftEdges leftEdges16 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram."
               "chunk-histogram-leftedges-256", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges256 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram." ]
+                  let histogram = StackChunk.histogramLeftEdges leftEdges256 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram." ]
 
         baselineActions @ chunkActions
         |> measureActions "histogram" "UInt8" shapeName threshold repeat
@@ -1454,14 +1454,14 @@ let private measureHistogramUInt16 includeImageFunctions shape threshold repeat 
 
         let chunkActions =
             [ "chunk-histogram-dense", fun () ->
-                  let histogram = ChunkFunctions.histogramDense chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramDense returned an empty histogram."
+                  let histogram = StackChunk.histogramDense chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramDense returned an empty histogram."
               "chunk-histogram-leftedges-256", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges256 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram."
+                  let histogram = StackChunk.histogramLeftEdges leftEdges256 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram."
               "chunk-histogram-leftedges-4096", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges4096 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram." ]
+                  let histogram = StackChunk.histogramLeftEdges leftEdges4096 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram." ]
 
         baselineActions @ chunkActions
         |> measureActions "histogram" "UInt16" shapeName threshold repeat
@@ -1492,14 +1492,14 @@ let private measureHistogramFloat32 includeImageFunctions shape threshold repeat
 
         let chunkActions =
             [ "chunk-histogram-sparse", fun () ->
-                  let histogram = ChunkFunctions.histogram chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogram returned an empty histogram."
+                  let histogram = StackChunk.histogram chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogram returned an empty histogram."
               "chunk-histogram-leftedges-16", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges16 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram."
+                  let histogram = StackChunk.histogramLeftEdges leftEdges16 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram."
               "chunk-histogram-leftedges-256", fun () ->
-                  let histogram = ChunkFunctions.histogramLeftEdges leftEdges256 chunk
-                  if Map.isEmpty histogram then invalidOp "ChunkFunctions.histogramLeftEdges returned an empty histogram." ]
+                  let histogram = StackChunk.histogramLeftEdges leftEdges256 chunk
+                  if Map.isEmpty histogram then invalidOp "StackChunk.histogramLeftEdges returned an empty histogram." ]
 
         baselineActions @ chunkActions
         |> measureActions "histogram" "Float32" shapeName threshold repeat

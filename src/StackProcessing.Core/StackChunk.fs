@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-module ChunkFunctions
+module StackChunk
 
 open System
 open System.Collections.Generic
@@ -1743,7 +1743,7 @@ let private projectionTransform (transformName: string) =
     | _ ->
         invalidArg "transformName" $"Unknown projection transform '{transformName}'."
 
-let inline private accumulateSumProjectionTyped (transform: float -> float) (pixels: Span< ^T>) (values: float32[]) =
+let inline private accumulateSumProjectionTyped (transform: float -> float) (pixels: Span< ^T>) (values: Span<float32>) =
     let mutable i = 0
     while i < pixels.Length do
         values[i] <- values[i] + float32 (transform (float pixels[i]))
@@ -1753,73 +1753,48 @@ let chunkSumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: st
     transformName
     : Stage<Chunk<'T>, Chunk<float32>> =
     let op,transform = projectionTransform transformName
-    let native = typeof<'T> = typeof<float32>
+    let native = NativeKernels.isScalar<'T>
     if native then KernelBackend.require "sumProjection" true
 
-    let reducer (_debug: bool) (input: AsyncSeq<Chunk<'T>>) =
+    let accumulate (chunk: Chunk<'T>) (dst: Chunk<float32>) =
+        if native then
+            if chunk.ByteLength > 0 then KernelBackend.accumulateProjection op chunk dst
+        elif typeof<'T> = typeof<uint64> then
+            accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (Chunk.span dst)
+        elif typeof<'T> = typeof<int64> then
+            accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (Chunk.span dst)
+        else
+            invalidArg "T" $"chunkSumProjection supports real numeric chunks, got {typeof<'T>.Name}."
+
+    let reducer _debug (input: AsyncSeq<Chunk<'T>>) =
         async {
-            let! state =
-                input
-                |> AsyncSeq.foldAsync
-                    (fun state chunk ->
-                        async {
-                            try
-                                let widthU, heightU, depthU = chunk.Size
-                                if depthU <> 1UL then
-                                    invalidArg "chunk" $"chunkSumProjection expects 2D slice chunks with depth 1, got {chunk.Size}."
-                                let width = int widthU
-                                let height = int heightU
-                                let accumulator =
-                                    match state with
-                                    | None ->
-                                        Some(width, height, Array.zeroCreate<float32> (width * height))
-                                    | Some(expectedWidth, expectedHeight, values) ->
-                                        if expectedWidth <> width || expectedHeight <> height then
-                                            invalidOp $"chunkSumProjection requires constant x-y slice size; got {width}x{height}, expected {expectedWidth}x{expectedHeight}."
-                                        Some(expectedWidth, expectedHeight, values)
-
-                                match accumulator with
-                                | None -> return None
-                                | Some(_, _, values) ->
-                                    let t = typeof<'T>
-                                    if native && chunk.ByteLength > 0 then
-                                        KernelBackend.accumulateProjection op chunk values
-                                    elif t = typeof<uint8> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<int8> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<uint16> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<int16> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<uint32> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<int32> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<uint64> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<int64> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<float32> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    elif t = typeof<float> then
-                                        accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
-                                    else
-                                        invalidArg "T" $"chunkSumProjection supports real numeric chunks, got {t.Name}."
-                                    return accumulator
-                            finally
-                                Chunk.decRef chunk
-                        })
-                    None
-
-            match state with
-            | None ->
-                return raise (InvalidOperationException "chunkSumProjection cannot reduce an empty chunk stream.")
-            | Some(width, height, values) ->
-                let output = Chunk.create<float32> (uint64 width, uint64 height, 1UL)
-                let outputPixels = Chunk.span output
-                values.AsSpan().CopyTo outputPixels
-                return output
+            let mutable output: Chunk<float32> option = None
+            try
+                for chunk in input do
+                    try
+                        let _, _, depth = chunk.Size
+                        if depth <> 1UL then
+                            invalidArg "chunk" $"chunkSumProjection expects 2D slice chunks with depth 1, got {chunk.Size}."
+                        let dst =
+                            match output with
+                            | Some dst when dst.Size <> chunk.Size ->
+                                invalidOp $"chunkSumProjection requires constant x-y slice size; got {chunk.Size}, expected {dst.Size}."
+                            | Some dst -> dst
+                            | None ->
+                                let dst = Chunk.create<float32> chunk.Size
+                                output <- Some dst
+                                (Chunk.span dst).Clear()
+                                dst
+                        accumulate chunk dst
+                    finally
+                        Chunk.decRef chunk
+                match output with
+                | None -> return raise (InvalidOperationException "chunkSumProjection cannot reduce an empty chunk stream.")
+                | Some dst ->
+                    output <- None
+                    return dst
+            finally
+                output |> Option.iter Chunk.decRef
         }
 
     Stage.reduce $"chunkSumProjection {transformName}" reducer Streaming (fun n -> n * uint64 (chunkElementBytes<'T> + chunkElementBytes<float32>)) id
@@ -1860,25 +1835,17 @@ let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<f
         floatPass (KernelBackend.Clamp(lowerF,upperF)) name
     else float32UnaryStage name scalar vector
 
-let intensityStretchFloat32 (windowMinimum: double) (windowMaximum: double) (outputMinimum: double) (outputMaximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
-    if windowMaximum = windowMinimum then
-        invalidArg "windowMaximum" "ChunkFunctions.intensityStretchFloat32 requires a non-zero input window width."
-    let scale = (outputMaximum - outputMinimum) / (windowMaximum - windowMinimum)
-    let scalar x =
-        if x <= float32 windowMinimum then float32 outputMinimum
-        elif x >= float32 windowMaximum then float32 outputMaximum
-        else float32 outputMinimum + (x - float32 windowMinimum) * float32 scale
+let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (lo: double) (hi: double) (start: double) (finish: double) : Stage<Chunk<'T>, Chunk<'T>> =
+    let a, b = float32 lo, float32 hi
+    if not (a < b && Single.IsFinite(b - a) && Single.IsFinite(float32 start)
+            && Single.IsFinite(float32 finish) && Single.IsFinite(float32 ((finish - start) / (hi - lo)))) then
+        invalidArg "windowMaximum" "Intensity stretch requires increasing input bounds and finite Float32 endpoints, width and scale."
+    let name = $"chunkIntensityStretch.{typeof<'T>.Name}.{lo}.{hi}.{start}.{finish}"
+    pointwiseStage name (NativeKernels.stretch lo hi start finish) (fun n -> 2UL * chunkMemoryNeed<'T> n)
 
-    let minV = Vector<float32>(float32 windowMinimum)
-    let outMinV = Vector<float32>(float32 outputMinimum)
-    let outputLowerV = Vector<float32>(float32 (min outputMinimum outputMaximum))
-    let outputUpperV = Vector<float32>(float32 (max outputMinimum outputMaximum))
-    let scaleV = Vector<float32>(float32 scale)
-    let vector (v: Vector<float32>) =
-        let stretched = outMinV + (v - minV) * scaleV
-        Vector.Min(outputUpperV, Vector.Max(outputLowerV, stretched))
-
-    float32UnaryStage $"chunkIntensityStretchFloat32.{windowMinimum}.{windowMaximum}.{outputMinimum}.{outputMaximum}" scalar vector
+let intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaximum =
+    stretchStage<float32> windowMinimum windowMaximum outputMinimum outputMaximum
 
 let invertIntensityFloat32 (maximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
     let maximumV = Vector<float32>(float32 maximum)
@@ -1947,7 +1914,7 @@ let thresholdNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T
     (workers: int)
     : Stage<Chunk<'T>, Chunk<'T>> =
     if workers < 1 then
-        invalidArg "workers" $"ChunkFunctions.thresholdNativeParallelCollect expects at least one worker, got {workers}."
+        invalidArg "workers" $"StackChunk.thresholdNativeParallelCollect expects at least one worker, got {workers}."
 
     let mapper _debug (window: Window<Chunk<'T>>) =
         match window.Items with
@@ -1959,7 +1926,7 @@ let thresholdNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T
         | items ->
             for chunk in items do
                 Chunk.decRef chunk
-            invalidArg "window" $"ChunkFunctions.thresholdNativeParallelCollect expects singleton windows, got {items.Length} items."
+            invalidArg "window" $"StackChunk.thresholdNativeParallelCollect expects singleton windows, got {items.Length} items."
 
     parallelCollectWithResourceWindow
         $"chunkThresholdNative.parallelCollect.{typeof<'T>.Name}.{threshold}.workers{workers}"
@@ -1972,54 +1939,29 @@ let thresholdNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T
         id
         id
 
-let private castChunkToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-    ChunkKernel.castChunkToUInt8 chunk
+let private checkedCast<'S,'T,'Input,'Output> (stage: Stage<'Input,'Output>) =
+    if typeof<'S> <> typeof<'T> && NativeKernels.isScalar<'S> && NativeKernels.isScalar<'T> then
+        KernelBackend.checkedStage stage
+    else stage
+
+let private castStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name : Stage<Chunk<'S>, Chunk<'T>> =
+    let run (c: Chunk<'S>) = ChunkKernel.castChunk<'S,'T> c |> Chunk.withSameIndex c
+    releaseUnaryChunk name run (fun n -> n * uint64 (chunkElementBytes<'S> + chunkElementBytes<'T>))
+    |> checkedCast<'S,'T,_,_>
 
 let castToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<uint8>> =
-    let mapper _debug chunk =
-        try
-            castChunkToUInt8 chunk |> Chunk.withSameIndex chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkCastToUInt8.{typeof<'T>.Name}" mapper id id
-
-let private castChunkToFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-    ChunkKernel.castChunkToFloat32 chunk
+    castStage<'T,uint8> $"chunkCastToUInt8.{typeof<'T>.Name}"
 
 let castToFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<float32>> =
-    let mapper _debug chunk =
-        try
-            castChunkToFloat32 chunk |> Chunk.withSameIndex chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkCastToFloat32.{typeof<'T>.Name}" mapper id id
-
-let private castFloat32ToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<float32>) =
-    ChunkKernel.castFloat32ToChunk<'T> chunk
+    castStage<'T,float32> $"chunkCastToFloat32.{typeof<'T>.Name}"
 
 let castFromFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<float32>, Chunk<'T>> =
-    let mapper _debug chunk =
-        try
-            castFloat32ToChunk<'T> chunk |> Chunk.withSameIndex chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkCastFromFloat32.{typeof<'T>.Name}" mapper id id
+    castStage<float32,'T> $"chunkCastFromFloat32.{typeof<'T>.Name}"
 
 let castChunk<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                           and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
-    let name = $"chunkCast.{typeof<'S>.Name}.{typeof<'T>.Name}"
-    let unsigned t = t = typeof<byte> || t = typeof<uint16>
-    let original c = ChunkKernel.castChunk<'S,'T> c |> Chunk.withSameIndex c
-    if (unsigned typeof<'S> && typeof<'T> = typeof<float32>) ||
-       (unsigned typeof<'T> && typeof<'S> = typeof<float32>) then
-        let run (c:Chunk<'S>) =
-            let dst = if c.ByteLength = 0 then Chunk.create<'T> c.Size else KernelBackend.cast c
-            Chunk.withSameIndex c dst
-        KernelBackend.checkedStage (releaseUnaryChunk name run id)
-    else releaseUnaryChunk name original id
+    castStage<'S,'T> $"chunkCast.{typeof<'S>.Name}.{typeof<'T>.Name}"
 
 let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                          and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
@@ -2052,6 +1994,7 @@ let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct
         mapper
         (fun n -> n * uint64 (chunkElementBytes<'S> + chunkElementBytes<'T>))
         id
+    |> checkedCast<'S,'T,_,_>
 
 let vectorCastTo<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = vectorCast<_, 'T>
 
@@ -2234,8 +2177,8 @@ let private intensityStretchScalar<'T when 'T: equality and 'T: (new: unit -> 'T
     outputMinimum
     outputMaximum
     : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<float32> then
-        unbox (box (intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaximum))
+    if NativeKernels.isScalar<'T> then
+        stretchStage<'T> windowMinimum windowMaximum outputMinimum outputMaximum
     else
         Stage.compose (castToFloat32<'T>) (Stage.compose (intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaximum) (castFromFloat32<'T>))
 
@@ -2348,7 +2291,7 @@ let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct a
         }
     let name = $"chunkComputeStats.{typeof<'T>.Name}"
     let run =
-        if typeof<'T> = typeof<float32> then
+        if NativeKernels.isScalar<'T> then
             KernelBackend.require name true
             native
         else reducer
@@ -2620,24 +2563,17 @@ let histogramDenseReducerParallel<'T when 'T: equality and 'T: comparison and 'T
 
 let histogramLeftEdgesReducer<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> leftEdges =
     let edges = validateLeftEdges leftEdges
+    if NativeKernels.isScalar<'T> then KernelBackend.require "histogramLeftEdges" true
     let reducer _debug (input: AsyncSeq<Chunk<'T>>) =
         async {
-            let mutable accumulator: LeftEdgeHistogram option = None
+            let counts = Array.zeroCreate<uint64> edges.Length
             for chunk in input do
                 try
-                    let chunkCounts = histogramLeftEdgeCounts edges chunk
-                    match accumulator with
-                    | None -> accumulator <- Some chunkCounts
-                    | Some target -> addLeftEdgesInto target chunkCounts
+                    ChunkKernel.accumulateLeftEdges<'T> edges counts chunk.Bytes chunk.ByteLength
                 finally
                     Chunk.decRef chunk
-
-            let counts =
-                accumulator
-                |> Option.map leftEdgesToMap
-                |> Option.defaultValue (edges |> Array.map (fun edge -> edge, 0UL) |> Map.ofArray)
-
-            return Histogram.withFixedEdges edges[0] edges[edges.Length - 1] (uint32 edges.Length) counts
+            let result = leftEdgesToMap { LeftEdges = edges; Counts = counts }
+            return Histogram.withFixedEdges edges[0] edges[edges.Length - 1] (uint32 edges.Length) result
         }
 
     Stage.reduce $"chunkHistogramLeftEdges.{typeof<'T>.Name}" reducer Streaming (fun _ -> uint64 edges.Length * 8UL) (fun _ -> 1UL)
@@ -2691,6 +2627,21 @@ let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: 
 
     Stage.map $"chunkHistogramEqualizationSparse.{typeof<'T>.Name}" mapper (fun n -> 2UL * chunkMemoryNeed<'T> n) id
 
+let private leftEdgeHistogram (FixedEdges(first, last, bins)) (counts: Map<float, uint64>) : LeftEdgeHistogram =
+    if bins = 0u || uint32 counts.Count <> bins then
+        invalidArg "histogram" $"Expected {bins} left edges, got {counts.Count}. Each bin must have a count, including empty bins."
+    // The endpoints do not describe the spacing of user-supplied edges.
+    let edges = Array.zeroCreate<float> counts.Count
+    let values = Array.zeroCreate<uint64> counts.Count
+    let mutable i = 0
+    for KeyValue(edge, count) in counts do
+        edges[i] <- edge
+        values[i] <- count
+        i <- i + 1
+    if edges[0] <> first || edges[edges.Length - 1] <> last then
+        invalidArg "histogram" "Histogram endpoints do not match the first and last left edges."
+    { LeftEdges = edges; Counts = values }
+
 let histogramEqualization<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (histogram: obj)
     : Stage<Chunk<'T>, Chunk<'T>> =
@@ -2699,15 +2650,18 @@ let histogramEqualization<'T when 'T: equality and 'T: comparison and 'T: (new: 
         histogramEqualizationDense<'T> dense
     | :? LeftEdgeHistogram as leftEdges ->
         histogramEqualizationLeftEdges<'T> leftEdges
-    | :? Histogram<'T> as exact ->
-        let counts: Map<'T, uint64> = exact.Counts
-        histogramEqualizationSparse<'T> counts
+    // Both binned reducers use Float64 edges, regardless of the pixel type.
+    | :? Histogram<float> as binned when binned.Binning.IsSome ->
+        leftEdgeHistogram binned.Binning.Value binned.Counts
+        |> histogramEqualizationLeftEdges<'T>
+    | :? Histogram<'T> as exact when exact.Binning.IsNone ->
+        histogramEqualizationSparse<'T> exact.Counts
     | :? Map<'T, uint64> as counts ->
         histogramEqualizationSparse<'T> counts
     | null ->
         nullArg "histogram"
     | other ->
-        invalidArg "histogram" $"Chunk histogram equalization expected DenseHistogram, LeftEdgeHistogram, Histogram<{typeof<'T>.Name}>, or Map<{typeof<'T>.Name}, uint64>, got {other.GetType().Name}."
+        invalidArg "histogram" $"Chunk histogram equalization expected DenseHistogram, LeftEdgeHistogram, binned Histogram<float>, exact Histogram<{typeof<'T>.Name}>, or Map<{typeof<'T>.Name}, uint64>, got {other.GetType().Name}."
 
 let private quantilesFromPairs quantileValues (pairs: (float * uint64) seq) =
     let ordered =

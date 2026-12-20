@@ -503,13 +503,13 @@ let private castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) an
     if typeof<'S> = typeof<'T> then
         unbox (box (identityStage "cast.identity"))
     elif typeof<'T> = typeof<float32> then
-        unbox (box (ChunkFunctions.castToFloat32<'S>))
+        unbox (box (StackChunk.castToFloat32<'S>))
     elif typeof<'T> = typeof<uint8> then
-        unbox (box (ChunkFunctions.castToUInt8<'S>))
+        unbox (box (StackChunk.castToUInt8<'S>))
     elif typeof<'S> = typeof<float32> then
-        unbox (box (ChunkFunctions.castFromFloat32<'T>))
+        unbox (box (StackChunk.castFromFloat32<'T>))
     else
-        ChunkFunctions.castChunk<'S, 'T>
+        StackChunk.castChunk<'S, 'T>
 
 type private ChunkTiffReadPlan =
     { Width: uint
@@ -1972,7 +1972,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
     confidence
     targetError
     (pl: Plan<unit, unit>)
-    : Plan<unit, ChunkFunctions.HistogramEstimate<'T>> =
+    : Plan<unit, StackChunk.HistogramEstimate<'T>> =
 
     let name = "histogramEstimate"
     if maxSlices = 0u then invalidArg "maxSlices" "histogramEstimate maxSlices must be positive."
@@ -2019,7 +2019,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
         let mutable holdoutSamples = 0UL
         let mutable sampleIndex = 0UL
         let mutable slicesRead = 0u
-        let mutable latest: ChunkFunctions.HistogramEstimate<'T> option = None
+        let mutable latest: StackChunk.HistogramEstimate<'T> option = None
         let mutable doneSampling = false
 
         while slicesRead < maxSlices && not doneSampling do
@@ -2036,7 +2036,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
             try
                 readSliceIntoOffset fileName pageIndex chunk 0
                 let estimateSamples', holdoutSamples', sampleIndex' =
-                    ChunkFunctions.addHistogramEstimateChunk 1 estimate holdout estimateSamples holdoutSamples sampleIndex chunk
+                    StackChunk.addHistogramEstimateChunk 1 estimate holdout estimateSamples holdoutSamples sampleIndex chunk
 
                 estimateSamples <- estimateSamples'
                 holdoutSamples <- holdoutSamples'
@@ -2045,13 +2045,13 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
                 Chunk.decRef chunk
 
             slicesRead <- slicesRead + 1u
-            let estimateMap = ChunkFunctions.dictionaryToMap estimate
-            let holdoutMap = ChunkFunctions.dictionaryToMap holdout
+            let estimateMap = StackChunk.dictionaryToMap estimate
+            let holdoutMap = StackChunk.dictionaryToMap holdout
             let current =
-                ChunkFunctions.finishHistogramEstimate method confidence slicesRead estimateSamples holdoutSamples estimateMap holdoutMap
+                StackChunk.finishHistogramEstimate method confidence slicesRead estimateSamples holdoutSamples estimateMap holdoutMap
 
             latest <- Some current
-            doneSampling <- ChunkFunctions.histogramEstimateErrorReached method targetError current
+            doneSampling <- StackChunk.histogramEstimateErrorReached method targetError current
 
         match latest with
         | Some estimate -> estimate
