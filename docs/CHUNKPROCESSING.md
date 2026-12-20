@@ -1,5 +1,7 @@
 # ChunkProcessing integration contract
 
+For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
+
 The current build needs both `TypedSpans.g.cs` and `Replay.g.cs` with a
 matching native library. See [ordered replay and noise](#ordered-replay-and-noise).
 
@@ -7,9 +9,10 @@ matching native library. See [ordered replay and noise](#ordered-replay-and-nois
 
 Target: StackProcessing `37b8a8a7` with the ChunkProcessing typed-span
 delivery (`4df8344`, including `TypedSpans.g.cs`). Rebuild both binaries together.
-The stage module is `StackChunk` (formerly global `ChunkFunctions`); the
-`StackProcessing` DSL and `ChunkCore.ChunkFunctions` chunk API keep their
-names. Direct users of the old stage module must requalify and rebuild.
+The stage module is `StackChunk` (formerly global `ChunkFunctions`).
+The `StackProcessing` DSL is unchanged. Direct users of the old stage
+module must requalify and rebuild. For the 14 retired entry points in
+`ChunkCore.ChunkFunctions`, see the [migration table](CHUNKFUNCTIONS_AUDIT.md#api-review).
 
 For signed and unsigned 8/16/32-bit integers, Float32 and Float64:
 

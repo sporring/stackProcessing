@@ -19,6 +19,7 @@ More technical notes are in:
 - [notes/ChunkBackboneStageGaps.md](notes/ChunkBackboneStageGaps.md): current Chunk runtime status.
 - [notes/supportingSoftware.md](notes/supportingSoftware.md): build, test, calibration, and benchmark support tools.
 - [ChunkProcessing integration](docs/CHUNKPROCESSING.md): required Rust kernels, supported operations and measured results.
+- [Remaining ChunkProcessing work](docs/CHUNKPROCESSING_REMAINING.md): migration priorities, open decisions and acceptance criteria.
 - [notes/dsl-stage-graph-enrichment.md](notes/dsl-stage-graph-enrichment.md): possible future optimizer/DSL graph work.
 
 Those notes are written for programmers, maintainers, and theoretically minded readers.

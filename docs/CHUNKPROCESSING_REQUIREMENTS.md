@@ -1,5 +1,7 @@
 # Requests for the ChunkProcessing development thread
 
+Start with the [migration backlog](CHUNKPROCESSING_REMAINING.md) to distinguish open binding requests from work StackProcessing can do now.
+
 Host update: the required Rust binding replaces all custom computational
 C++ exports. No further upstream work is needed to remove those exports.
 See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating

@@ -1,12 +1,15 @@
 # Can we retire ChunkFunctions.fs?
 
-**The implementation is split; retain the public module.** The split
-reduces [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) from 2,346
-lines at `c4b6ad3b` to 1,262. This is a separation of responsibilities,
-not a deletion of 1,084 lines of numerical code. It changes neither
-the public chunk API nor the Rust bindings. Of the remaining lines, 621
-are the unchanged [FFTW transforms and plan caches](../src/Chunk/ChunkFunctions.fs#L96).
-FFT migration is still on hold.
+See the [migration backlog](CHUNKPROCESSING_REMAINING.md) for priorities across both core projects.
+
+**The public module stays, but 14 low-level entry points have been
+retired.** This is a breaking change for direct callers of those names,
+not for the StackProcessing DSL. See the [migration table](#api-review).
+The split and cleanup reduced [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs)
+from 2,346 lines at `c4b6ad3b` to 1,212 at `d2ed18f1`. Most of the
+implementation moved to internal modules. The 621 lines of
+[FFTW transforms and plan caches](../src/Chunk/ChunkFunctions.fs#L90)
+remain unchanged. FFT migration is still on hold.
 
 ## Current callers
 
@@ -17,13 +20,13 @@ not types, source lines or number of calls.
 
 | Module | Direct production | Production helpers | Local tests/benchmarks only | No local root | Total |
 |---|---:|---:|---:|---:|---:|
-| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 57 | 4 | 16 | 15 | 92 |
+| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 57 | 4 | 16 | 1 | 78 |
 | [ChunkLayoutOps](../src/Chunk/ChunkLayoutOps.fs) | 0 | 13 | 0 | 0 | 13 |
-| [ChunkScalarOps](../src/Chunk/ChunkScalarOps.fs) | 4 | 19 | 0 | 1 | 24 |
+| [ChunkScalarOps](../src/Chunk/ChunkScalarOps.fs) | 4 | 19 | 0 | 0 | 23 |
 | [ChunkHistogram](../src/Chunk/ChunkHistogram.fs) | 1 | 9 | 0 | 0 | 10 |
 | [ChunkReplay](../src/Chunk/ChunkReplay.fs) | 0 | 13 | 0 | 0 | 13 |
-| [ChunkFilters](../src/Chunk/ChunkFilters.fs) | 1 | 3 | 21 | 5 | 30 |
-| **Total** | **63** | **61** | **37** | **21** | **182** |
+| [ChunkFilters](../src/Chunk/ChunkFilters.fs) | 1 | 3 | 21 | 0 | 25 |
+| **Total** | **63** | **61** | **37** | **1** | **162** |
 
 Before the split the totals were 63, 43, 23 and 17 (146). The extra
 bindings mostly reflect forwarding functions. The 63 distinct production
@@ -113,19 +116,24 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
 
 ## API review
 
-The 21 bindings without a local root comprise 15 public names and six
-internal or private helpers. After the sibling check, **14 public names**
-remain candidates for consumer review. Keep all of them for now: local
-absence does not justify breaking downstream callers.
+The 14 retired names below belong to `ChunkCore.ChunkFunctions`.
+Rebuild any external clients that used them. The only binding without
+a local root is now `thresholdToUInt8Chunk`, retained for ChunkProcessing's
+reference fixture and benchmark.
 
-| Public names | Decision |
+| Retired names | Migration |
 |---|---|
-| `thresholdToUInt8Chunk` | Keep: external fixture and benchmark callers confirmed. |
-| `ResampleInterpolation.toNative`, `finiteDiffKernel`, `getMinMax`, `castChunkToUInt8` | Check external clients before retiring. Keep `parse`, `finiteDiffKernel1D`, `minMax`, `castChunk` and the separate DSL names. |
-| `addNormalNoiseChunk`, `addPoissonNoiseChunk`, `addSaltAndPepperNoiseChunk` | Direct single-chunk APIs share the internal `noiseChunk`. Stages use `noiseAt` with a stream seed and offset; calling a direct wrapper per slice is not equivalent. |
-| `convolveNativeUInt8Kernel` | Public forwarder no longer used by the axis wrappers after extraction. Its internal implementation is still needed for fixed-kernel comparisons. |
-| `convolveVectorComponentsNativeXFloat32`, `...YFloat32`, `...ZFloat32` | The three internal counterparts, `convolveVectorComponentsNativeAxisFloat32` and `nativeAxes` support only this group. Keep `FloatAxes` and `convolveVectorComponentsWith` for the vector stage. |
-| `histogramEqualizationDense`, `histogramEqualizationSparse`, `histogramEqualizationLeftEdges` | Aliases, not the live `...Mapper` factories or the stage functions in StackChunk. |
+| `ResampleInterpolation.toNative` | Pass the interpolation case to the resampler. The old integer adapter is no longer needed. |
+| `finiteDiffKernel`, `getMinMax`, `castChunkToUInt8` | Use `finiteDiffKernel1D`, `minMax`, `castChunk<_, uint8>` respectively. |
+| `addNormalNoiseChunk`, `addPoissonNoiseChunk`, `addSaltAndPepperNoiseChunk` | Use the [noise stages](../src/StackProcessing/StackProcessing.fs#L824) or their seeded variants. Run one stage over the stream so sample offsets advance across slices. |
+| `convolveNativeUInt8Kernel` | Use the [convolve stage](../src/StackProcessing/StackProcessing.fs#L762) for the full input stream. The private fixed-window routine remains for byte axis comparisons. |
+| `convolveVectorComponentsNativeXFloat32`, `convolveVectorComponentsNativeYFloat32`, `convolveVectorComponentsNativeZFloat32` | Use `StackChunk.convolveVectorComponentsFloat32NativeParallelCollect` with identity taps on unused axes. The stage owns scheduling and window selection; it is not a direct chunk call. |
+| `histogramEqualizationDense`, `histogramEqualizationSparse`, `histogramEqualizationLeftEdges` | Append `Mapper` to the direct name. Create the mapper once per ordered replay. The same-named StackChunk stages remain. |
+
+Also removed six supporting bindings: `noiseChunk`, the three internal
+vector-axis wrappers, `convolveVectorComponentsNativeAxisFloat32` and
+`nativeAxes`. The stage still uses `FloatAxes` and
+`convolveVectorComponentsWith`.
 
 The 37 local test/benchmark-only bindings comprise 16 directly named
 wrappers and 21 filter helpers. They cover generic and byte axis paths,
@@ -136,16 +144,19 @@ distance, four stencils and two cast conveniences. Preserve the
 
 ## Verification
 
-- Release build: zero warnings or errors. 139/139 StackProcessing tests,
-  62/62 backend tests without lowlevel and the frozen ChunkProcessing
-  UInt16 reference fixture passed. [New tests](../tests/StackProcessing.Tests/BackendTests.fs#L120)
+- Release solution and standalone StackProcessing.Benchmarks builds:
+  zero warnings or errors. All 296 tests across seven projects passed,
+  including 139 StackProcessing tests. Separately, 62/62 backend tests
+  without lowlevel, the frozen ChunkProcessing UInt16 reference fixture
+  and the replay benchmark's output and pool checks passed. [New tests](../tests/StackProcessing.Tests/BackendTests.fs#L120)
   cover thick indexed input, active lengths, rental balance, an invalid
   crop, sparse Int64 interpolation and UInt64 rank cycling.
 - Compared reflected exported types, declared public members, method
   parameter names and generic constraints in Chunk.Core against the
-  pre-split assembly. No differences. This does not test every external
-  binary or F# source caller.
-- Apple M1, .NET 10 Release, tiering off, identical native and managed
+  pre-split assembly. The only differences were the 14 removals above
+  (15 reflected members including the getter for `finiteDiffKernel`).
+  This does not test every external binary or F# source caller.
+- Before API retirement: Apple M1, .NET 10 Release, tiering off, identical native and managed
   ChunkProcessing binaries. The final [typed spans](../benchmarks/ChunkBackend/TypedSpans.fsx)
   and [replay](../benchmarks/ChunkBackend/Replay.fsx) comparisons matched
   managed allocation medians and pool counts across all 16 cases.
@@ -160,8 +171,8 @@ distance, four stencils and two cast conveniences. Preserve the
 
 Type-check the files in [Chunk.Core project order](../src/Chunk/Chunk.Core.fsproj)
 with the matching wrapper and SDK F# Compiler Service. Count module-level
-lets in the six listed files, including aliases and the two nested
-interpolation helpers. Exclude local lets, types, cases and class members.
+lets in the six listed files, including aliases and the nested
+interpolation parser. Exclude local lets, types, cases and class members.
 Trace symbol uses by declaring file and binding. Search production, samples,
 tests and benchmarks for qualified names, aliases, opens and script loads.
 Check sibling sources separately, including the `K` aliases. Assign each

@@ -1,5 +1,7 @@
 # Delegating numerical work to ChunkProcessing
 
+Use the [current migration backlog](CHUNKPROCESSING_REMAINING.md) for priorities rather than the historical migration order below.
+
 ## Retiring computational C++ calls
 
 ChunkProcessing is required for the [migrated operations](CHUNKPROCESSING.md#what-is-wired-up).
@@ -42,8 +44,8 @@ needed for FFTs. Removing Chunk.Core would be a separate architectural change.
    Rust borrows the buffers; it does not manage their lifetime.
 2. [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) now delegates layout,
    scalar operations, histograms, replay and filters to [internal modules](CHUNKFUNCTIONS_AUDIT.md#responsibility-map).
-   Check external callers and public type identities before retiring any
-   [direct APIs](CHUNKFUNCTIONS_AUDIT.md#api-review).
+   See the [migration table](CHUNKFUNCTIONS_AUDIT.md#api-review) for the
+   14 retired direct APIs. The DSL and public type identities are unchanged.
 3. Only then consider moving the remaining host code into StackProcessing.Core.
    Check public type and assembly identity, downstream binaries, project
    references, tests and packaging before retiring the separate project.
