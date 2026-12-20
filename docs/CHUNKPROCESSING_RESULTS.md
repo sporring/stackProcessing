@@ -1,5 +1,109 @@
 # ChunkProcessing experiments
 
+## Fused plane migration (ChunkProcessing 68f9e20)
+
+Host 92a533c0 plus this migration, sibling working tree including its untracked
+handover, scratch Zarr.NET 4375831. macOS arm64, .NET SDK 10.0.203, Release
+Rust and matching wrapper, CMake Release lowlevel (AppleClang 21). No FFT changes.
+
+**Verification.** Against the old host, strict tests exposed six failures:
+unsupported types/support, padded rentals and singleton handling. After migration
+StackProcessing.Tests passed 107/107 bound stack, 110/110 preferred chunk,
+44/44 strict Backend and 107/107 unbound stack. The additional strict managed
+convolution comparison passed. The missing native library and missing wrapper
+each passed in both chunk and require. Removing lowlevel entirely gave 43/44
+strict tests: only the geometry test that explicitly runs a C++ comparator
+failed. This does not establish that the whole application can drop lowlevel.
+The sibling's .NET kernels, axis, median, planes and Gaussian scripts passed
+against the scratch build, including pin cleanup, guard bytes, bad coverage,
+misaligned and overlapping workspace and median total order.
+
+[AxisProbe](../benchmarks/ChunkBackend/AxisProbe.fsx) checked both bindings
+against ordered MathF.FusedMultiplyAdd for orders 1-6, X/Y/Z, 1/3 workers,
+31x17x11, 1x5x2 and 7x1x1: 1,008 plane comparisons, no bit mismatch.
+The largest volume includes 17,391 order-six samples per route per worker
+setting, including the original Y6/Z6 cases. At each worker count ten C++
+X6 samples exceeded 1e-6 + 1e-6 |reference|; max absolute delta 3.8147e-6.
+That threshold is diagnostic. The adopted UInt16 centers are 35087, 25501,
+31816. Byte and signed byte fused half-ties give 1; Int32 16777217 gives
+16777216. Neither split products nor a wide accumulator are substitutes.
+
+**Streaming.** A paused consumer of 65-tap Z or radius-32 median (three
+workers) saw no prefetch during its pause and at most 35 arrivals beyond
+already consumed outputs. After 37 of 4,097 requested slices disposal
+balanced the owners. A separate five-plane case initially held six owners
+at the last write; after the final join the queue now drops all inputs,
+leaving just the published result. Source cancellation, failed partial
+pinning and reusing the stage after failure passed. Cancellation acts between
+synchronous batches, not inside a pinned call. At 65 real inputs the binding
+requests 2,080 descriptor bytes per worker; UInt8 median on 1x1x67 at radius
+32 also needs 65 scratch bytes per worker, not a 65-cubed image.
+
+**Paired measurements.** [Raw final run](../benchmarks/ChunkBackend/results/fused.csv)
+using [run.py](../benchmarks/ChunkBackend/run.py) with `--migration --reverse`.
+Fresh processes, tiering off, alternating launch order, identical seeded
+33x64x131 ZYX images. Float32 5-cubed asymmetric convolution, UInt16 seven-tap
+sigma-one XYZ Gaussian, UInt16 radius-one median. First call and two warm-ups
+recorded separately; median of seven subsequent trials. Memory holds the
+source; TIFF and Zarr include reading and writing (Zarr 64x64x4 blocks).
+The strict route asserts 33, 99 or 33 calls per trial respectively and zero
+fallback. Re-read the last written output or rerun resident verification
+outside timing. Compare every Rust bit with a separate scalar FMA process
+(including typed Gaussian intermediates) or a zero-extended NumPy median.
+C++ convolution and median agreed on these fixtures; the 120 differing
+Gaussian voxels (of 276,672) were all one unit from the fused oracle.
+Hashes agree across storage and worker counts within each route.
+
+Pairs are stack/require. Speedup = stack ms / require ms. RSS is child
+high-water including setup and verification, not just live plane bytes.
+The last column counts legacy deviations from the oracle outside tolerance.
+
+| Scope | Op | Workers | ms | Speedup | Mvox/s | Peak planes | RSS MiB | Rents | Deviations |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| memory | convolve | 1 | 66.68/2.82 | 23.62 | 4.1/98.0 | 36/34 | 68.1/64.7 | 37/33 | 0 |
+| memory | gaussian16 | 1 | 43.58/2.43 | 17.97 | 6.3/114.1 | 41/41 | 68.0/66.8 | 105/99 | 120 |
+| memory | median16 | 1 | 123.73/58.21 | 2.13 | 2.2/4.8 | 35/34 | 61.7/64.7 | 35/33 | 0 |
+| memory | convolve | 3 | 31.64/1.26 | 25.09 | 8.7/219.4 | 38/36 | 68.7/65.0 | 37/33 | 0 |
+| memory | gaussian16 | 3 | 44.65/2.13 | 20.91 | 6.2/129.6 | 45/45 | 68.7/67.2 | 105/99 | 120 |
+| memory | median16 | 3 | 50.87/22.99 | 2.21 | 5.4/12.0 | 37/36 | 63.0/65.1 | 35/33 | 0 |
+| tiff | convolve | 1 | 85.27/20.67 | 4.13 | 3.2/13.4 | 6/6 | 74.6/73.5 | 70/66 | 0 |
+| tiff | gaussian16 | 1 | 68.72/25.87 | 2.66 | 4.0/10.7 | 8/8 | 73.9/72.9 | 138/132 | 120 |
+| tiff | median16 | 1 | 143.46/110.92 | 1.29 | 1.9/2.5 | 4/4 | 72.2/72.6 | 68/66 | 0 |
+| tiff | convolve | 3 | 54.22/22.86 | 2.37 | 5.1/12.1 | 10/10 | 74.7/73.9 | 70/66 | 0 |
+| tiff | gaussian16 | 3 | 70.67/25.12 | 2.81 | 3.9/11.0 | 12/12 | 74.2/73.3 | 138/132 | 120 |
+| tiff | median16 | 3 | 93.80/53.54 | 1.75 | 2.9/5.2 | 8/8 | 72.7/72.9 | 68/66 | 0 |
+| zarr | convolve | 1 | 329.34/264.53 | 1.24 | 0.8/1.0 | 6/6 | 78.4/77.2 | 70/66 | 0 |
+| zarr | gaussian16 | 1 | 273.67/258.22 | 1.06 | 1.0/1.1 | 8/8 | 77.3/74.7 | 138/132 | 120 |
+| zarr | median16 | 1 | 344.27/300.94 | 1.14 | 0.8/0.9 | 4/4 | 75.5/74.6 | 68/66 | 0 |
+| zarr | convolve | 3 | 293.84/275.17 | 1.07 | 0.9/1.0 | 10/10 | 79.0/77.8 | 70/66 | 0 |
+| zarr | gaussian16 | 3 | 269.97/259.83 | 1.04 | 1.0/1.1 | 12/12 | 77.8/76.3 | 138/132 | 120 |
+| zarr | median16 | 3 | 268.45/261.37 | 1.03 | 1.0/1.1 | 8/8 | 75.5/76.1 | 68/66 | 0 |
+
+Every reported chunk rental was returned. One active Float32 plane is
+33,536 bytes (observed input pool capacity 65,536); UInt16 is 16,768
+(capacity 32,768). For example, three-worker TIFF Gaussian peaked at
+201,216 active bytes, about 393,216 in live rental capacity assuming
+the observed bucket, on both routes. This is not a measurement of idle
+pool retention. The CSV separates active peaks and managed allocations.
+The migrated adapter passes original active buffers directly (zero pixel
+staging by design, checked via alias rejection; no I/O copy counter).
+These short supports use inline descriptors, no convolution pixel scratch
+and 54 active bytes of typed median scratch per worker. The scheduler
+still allocates managed window references and descriptors. Resident
+median RSS increased by 2-3 MiB even with fewer rentals.
+
+**Rollout.** Prefer fused fixed and axis kernels, including separable
+Gaussian, in validated macOS arm64 deployments with matching builds.
+Median is promising but validate the new singleton convention on real
+data. Keep strict mode for reproducible runs. The small-volume timings
+include host scheduling changes and are not isolated kernel speedups.
+In particular, Zarr costs dominate and small differences can reverse
+across runs. Repeat on production-sized volumes, compressed storage,
+Windows and Linux, verify packaged assets and mixed-version handling,
+and measure other dtypes and fused compound stages before switching
+the global default. Keep the legacy comparison path and FFTW/TIFF.
+Earlier sections below are historical, not current eligibility rules.
+
 ## Integer XY convolution (ChunkProcessing 0ec7362)
 
 Release, macOS arm64. StackProcessing.Tests passed **107/107** in each
@@ -147,7 +251,7 @@ route below is historical. No zero-sigma optimization was measured.
 ## UInt16 extension, 20 December 2026
 
 [Raw results](../benchmarks/ChunkBackend/results/uint16.csv), using the
-[updated binding and Zarr.NET](CHUNKPROCESSING.md#uint16-extension-20-december-2026).
+[updated binding and Zarr.NET](CHUNKPROCESSING.md).
 Release macOS arm64, one launch per mode, seven steady trials after three
 initial runs. The 33x64x131 ZYX volume is uniform random UInt16 (seed
 20261219), with a tail beyond the Rust 128-sample block. Signed normalized

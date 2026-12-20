@@ -1,10 +1,50 @@
 # Experimental computational backend: integration contract
 
-Baseline: clean StackProcessing `chunkProcessingBackend` at
-`27da9d61b87eb19ef5c9a8c1eab36496ef986897`. The read-only ChunkProcessing
-checkout was clean on main at `639aeebe388c25ec0ba3de93bf9c6280362d7a36`
-(including untracked-file check). Use its working files, not a package or a
-different commit. No qim3d code is needed.
+## Current migration contract (supersedes earlier experiments)
+
+Host baseline 92a533c0, ChunkProcessing working tree at 68f9e20 including
+the untracked handover. This is the numerical standard for the migrated
+routes, not a change to the process default. Historical results below
+describe earlier builds. The legacy and unavailable-library fallback
+paths can produce different answers; use require for reproducibility.
+
+* convolve -> Native.ConvolvePlaneInto; convolveX/Y/Z, finite differences,
+  box and Gaussian passes -> Native.ConvolveAxisPlaneInto. Both accept
+  UInt8, Int8, UInt16, Int16, Int32 and Float32. Use the supplied finite
+  Float32 taps, positive odd extents, unflipped ZYX traversal (X fastest),
+  +0 and one binary32 FMA per in-bounds tap. No renormalization. Convert
+  each sample directly to Float32; 16777217 becomes 16777216. Round integer
+  stores once per pass (nearest even, saturating, NaN to zero). No wide
+  correlation or CPU-dependent contraction probes.
+* Native.PlanGaussianAxis validates all three axes before streaming.
+  Zero exterior, typed X then Y then Z, skip only identity axes, retain
+  original owner for all-disabled, never disable following derivatives.
+  Not the reflected wide Gaussian. Native gradient/Hessian/Laplacian/Sobel
+  use the stack-plane stencil contract, including mixed Float32 stores,
+  component order and trace order. No changes to geometry or reductions.
+* Native.MedianPlaneInto: UInt8/UInt16/Int32/Float32, total float order,
+  count exterior zeros, collapse only singleton logical axes. Explicit
+  algorithm selections remain explicit.
+* One stage invocation per real output plane. For B outputs at z with
+  Z radius r borrow [max(0,z-r), min(D,z+B+r)), in stream coordinates,
+  not source-file indices. Until EOF the received prefix is a sufficient
+  depth because it contains every requested right neighbor. No padding
+  allocations. Bound input by B+2r, output by B. Keep owners through worker
+  join, release expired inputs before publishing and reclaim unpublished
+  outputs and pending input on failure, cancellation or disposal. At EOF
+  drop the entire spent halo before handing the last batch to the writer.
+  Fixed, median and scalar stencil outputs retain their unindexed contract;
+  axis outputs and gradient/Hessian components inherit center metadata.
+* Check AxisInputRange (fixed: Z, kz), MedianRequirementsFor and
+  PlaneWorkspaceBytes against actual support. Per concurrent call: typed
+  median scratch (2r+1)^activeAxes and separate aligned descriptor space
+  above 64 real planes. Check sizes before renting. Pin only during the
+  synchronous call. Preserve active byte lengths, center metadata where
+  the stage carries it and input storage; no image assembly or conversion.
+* Require bitwise agreement with independent MathF.FusedMultiplyAdd for
+  fixed/axis and exact integer witnesses; retain 1e-6 + 1e-6 |reference|
+  as a C++ diagnostic only. Test across boundaries, workers, long supports,
+  faults and pool reuse. Measure matched TIFF and Zarr pipelines separately.
 
 See the [host migration handover](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls),
 [measurements and decisions](CHUNKPROCESSING_RESULTS.md) and
@@ -53,19 +93,8 @@ norms on the host in preferred mode; reject in strict mode when encountered.
   the Float32 tolerance below. Check shared components, non-symmetric rows,
   active tails, dispatch counts, exceptions and balanced references.
 
-## Axis, pointwise and reduction extension (78d0449 working tree)
+## Pointwise and reduction extension
 
-Require the matching private wrapper and library including Axis, Pointwise
-and Reductions. Preserve stage names, metadata, ordering and release paths.
-
-- Use Native.ConvolveAxisPlaneInto(depth,h,w,z,planes,axis,taps,dst)
-  on macOS arm64 for verified Float32 and UInt16 axis stages (including
-  derivatives), odd finite taps through 63. Keep local padded Z windows;
-  X/Y see one plane. Check the C++ rounding witnesses if liblowlevel is
-  installed; otherwise rely on the previously verified target profile.
-  Keep the faster fixed-plane Float32 Gaussian route for Z <= 11; use
-  dedicated axes for longer Z and UInt16. Retain the original path for
-  unsupported profiles. No change to fixed 3D convolution.
 - Use Native.ThresholdInto for byte as for UInt16; use ArithmeticInto,
   UnaryInto, ShiftScaleInto, RangeInto, CompareInto and CastInto on
   compatible active spans. No extra image or conversion pass. Preserve
@@ -78,10 +107,8 @@ and Reductions. Preserve stage names, metadata, ordering and release paths.
   Float32 criterion for projections and derivatives. Count each call.
   Do not replace in-place histogram accumulation with per-slice work arrays.
 
-## Gaussian planning and median (89ccc84)
+## Gaussian planning and median
 
-Starting from StackProcessing b7886c24, use the matching wrapper and native
-library. Keep the unbound build and original backend independent of Rust.
 
 - Pass each original sigma and optional **width** to
   `Native.PlanGaussianAxis(double, uint?)` at stage construction. Use
@@ -94,20 +121,10 @@ library. Keep the unbound build and original backend independent of Rust.
   planning queries. Keep XYZ order for active axes and use dedicated
   UInt16 passes, never the resident XYZ routine: [46155,32012,29087] at
   sigma 1, width 3 must give center 35087 after X, not 35086.
-- For medianUInt8, medianUInt16, medianInt32 and medianFloat32 use
-  `Native.MedianRequirements` once for a padded local window and
-  `Native.MedianPlaneInto` once per output. Retain the host's queue,
-  zero exterior, batch scheduling, metadata and pooled plane ownership.
-  Borrow (2r+1) independently allocated planes, center r; rent one
-  (2r+1)^3 typed scratch span per concurrent call, returned on failure too.
-  Radius 0-31; unsupported radii fall back or fail in strict mode. Require
-  exact numeric equality to sorted cubes for integer and finite Float32
-  samples. Rust uses total ordering for NaNs, unlike the C++ comparator;
-  use stack for unverified Float32 inputs. No image scan to check eligibility.
-
-The median description above records the integration at `89ccc84`.
-Tracking logical singleton dimensions with the newer binding is a
-[deferred StackProcessing task](CHUNKPROCESSING_DELEGATION.md#deferred-median-follow-up).
+- For median use shape-aware support, not a local padded cube. See
+  [singleton policy](CHUNKPROCESSING_DELEGATION.md#median-follow-up).
+  Float32 Rust total order distinguishes signed zeros and NaN encodings;
+  do not infer a C++ NaN policy.
 
 ## Scalar binding update (34aff6c)
 
@@ -131,32 +148,10 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   profile. Keep the existing streamed paths; do not pack a volume, treat
   internal seams as exterior or infer new plane support from dense overloads.
 
-## Integer convolution on a single plane (a782057)
+## Fused planes and accumulating histograms
 
-Use the dense `Native.CorrelateInto` overload only where no packing or
-precision change is needed. A single streamed XY slice is already a dense
-volume of depth one. Keep the existing centered, unflipped Float32 taps
-and zero exterior. Use active spans and one pooled result per call.
-
-- Fixed XY: UInt8, Int8, Int16. Axis passes: UInt8 and Int8 X/Y and
-  one-tap Z. There is no Int16 axis reference. Preserve center metadata
-  for axis calls only. Do not change the existing UInt16/Float32 routes.
-- At construction find a common power-of-two denominator S (up to 2^24)
-  making every tap times S integral. Require
-  `maxAbsPixel * sum(abs(tap * S)) <= 2^24`. Every product and partial
-  sum, including clipped support, is then exactly representable in Float32
-  and Float64. Both implementations saturate and round ties to even.
-  Keep the checked taps immutable for the lifetime of the stage.
-- Otherwise fall back or reject before enumeration. For example, Float32
-  rounds 5 times 0.1f to exactly 0.5, while Float64 retains the excess.
-  Never use the dense call to read across independently allocated slices
-  or for Int32 samples, which may lose precision before multiplication.
-
-## Fused planes and accumulating histograms (a782057)
-
-- After any scheduled Gaussian passes, borrow the same three Float32 XY
-  chunks, including the host's exterior zero padding. Pass local shape
-  `(3,height,width)`, Z=1 to `Native.GradientPlaneInto` (X,Y,Z),
+- After any scheduled Gaussian passes borrow the clipped radius-one
+  Float32 interval. Use `Native.GradientPlaneInto` (X,Y,Z),
   `HessianPlaneInto` (XX,XY,XZ,YY,YZ,ZZ) or `LaplacianPlaneInto` (trace).
   `SobelMagnitudePlaneInto` takes the unsmoothed window. One synchronous
   call per output position; rent only 3, 6, 1 or 1 final planes respectively.
@@ -201,55 +196,9 @@ and zero exterior. Use active spans and one pooled result per call.
   storage. Check nonzero foreground, negative inside, exact NaN mask at
   distance >= r, finite tolerance as above, short slabs and uneven tails.
 
-## Operation contracts (before implementation)
+## Other operations
 
-1. `threshold (level:double) : Stage<Chunk<'T>,Chunk<byte>>` in StackProcessing
-   calls ChunkFunctions.threshold in StackChunk, then
-   ChunkCore.ChunkFunctions.thresholdToUInt8Chunk. For UInt16 only replace the
-   stage's computational helper with
-   `Native.ThresholdInto(ReadOnlySpan<ushort>, ushort, Span<byte>)`.
-   Use the same UInt16 conversion of clamp(ceil(level),0,65535), including
-   high levels selecting 65535. Require byte-exact inclusive 0/1. Dense WHD,
-   X fastest, no halo, 2N input + N output active bytes. One call per chunk.
-   Keep withSameIndex (Index and SourceDepth) and decRef in the mapper.
-   Same-type thresholdNative, thresholdRange and raw reference kernel stay
-   independent. Expect memory-bandwidth limits on large chunks.
-2. `convolve (kernel:float32[,,]) : Stage<Chunk<'T>,Chunk<'T>>` calls
-   convolveFixedKernelNativeParallel, chunkConvolveFixedKernelNativeStage,
-   convolveNativeFixedKernelSlices and sp_convolve_float32_slices. Substitute
-   `Native.ConvolvePlaneInto(ulong depth,height,width,z, ReadOnlySpan<Plane>,
-   ulong kz,ky,kx, ReadOnlySpan<float> taps, Span<float> dst)` for Float32.
-   Positive odd dimensions, kz <= 11, finite weights. Same flattenKernelForNative
-   (kernel[x,y,z], X fastest), cross-correlation, no reversal or renormalization.
-   For this opt-in experiment the caller supplies finite samples and finite sums
-   as specified by v1. Don't scan or stage pixels to infer eligibility.
-   Pass each independently rented full XY plane as Plane(localZ,Bytes,ByteLength)
-   in the already zero-padded local domain, depth=kz, center=kz/2. XY clipping
-   is native. Never infer physical borders from the source file index.
-   Borrow exactly kz planes, allocate one disjoint WH Float32 output, no
-   extra pixel scratch. Preserve current native output metadata (new slice,
-   Index and SourceDepth unset). At B concurrent stride-one windows budget
-   up to kz+B-1 inputs including padding and B outputs, plus descriptors and
-   shared weights. A partial non-emitting cleanup window never calls native.
-   C++ accepts outputCount > 1 but the current stride is 1, so both backends
-   make D calls, not ceil(D/B). Expect better row throughput, especially
-   for wider planes. Measure pin overhead separately before proposing batching.
-3. UInt16 `convolve`: same path/halo with 2-byte samples and
-   sp_convolve_uint16_slices. No compatible binding. Retain C++; no casting
-   through a Float32 image. See [requirements](CHUNKPROCESSING_REQUIREMENTS.md).
-4. `gaussianFilter sigma windowSize` and `gaussianFilterXYZ` use
-   gaussianFilterNativeParallelCollectXYZ, gaussianKernel and three
-   convolveNativeAxisParallelCollect stages. Keep X then Y then Z, Float32
-   normalization of rounded exponential weights, odd explicit support or
-   ceil(2 sigma + 1) rounded up to odd. Evaluate Float32 via the same plane
-   call with XYZ sizes (kx,1,1), (1,ky,1), (1,1,kz), no kernel expansion or
-   repeated XY work. Keep each typed intermediate, zero exterior each pass,
-   single-slice X/Y and rolling Z. Dispatch all three or none. Do not change
-   unrelated axis operators. Require evidence before recommending adoption.
-   UInt16 needs nearest-even saturation at every pass. The complete Rust
-   Gaussian plan has no .NET entry and applying it independently per slice
-   repeats XY work and adds a workspace ring per worker.
-5. `binaryErode radius` / `binaryDilate radius` use zonohedralBestLines,
+- `binaryErode radius` / `binaryDilate radius` use zonohedralBestLines,
    chunkZonohedralLineStage and erodeLineChunkSlice/dilateLineChunkSlice.
    The binding now exists at ChunkProcessing `6b3bec8`; keep the existing
    SIMD code until the same-scheduler comparison is complete. Preserve
@@ -262,11 +211,9 @@ and zero exterior. Use active spans and one pooled result per call.
 Use an independent voxel oracle, seams, fractional signed weights, singleton
 axes, non-cubic images, kernels wider than input, partial final batches and
 worker counts 1,2,3,4,6,8. Require exact integers and exactly representable
-small examples. For general finite normalized Float32 fixtures use
-`abs(actual-reference) <= 1e-6 + 1e-6*abs(reference)`, matching the upstream
-convolution and Gaussian specifications for Float32 accumulation and possible
-fused multiply-add differences. Reject nonfinite results. This is not a bound
-for arbitrary ill-conditioned inputs.
+small examples. For migrated plane kernels require exact FMA results
+for finite Float32 with representable partials. Do not apply C++ tolerance
+to the new contract or require equality to a differently rounded backend.
 
 Assert original storage, inactive tails, balanced ownership on completion,
 early disposal and failure, output lengths and complete values. Keep overlap
@@ -278,40 +225,6 @@ equate allocation with RSS. Only address/descriptor traffic is allowed at
 interop. Recheck TIFF and Zarr separately from resident stages. Keep timings
 out of routine tests.
 
-## UInt16 extension, 20 December 2026
-
-Starting StackProcessing 597b5a66, ChunkProcessing 75ed471 (including
-the working tree with its untracked Zarr optimization note), Zarr.NET
-4375831. This supersedes the original missing-binding note in item 3.
-Rebuild **both** wrapper and Rust library: older ABI v1 pairs lack
-`cp_v1_convolve_u16`. The current `Native.ConvolvePlaneInto` overload
-takes the same arguments as Float32 except for a `Span<ushort>` destination.
-
-Use the existing fixed and axis stage paths for UInt16 with the same
-odd finite taps, depth limit, order, halo, physical borders and metadata.
-ZYX tap order, fused Float32 multiply-add, then saturating nearest-even
-conversion to UInt16 (NaN maps to zero). Gaussian uses exactly the original
-normalized taps and writes a pooled UInt16 plane **after each axis**.
-No Float32 image, extra halo storage or full-volume scratch. The Rust kernel
-uses at most 128 Float32 partial sums on the stack per worker.
-
-Before dispatch, check the installed C++ arithmetic once per process using
-the ChunkProcessing contraction witness: [1,7,10] with taps [-0.5,1/7,0]
-must give center 1 (separate rounding yields 0). Check fixed and each axis.
-An incompatible build keeps the original implementation or rejects strict
-selection. Require exact whole-volume comparison with C++ including signed
-fractional kernels, half ties, row tails, short windows and singleton axes.
-Check X, XY and XYZ separately and count all three native calls per slice.
-
-**Historical fixed-plane limitation:** a 7-tap
-Gaussian differed by one despite matching the three-tap probe. The local
-optimized C++ X pass uses separately rounded vector products and a fused
-tail. Y can do so on a one-column image. Fixed 3D and Z did not exhibit
-this difference. The dedicated axis binding now models this rounding.
-Select it for all three UInt16 passes together or keep the whole stage
-on the original backend (reject in strict mode). Never change taps,
-tolerate a one-unit discrepancy or round only the final volume.
-
 ## What is wired up
 
 The public DSL has no new parameters. Set the environment variable **before**
@@ -322,12 +235,10 @@ the binding, `chunk` and `require` dispatch:
 |---|---|---|
 | threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64 to byte | One per input |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
-| convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
-| convolve | UInt8, Int8 or Int16, depth-one kernels passing the [exactness check](#integer-convolution-on-a-single-plane-a782057) | One per output |
-| convolveX/Y, finiteDiffX/Y, one-tap convolveZ | UInt8 or Int8, same exactness check | One per output per axis |
-| gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | One per active axis per output, zero for identity |
-| medianUInt8, medianUInt16, medianInt32, medianFloat32 | Radius 0-31, finite Float32 | One per output |
-| Axis convolution and finite differences | Verified Float32 and UInt16 axes, odd finite kernels up to 63 taps | One per output per axis |
+| convolve | Six plane types above, finite odd kernels | One per output |
+| convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
+| gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
+| medianUInt8, medianUInt16, medianInt32, medianFloat32 | Nonnegative radius with feasible clipped input and scratch | One per output |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 on macOS arm64 | One per emitted plane, including repeated end pairs |
@@ -342,8 +253,8 @@ the binding, `chunk` and `require` dispatch:
 
 The Gaussian route uses Rust planning and separate convolution calls, not
 the resident XYZ kernel.
-Keep `stack` for nonfinite samples or potentially overflowing sums. The
-Float32 v1 precondition is not checked pixel by pixel. The selector applies
+Float32 convolution assumes finite samples and representable partials;
+the host does not scan images for eligibility. Median has its own total order. The selector applies
 to the listed stage entry points and callers that compose them, not every
 operation in the library. The DSL's direct Euler function selects on
 invocation. The underlying Chunk.Core reference kernels and e.g. binary
@@ -359,7 +270,7 @@ failed invocation is a runtime error, never a reason to run the old kernel
 on a possibly modified destination. Counters are process-wide; compare
 snapshots only in isolated tests/benchmarks.
 
-### Ownership correction
+### Ownership correction (legacy padded windows)
 
 Before integration, taking just the first output left five live rentals;
 an interrupted input left four. Stress also exposed a race: a worker
@@ -409,6 +320,7 @@ STACKPROCESSING_BACKEND=stack dotnet "$tests/StackProcessing.Tests.dll" --sequen
 STACKPROCESSING_BACKEND=chunk dotnet "$tests/StackProcessing.Tests.dll" --sequenced
 STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-list Backend
 STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-case "matches managed float32 convolution"
+.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/migration.csv" --migration
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/paired.csv"
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/reverse.csv" --reverse
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/uint16.csv" --uint16

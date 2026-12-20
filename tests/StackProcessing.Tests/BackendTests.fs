@@ -27,6 +27,7 @@ let private input w h d =
 let private kernel = Array3D.create 1 1 3 1.0f
 
 let private required = Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "require"
+let private preferred = required || Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk"
 let private missing = Environment.GetEnvironmentVariable("SP_TEST_MISSING") = "1"
 
 let private checkCalls before expected =
@@ -106,7 +107,7 @@ let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes 
             for i = 0 to d-1 do
                 Expect.equal sources[i].RefCount.Value 1 "Only test owner retained"
                 Expect.sequenceEqual sources[i].Bytes saved[i] "Source and inactive bytes"
-            Expect.equal ((Chunk.stats()).Created-rentals) (int64 ((1+passes)*d+kz-1)) "No staging planes"
+            Expect.equal ((Chunk.stats()).Created-rentals) (int64 ((1+passes)*d + (if preferred then 0 else kz-1))) "No staging planes"
             checkCalls before (int64 (passes*d))
         finally Array.iter Chunk.decRef sources)
 
@@ -398,7 +399,7 @@ let suite =
                         let k = Array3D.init kx ky kz (fun i j l -> float32 ((i+2*j+5*l)%9-4) / float32 (4*kx*ky*kz))
                         let rentals = (Chunk.stats()).Created
                         compareVolume (StackConvolve.convolveFixedKernelNativeFloat32Parallel k workers) w h d false (reference k)
-                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2*d+kz-1)) "No staging chunks"
+                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2*d + (if preferred then 0 else kz-1))) "No staging chunks"
                         calls <- calls + int64 d
                 checkCalls before calls)
 
@@ -471,9 +472,12 @@ let suite =
                             try
                                 Expect.equal (c.Size,c.ByteLength) (sources[z].Size,sources[z].ByteLength) "Active plane"
                                 for i = 0 to w*h-1 do
-                                    let cube = [| for dz in -radius..radius do
-                                                      for dy in -radius..radius do
-                                                          for dx in -radius..radius do
+                                    let range n =
+                                        let r = if preferred && n=1 then 0 else radius
+                                        [-r..r]
+                                    let cube = [| for dz in range d do
+                                                      for dy in range h do
+                                                          for dx in range w do
                                                               yield value (i%w+dx) (i/w+dy) (z+dz) |]
                                     Array.sortInPlace cube
                                     Expect.equal ((Chunk.span c)[i]) cube[cube.Length/2] $"z={z} i={i}"
@@ -490,6 +494,85 @@ let suite =
             check (medianFloat32 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
             check (StackMedian.medianNativeNthElementUInt16 2) uint16 2 1 1 1
             check (StackMedian.medianNativeNthElementUInt8 0) byte 0 3 1 2
+
+            if preferred then
+                check (medianUInt8 1) byte 1 5 3 1
+                check (medianUInt8 32) byte 32 1 1 67
+
+        if preferred && not missing then
+            testCase "integer convolution fused witnesses and signed saturation" <| fun _ ->
+                let check (values:'T[]) (taps:float32[]) expected =
+                    balanced (fun () ->
+                        let before = (KernelBackend.snapshot()).Calls
+                        let k = Array3D.init taps.Length 1 1 (fun i _ _ -> taps[i])
+                        for stage in [convolve k; convolveX taps] do
+                            let src = Chunk.create<'T> (uint64 values.Length,1UL,1UL)
+                            values.AsSpan().CopyTo(Chunk.span src)
+                            AsyncSeq.singleton src |> apply stage |> AsyncSeq.iter (fun c ->
+                                try Expect.sequenceEqual ((Chunk.span c).ToArray()) expected "Fused output"
+                                finally Chunk.decRef c) |> Async.RunSynchronously
+                        checkCalls before 2L)
+                let taps = [|-0.5f;1.f/7.f;0.f;0.f;0.f|]
+                check [|1uy;7uy;0uy;0uy;0uy|] taps [|0uy;0uy;1uy;0uy;0uy|]
+                check [|1y;7y;0y;0y;0y|] taps [|0y;0y;1y;-4y;0y|]
+                check [|5uy|] [|0.1f|] [|0uy|]
+                check [|16777217;-16777217;Int32.MaxValue|] [|1.f|] [|16777216;-16777216;Int32.MaxValue|]
+                check [|Int16.MinValue;Int16.MaxValue;3s|] [|-2.f|] [|Int16.MaxValue;Int16.MinValue;-6s|]
+
+            testCase "formerly gated Z, Gaussian and integer kernels dispatch without padding" <| fun _ ->
+                let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (data:'T[]) expected passes =
+                    balanced (fun () ->
+                        let before = (KernelBackend.snapshot()).Calls
+                        let rentals = (Chunk.stats()).Created
+                        let mutable z = 0
+                        data |> AsyncSeq.ofSeq |> AsyncSeq.map (fun v ->
+                            let c = Chunk.create<'T> (1UL,1UL,1UL)
+                            (Chunk.span c)[0] <- v
+                            c)
+                        |> apply stage |> AsyncSeq.iter (fun c ->
+                            try
+                                Expect.equal ((Chunk.span c)[0]) (Array.get expected z) "Typed Z output"
+                                z <- z+1
+                            finally Chunk.decRef c)
+                        |> Async.RunSynchronously
+                        Expect.equal z data.Length "Depth"
+                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 ((1+passes)*z)) "Clipped rentals"
+                        checkCalls before (int64 (passes*z)))
+                check (convolve<byte> kernel) [|4uy;3uy;1uy|] [|7uy;8uy;4uy|] 1
+                check (convolve<int16> kernel) [|-4s;3s;1s|] [|-1s;0s;4s|] 1
+                check (convolveZ<sbyte> [|1.f;0.f;-1.f|]) [|5y;7y;3y|] [|-7y;2y;7y|] 1
+                check (convolveX<byte> [|1.f;0.1f;-1.f|]) [|5uy|] [|0uy|] 1
+                check (convolve<uint16> (Array3D.create 1 1 13 1.f)) [|1us;2us|] [|3us;3us|] 1
+                check (convolve<float32> (Array3D.create 1 1 13 1.f)) [|1.f;2.f|] [|3.f;3.f|] 1
+                let gaussianPoint sigma radius v =
+                    let center = (StackConvolve.gaussianKernel sigma radius)[radius]
+                    let pass x = MathF.Round(MathF.FusedMultiplyAdd(x,center,0.f))
+                    v |> pass |> pass |> pass
+                check (gaussianFilter<uint16> 1. (Some 65u)) [|65001us|] [|uint16 (gaussianPoint 1. 32 65001.f)|] 3
+                check (gaussianFilter<byte> 1. None) [|255uy|] [|byte (gaussianPoint 1. 1 255.f)|] 3
+
+            testCase "long clipped support shares borrowed planes across workers" <| fun _ ->
+                balanced (fun () ->
+                    let taps = Array.init 65 (fun i -> float32 (i-27)/7.f)
+                    let k = Array3D.init 1 1 65 (fun _ _ i -> taps[i])
+                    for workers in [1;3] do
+                        for stage in [StackConvolve.convolveFixedKernelNativeParallel<float32> k workers
+                                      StackConvolve.convolveNativeZParallelCollect<float32> taps workers] do
+                            let before = (KernelBackend.snapshot()).Calls
+                            let rentals = (Chunk.stats()).Created
+                            let mutable z = 0
+                            input 1 1 68 |> apply stage |> AsyncSeq.iter (fun c ->
+                                try
+                                    let mutable expected = 0.f
+                                    for j = max 0 (z-32) to min 67 (z+32) do
+                                        expected <- MathF.FusedMultiplyAdd(float32 (j+1),taps[j-z+32],expected)
+                                    Expect.equal (BitConverter.SingleToInt32Bits ((Chunk.span c)[0]))
+                                        (BitConverter.SingleToInt32Bits expected) "FMA order"
+                                    z <- z+1
+                                finally Chunk.decRef c) |> Async.RunSynchronously
+                            Expect.equal z 68 "Partial final batch"
+                            Expect.equal ((Chunk.stats()).Created-rentals) 136L "No padded planes"
+                            checkCalls before 68L)
 
         testCase "integer convolution on XY planes preserves exact taps, clipping and saturation" <| fun _ ->
             let check (values:'T[]) lo hi =
@@ -587,7 +670,7 @@ let suite =
             check (gaussianFilter 1. None) 3
                 [|5;8;7;5;7;9;8;5;8;11;11;8;9;12;11;9;5;7;8;7;6;7;8;8|]
 
-        testCase "UInt16 wide Gaussian preserves the C++ axis rounding profile" <| fun _ ->
+        testCase "UInt16 wide Gaussian distinguishes fused and historical C++ axis rounding" <| fun _ ->
             let make w h =
                 gaussianFilterXYZ<uint16> 1. (Some (uint w)) 1. (Some (uint h)) 1. (Some 1u)
             balanced (fun () ->
@@ -600,7 +683,7 @@ let suite =
                     let baseline =
                         if w=7 then ChunkCore.ChunkFunctions.convolveNativeX<uint16> taps
                         else ChunkCore.ChunkFunctions.convolveNativeY<uint16> taps
-                    let expected =
+                    let historical () =
                         let c = Chunk.create<uint16> (uint64 w,uint64 h,1UL)
                         data.AsSpan().CopyTo(Chunk.span c)
                         try
@@ -608,7 +691,13 @@ let suite =
                             try (Chunk.span output).ToArray()
                             finally Chunk.decRef output
                         finally Chunk.decRef c
-                    checkUInt16 (make w h) w h 1 3 1 data expected)
+                    let fused = Array.init data.Length (fun x ->
+                        let mutable sum = 0.f
+                        for j = max 0 (x-3) to min 6 (x+3) do
+                            sum <- MathF.FusedMultiplyAdd(float32 data[j],taps[j-x+3],sum)
+                        uint16 (MathF.Round sum))
+                    Expect.equal fused[3] (if w=7 then 25501us else 31816us) "Reviewed center"
+                    checkUInt16 (make w h) w h 1 3 1 data (if preferred then fused else historical ()))
 
         testCase "axis kernels include long Z support and sixth derivatives" <| fun _ ->
             balanced (fun () ->
@@ -691,7 +780,7 @@ let suite =
                         Expect.equal z d "Final partial batch"
                         checkCalls before (int64 d)
                         if required then
-                            Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2+d*(1+expected.Length))) "Only inputs, padding and results"
+                            Expect.equal ((Chunk.stats()).Created-rentals) (int64 (d*(1+expected.Length))) "Only inputs and results"
                     check (gradientVector 0. 1u) [|dx value; dy value; dz value|]
                     check (hessianUpper 0. 1) [|xx; dy (dx value); dz (dx value); yy; dz (dy value); zz|])
 
@@ -776,29 +865,14 @@ let suite =
             let reject f =
                 if required then Expect.throwsT<NotSupportedException> f "Strict rejection"
                 else f ()
-            reject (fun () ->
-                // Float32 produces a tie here; wide correlation would return 1.
-                let stage = convolve<byte> (Array3D.create 1 1 1 0.1f)
-                let c = Chunk.create<byte> (1UL,1UL,1UL)
-                (Chunk.span c)[0] <- 5uy
-                AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun o ->
-                    try Expect.equal o.Bytes[0] 0uy "Float32 tie"
-                    finally Chunk.decRef o) |> Async.RunSynchronously)
-            reject (fun () -> convolve<byte> kernel |> ignore)
-            reject (fun () -> convolve<int32> (Array3D.create 1 1 1 1.f) |> ignore)
-            reject (fun () -> convolveZ<sbyte> [|1.f;0.f;-1.f|] |> ignore)
-            reject (fun () -> convolveX<byte> [|1.f;0.1f;-1.f|] |> ignore)
-            reject (fun () -> convolve<uint16> (Array3D.create 1 1 13 1.f) |> ignore)
-            reject (fun () -> convolve<float32> (Array3D.create 1 1 13 1.f) |> ignore)
+            reject (fun () -> convolve<uint32> kernel |> ignore)
+            reject (fun () -> convolveZ<double> [|1.f|] |> ignore)
+
             reject (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
-            reject (fun () -> gaussianFilter<uint16> 1. (Some 65u) |> ignore)
-            reject (fun () -> convolve<int16> kernel |> ignore)
-            reject (fun () -> gaussianFilter<byte> 1. None |> ignore)
-            reject (fun () -> medianUInt8 32 |> ignore)
             reject (fun () -> binaryDilate 3u |> ignore)
             reject (fun () -> binaryErode 3u |> ignore)
             if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk" then
-                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 14L "Explicit fallback"
+                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 5L "Explicit fallback"
 
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
@@ -887,8 +961,8 @@ let suite =
                     let data = Chunk.create<byte> (1UL,1UL,1UL)
                     try
                         let planes = [|src; src; {src with ByteLength = 8}|]
-                        Expect.throws (fun () -> KernelBackend.vectorStencil KernelBackend.Hessian planes |> ignore) "Short last plane"
-                        Expect.throws (fun () -> KernelBackend.scalarStencil KernelBackend.Laplacian planes |> ignore) "Short last plane"
+                        Expect.throws (fun () -> KernelBackend.vectorStencilAt KernelBackend.Hessian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
+                        Expect.throws (fun () -> KernelBackend.scalarStencilAt KernelBackend.Laplacian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
                         data.Bytes[0] <- 5uy
                         let counts = Array.zeroCreate<uint64> 256
                         counts[5] <- UInt64.MaxValue
@@ -954,6 +1028,53 @@ let suite =
                         |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
                     Expect.throws run "Native rejected truncated plane"
                     Expect.isGreaterThan (KernelBackend.snapshot()).Errors before.Errors "Errors must not trigger fallback")
+
+        if required && not missing then
+            testCase "slow consumer bounds long halo and disposal returns worker rentals" <| fun _ ->
+                for stage in [StackConvolve.convolveNativeZParallelCollect<float32> (Array.create 65 1.f) 3
+                              StackMedian.medianNativeNthElementFloat32ParallelCollect 32 3] do
+                    balanced (fun () ->
+                        let mutable read = 0
+                        let mutable written = 0
+                        let start = (Chunk.stats()).Live
+                        input 1 1 4097 |> AsyncSeq.map (fun c -> read <- read+1; c)
+                        |> apply stage |> AsyncSeq.take 37
+                        |> AsyncSeq.iter (fun c ->
+                            try
+                                let arrived = read
+                                if written % 3 = 0 then System.Threading.Thread.Sleep 1
+                                Expect.equal read arrived "No prefetch while writer holds output"
+                                Expect.isLessThanOrEqual read (written+35) "Only radius and one batch ahead"
+                                Expect.isLessThanOrEqual ((Chunk.stats()).Live-start) 70L "Inputs plus output batch"
+                                written <- written+1
+                            finally Chunk.decRef c)
+                        |> Async.RunSynchronously
+                        Expect.equal written 37 "Disposed during a batch")
+
+            testCase "last consumer holds no spent halo even with support wider than depth" <| fun _ ->
+                balanced (fun () ->
+                    let start = (Chunk.stats()).Live
+                    let mutable seen = 0
+                    input 3 2 5
+                    |> apply (StackConvolve.convolveNativeZParallelCollect<float32> (Array.create 65 1.f) 3)
+                    |> AsyncSeq.iter (fun c ->
+                        try
+                            seen <- seen+1
+                            if seen=5 then Expect.equal ((Chunk.stats()).Live-start) 1L "Only the published result"
+                        finally Chunk.decRef c)
+                    |> Async.RunSynchronously
+                    Expect.equal seen 5 "Complete stream")
+
+            testCase "long window pin failure releases workspace and partial results" <| fun _ ->
+                balanced (fun () ->
+                    let stage = StackConvolve.convolveNativeZParallelCollect<float32> (Array.create 65 1.f) 3
+                    let before = KernelBackend.snapshot()
+                    Expect.throws (fun () ->
+                        input 1 1 70
+                        |> AsyncSeq.mapi (fun i c -> if i=64L then {c with ByteLength=3} else c)
+                        |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously) "Bad plane"
+                    Expect.isGreaterThan (KernelBackend.snapshot()).Errors before.Errors "Error recorded"
+                    input 1 1 70 |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously)
 
         testCase "dispose after first output releases overlap and unpublished results" <| fun _ ->
             balanced (fun () ->

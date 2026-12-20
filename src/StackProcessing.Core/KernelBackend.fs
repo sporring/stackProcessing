@@ -40,7 +40,7 @@ let private available () =
     | :? IO.FileNotFoundException | :? IO.FileLoadException | :? BadImageFormatException -> false
 
 // Resolve at construction, before taking ownership of any stream elements.
-let private selectChecked operation supported compatible =
+let select operation supported =
     match Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") with
     | null | "" | "stack" -> false
     | ("chunk" | "require") as mode ->
@@ -56,16 +56,9 @@ let private selectChecked operation supported compatible =
             if mode = "require" then raise (PlatformNotSupportedException reason)
             eprintfn "%s Using StackProcessing." reason
             false
-        elif not (compatible ()) then
-            Interlocked.Increment(&unsupported) |> ignore
-            let reason = $"Incompatible multiply-add rounding for {operation}."
-            if mode = "require" then raise (NotSupportedException reason)
-            eprintfn "%s Using StackProcessing." reason
-            false
         else true
     | value -> invalidArg "STACKPROCESSING_BACKEND" $"Expected stack, chunk or require, got '{value}'."
 
-let select operation supported = selectChecked operation supported (fun () -> true)
 
 // Parameterless DSL stages are shared module values. Only resolve the
 // backend when building their pipe, never while initializing the module.
@@ -77,17 +70,14 @@ let chooseMap (original: Stage<'T,'U>) (candidate: Stage<'T,'U>) =
 let nonempty name length =
     if length > 0 then true else select $"{name} empty input" false
 
-let selectConvolution<'T> operation supported (uint16Compatible:Lazy<bool>) =
-    selectChecked operation
-        (supported && (typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16>))
-        (fun () -> typeof<'T> <> typeof<uint16> || uint16Compatible.Value)
-
-let selectAxis<'T> operation supported (compatible:Lazy<bool>) =
-    selectChecked operation
-        (supported && (typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16>))
-        (fun () -> compatible.Value)
+let selectConvolution<'T> operation (weights:float32[]) =
+    let t = typeof<'T>
+    let supported = t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> ||
+                    t = typeof<int16> || t = typeof<int32> || t = typeof<float32>
+    select operation (supported && Array.forall Single.IsFinite weights)
 
 #if CHUNKPROCESSING
+
 let private samples<'T when 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
     (bytes:byte[]) length =
     MemoryMarshal.Cast<byte,'T>(ReadOnlySpan<byte>(bytes,0,length))
@@ -125,32 +115,88 @@ let thresholdInto<'T when 'T:equality> (level:double) : Chunk<'T> -> Chunk<byte>
     invalidOp "No ChunkProcessing binding."
 #endif
 
+type Direction = AlongX | AlongY | AlongZ
+type private Filter = Fixed of int * int * int | Pass of Direction
+
+// The binding uses a 24-byte descriptor plus an 8-byte pin above 64 inputs.
+let descriptorBudget count = if count <= 64UL then 0UL else 32UL * count
+
 #if CHUNKPROCESSING
-let private localPlanes (items:Chunk<'T>[]) =
-    // The host window already includes physical zero planes. Rebase locally;
-    // source indices may be sparse, absent or relative to a different stream.
+let private planes region (items:Chunk<'T>[]) =
+    let w,h,d = items[0].Size
+    if w=0UL || h=0UL || d<>1UL then invalidArg "items" "Expected nonempty XY slices."
     Array.init items.Length (fun i ->
         let c = items[i]
-        Plane(uint64 i, c.Bytes, c.ByteLength))
+        if c.Size <> items[0].Size then invalidArg "items" "Inconsistent XY sizes."
+        Plane(region.First + uint64 i, c.Bytes, c.ByteLength))
+
+let private checkRange region length first count =
+    if region.First <> first || length <> count then invalidArg "items" "Incomplete plane coverage."
+
+let inline private withWorkspace count run =
+    let size = Native.PlaneWorkspaceBytes count
+    if size = 0 then run Array.empty<byte> 0
+    else
+        let pool = Buffers.ArrayPool<byte>.Shared
+        let buffer = pool.Rent size
+        try run buffer size
+        finally pool.Return buffer
 #endif
 
-let convolveInto (kx:int) (ky:int) (kz:int) (weights:float32[]) (items:Chunk<'T>[]) (dst:Chunk<'T>) : unit =
+let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Chunk<'T>[]) (dst:Chunk<'T>) =
 #if CHUNKPROCESSING
     let w,h,_ = dst.Size
-    let planes = localPlanes items
-    let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-    if typeof<'T> = typeof<uint16> then
-        Native.ConvolvePlaneInto(uint64 kz,h,w,uint64 (kz/2), ReadOnlySpan<Plane>(planes),
-            uint64 kz,uint64 ky,uint64 kx, ReadOnlySpan<float32>(weights),
-            MemoryMarshal.Cast<byte,uint16>(active))
-    elif typeof<'T> = typeof<float32> then
-        Native.ConvolvePlaneInto(uint64 kz,h,w,uint64 (kz/2), ReadOnlySpan<Plane>(planes),
-            uint64 kz,uint64 ky,uint64 kx, ReadOnlySpan<float32>(weights),
-            MemoryMarshal.Cast<byte,float32>(active))
-    else invalidArg "dst" "Expected a UInt16 or Float32 destination."
+    let axis,n =
+        match filter with
+        | Fixed (_,_,kz) -> Axis.Z,kz
+        | Pass AlongX -> Axis.X,weights.Length
+        | Pass AlongY -> Axis.Y,weights.Length
+        | Pass AlongZ -> Axis.Z,weights.Length
+    let struct (first,count) = Native.AxisInputRange(region.Depth,region.Z,axis,n)
+    checkRange region items.Length first count
+    let inputs = planes region items
+    withWorkspace count (fun buffer length ->
+        let workspace = buffer.AsSpan(0,length)
+        let src = ReadOnlySpan<Plane>(inputs)
+        let taps = ReadOnlySpan<float32>(weights)
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        let depth,z = region.Depth,region.Z
+        match filter with
+        | Fixed (kx,ky,kz) ->
+            let x,y,k = uint64 kx,uint64 ky,uint64 kz
+            if typeof<'T> = typeof<byte> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,active,workspace)
+            elif typeof<'T> = typeof<sbyte> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,sbyte>(active),workspace)
+            elif typeof<'T> = typeof<uint16> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,uint16>(active),workspace)
+            elif typeof<'T> = typeof<int16> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,int16>(active),workspace)
+            elif typeof<'T> = typeof<int32> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,int32>(active),workspace)
+            elif typeof<'T> = typeof<float32> then
+                Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,float32>(active),workspace)
+            else invalidArg "dst" "Unsupported convolution type."
+        | Pass _ ->
+            if typeof<'T> = typeof<byte> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,active,workspace)
+            elif typeof<'T> = typeof<sbyte> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,sbyte>(active),workspace)
+            elif typeof<'T> = typeof<uint16> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,uint16>(active),workspace)
+            elif typeof<'T> = typeof<int16> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,int16>(active),workspace)
+            elif typeof<'T> = typeof<int32> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,int32>(active),workspace)
+            elif typeof<'T> = typeof<float32> then
+                Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,float32>(active),workspace)
+            else invalidArg "dst" "Unsupported axis type.")
 #else
     invalidOp "No ChunkProcessing binding."
 #endif
+
+let convolveInto kx ky kz weights items dst =
+    filterInto (Fixed(kx,ky,kz)) weights {Depth=uint64 kz;Z=uint64 (kz/2);First=0UL} items dst
 
 let inline private compute size run =
     let dst = Chunk.create size
@@ -167,52 +213,13 @@ let threshold<'T when 'T:equality> level =
     let run = thresholdInto<'T> level
     fun (src:Chunk<'T>) -> compute src.Size (run src)
 
-let convolve kx ky kz weights (items:Chunk<'T>[]) =
-    compute items[0].Size (convolveInto kx ky kz weights items)
+let convolve kx ky kz weights region (items:Chunk<'T>[]) =
+    compute items[0].Size (filterInto (Fixed(kx,ky,kz)) weights region items)
 
-// The dense overload accumulates in Float64. Only use it where every
-// Float32 product and partial sum is exact, with or without contraction.
-let exactIntegerXY<'T> (weights:float32[]) =
-    let maxPixel =
-        if typeof<'T> = typeof<byte> then 255.
-        elif typeof<'T> = typeof<sbyte> then 128.
-        elif typeof<'T> = typeof<int16> then 32768.
-        else 0.
-    let limit = 16777216. // 2^24
-    let mutable scale = 1.
-    let mutable total = 0.
-    let mutable valid = maxPixel > 0.
-    for tap in weights do
-        if valid then
-            let weight = Math.Abs(float tap)
-            while scale < limit && weight * scale <> Math.Truncate(weight * scale) do
-                scale <- scale * 2.
-                total <- total * 2.
-            let units = weight * scale
-            total <- total + units
-            valid <- units = Math.Truncate units && total * maxPixel <= limit
-    valid
+let axisPass direction taps region (items:Chunk<'T>[]) =
+    let center = items[int (region.Z-region.First)]
+    compute center.Size (filterInto (Pass direction) taps region items) |> Chunk.withSameIndex center
 
-let correlateXY (kx:int) (ky:int) (weights:float32[]) (src:Chunk<'T>) : Chunk<'T> =
-#if CHUNKPROCESSING
-    let w,h,_ = src.Size
-    let shape = Shape3(1UL,h,w)
-    let kernel = Shape3(1UL,uint64 ky,uint64 kx)
-    compute src.Size (fun dst ->
-        let taps = ReadOnlySpan<float32>(weights)
-        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if typeof<'T> = typeof<byte> then
-            Native.CorrelateInto(shape,samples<byte> src.Bytes src.ByteLength,kernel,taps,active)
-        elif typeof<'T> = typeof<sbyte> then
-            Native.CorrelateInto(shape,samples<sbyte> src.Bytes src.ByteLength,kernel,taps,MemoryMarshal.Cast<byte,sbyte>(active))
-        elif typeof<'T> = typeof<int16> then
-            Native.CorrelateInto(shape,samples<int16> src.Bytes src.ByteLength,kernel,taps,MemoryMarshal.Cast<byte,int16>(active))
-        else invalidArg "src" "Unsupported integer XY convolution type.")
-#else
-    invalidOp "No ChunkProcessing binding."
-#endif
-
-type Direction = AlongX | AlongY | AlongZ
 
 // Planning does not process a plane and must not inflate kernel call counts.
 let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
@@ -223,54 +230,39 @@ let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
     invalidOp "No ChunkProcessing binding."
 #endif
 
-let medianScratchLength (radius:int) : int =
+let median (radius:int) (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
 #if CHUNKPROCESSING
-    let struct (_,_,length) = Native.MedianRequirements(uint64 (2*radius+1),uint64 radius,uint radius)
-    length
+    compute items[0].Size (fun dst ->
+        let w,h,_ = dst.Size
+        let shape = Shape3(region.Depth,h,w)
+        let z,r = region.Z,uint radius
+        let struct (first,count,n) = Native.MedianRequirementsFor(shape,z,r)
+        checkRange region items.Length first count
+        let inputs = planes region items
+        withWorkspace count (fun buffer length ->
+            let pool = Buffers.ArrayPool<'T>.Shared
+            if n > Array.MaxLength then invalidArg "radius" "Median scratch exceeds managed array bounds."
+            let scratch = pool.Rent n
+            try
+                let work = buffer.AsSpan(0,length)
+                let src = ReadOnlySpan<Plane>(inputs)
+                let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+                if typeof<'T> = typeof<byte> then
+                    Native.MedianPlaneInto(shape,z,src,r,active,
+                        (unbox<byte[]> (box scratch)).AsSpan(0,n),work)
+                elif typeof<'T> = typeof<uint16> then
+                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint16>(active),
+                        (unbox<uint16[]> (box scratch)).AsSpan(0,n),work)
+                elif typeof<'T> = typeof<int32> then
+                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int32>(active),
+                        (unbox<int32[]> (box scratch)).AsSpan(0,n),work)
+                elif typeof<'T> = typeof<float32> then
+                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,float32>(active),
+                        (unbox<float32[]> (box scratch)).AsSpan(0,n),work)
+                else invalidArg "dst" "Unsupported median type."
+            finally pool.Return scratch))
 #else
     invalidOp "No ChunkProcessing binding."
-#endif
-
-let median scratchLength width height radius (items:Chunk<'T>[]) : Chunk<'T> =
-    compute (uint64 width,uint64 height,1UL) (fun dst ->
-#if CHUNKPROCESSING
-        let shape = Shape3(uint64 items.Length,uint64 height,uint64 width)
-        let planes = ReadOnlySpan<Plane>(localPlanes items)
-        let z,r = uint64 radius,uint radius
-        let output = dst.Bytes.AsSpan(0,dst.ByteLength)
-        let scratchBytes = scratchLength * sizeof<'T>
-        let pool = Buffers.ArrayPool<byte>.Shared
-        let rental = pool.Rent scratchBytes
-        try
-            let work = rental.AsSpan(0,scratchBytes)
-            if typeof<'T> = typeof<byte> then
-                Native.MedianPlaneInto(shape,z,planes,r,output,work)
-            elif typeof<'T> = typeof<uint16> then
-                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,uint16>(output),MemoryMarshal.Cast<byte,uint16>(work))
-            elif typeof<'T> = typeof<int32> then
-                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,int32>(output),MemoryMarshal.Cast<byte,int32>(work))
-            elif typeof<'T> = typeof<float32> then
-                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,float32>(output),MemoryMarshal.Cast<byte,float32>(work))
-            else invalidArg "items" "Unsupported median type."
-        finally pool.Return rental)
-#else
-        invalidOp "No ChunkProcessing binding.")
-#endif
-
-let axisPass direction (taps:float32[]) (items:Chunk<'T>[]) : Chunk<'T> =
-    compute items[0].Size (fun dst ->
-#if CHUNKPROCESSING
-        let axis = match direction with AlongX -> Axis.X | AlongY -> Axis.Y | AlongZ -> Axis.Z
-        let w,h,_ = dst.Size
-        let depth,z = uint64 items.Length, uint64 (items.Length/2)
-        let planes = ReadOnlySpan<Plane>(localPlanes items)
-        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if typeof<'T> = typeof<uint16> then
-            Native.ConvolveAxisPlaneInto(depth,h,w,z,planes,axis,ReadOnlySpan taps,MemoryMarshal.Cast<byte,uint16>(active))
-        else
-            Native.ConvolveAxisPlaneInto(depth,h,w,z,planes,axis,ReadOnlySpan taps,MemoryMarshal.Cast<byte,float32>(active)))
-#else
-        invalidOp "No ChunkProcessing binding.")
 #endif
 
 type ByteLogic = And | Or | Xor | Difference
@@ -553,20 +545,12 @@ let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : C
 type VectorStencil = Gradient | Hessian
 type ScalarStencil = Laplacian | SobelMagnitude
 
+let vectorStencilAt (op:VectorStencil) (region:PlaneRegion) (items:Chunk<float32>[]) : VectorChunk<float32> =
 #if CHUNKPROCESSING
-let private stencilShape (items:Chunk<float32>[]) =
-    if items.Length <> 3 then invalidArg "items" "Expected three planes."
-    let w,h,d = items[1].Size
-    for c in items do
-        if d <> 1UL || c.Size <> items[1].Size then
-            invalidArg "items" "Expected equal XY planes of depth one."
-    Shape3(3UL,h,w)
-#endif
+    let center = items[int (region.Z-region.First)]
+    let w,h,_ = center.Size
+    let shape = Shape3(region.Depth,h,w)
 
-let vectorStencil (op:VectorStencil) (items:Chunk<float32>[]) : VectorChunk<float32> =
-#if CHUNKPROCESSING
-    let shape = stencilShape items
-    let center = items[1]
     let outputs = Array.zeroCreate<Chunk<float32>> (match op with Gradient -> 3 | Hessian -> 6)
     let mutable rented = 0
     try
@@ -574,13 +558,13 @@ let vectorStencil (op:VectorStencil) (items:Chunk<float32>[]) : VectorChunk<floa
             outputs[rented] <- Chunk.create<float32> center.Size |> Chunk.withSameIndex center
             rented <- rented + 1
         invoke (fun () ->
-            let planes = ReadOnlySpan<Plane>(localPlanes items)
+            let planes = ReadOnlySpan<Plane>(planes region items)
             match op with
             | Gradient ->
-                Native.GradientPlaneInto(shape,1UL,planes,
+                Native.GradientPlaneInto(shape,region.Z,planes,
                     Chunk.span outputs[0],Chunk.span outputs[1],Chunk.span outputs[2])
             | Hessian ->
-                Native.HessianPlaneInto(shape,1UL,planes,
+                Native.HessianPlaneInto(shape,region.Z,planes,
                     Chunk.span outputs[0],Chunk.span outputs[1],Chunk.span outputs[2],
                     Chunk.span outputs[3],Chunk.span outputs[4],Chunk.span outputs[5]))
         { SpatialSize = center.Size; Components = outputs }
@@ -591,14 +575,15 @@ let vectorStencil (op:VectorStencil) (items:Chunk<float32>[]) : VectorChunk<floa
     invalidOp "No ChunkProcessing binding."
 #endif
 
-let scalarStencil (op:ScalarStencil) (items:Chunk<float32>[]) : Chunk<float32> =
+let scalarStencilAt (op:ScalarStencil) (region:PlaneRegion) (items:Chunk<float32>[]) : Chunk<float32> =
 #if CHUNKPROCESSING
-    let shape = stencilShape items
-    compute items[1].Size (fun dst ->
-        let planes = ReadOnlySpan<Plane>(localPlanes items)
+    let w,h,_ = items[0].Size
+    let shape = Shape3(region.Depth,h,w)
+    compute items[0].Size (fun dst ->
+        let src = ReadOnlySpan<Plane>(planes region items)
         match op with
-        | Laplacian -> Native.LaplacianPlaneInto(shape,1UL,planes,Chunk.span dst)
-        | SobelMagnitude -> Native.SobelMagnitudePlaneInto(shape,1UL,planes,Chunk.span dst))
+        | Laplacian -> Native.LaplacianPlaneInto(shape,region.Z,src,Chunk.span dst)
+        | SobelMagnitude -> Native.SobelMagnitudePlaneInto(shape,region.Z,src,Chunk.span dst))
 #else
     invalidOp "No ChunkProcessing binding."
 #endif

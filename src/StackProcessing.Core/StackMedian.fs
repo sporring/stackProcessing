@@ -2287,14 +2287,22 @@ let private medianNthElementParallelCollectStage<'T when 'T: equality and 'T: (n
             memoryModel
             id
 
-let private nativeMedian name radius workers original =
+let private nativeMedian<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name radius workers original : Stage<Chunk<'T>,Chunk<'T>> =
     if radius < 0 then invalidArg "radius" $"{name} expects a non-negative radius, got {radius}."
-    let scratchLength, run =
-        if KernelBackend.select $"{name} radius {radius}" (radius <= 31) then
-            let length = KernelBackend.medianScratchLength radius
-            length, KernelBackend.median length
-        else 0, original
-    medianNthElementParallelCollectStage scratchLength name radius workers run
+    if KernelBackend.select $"{name} radius {radius}" true then
+        let memoryNeed pixels =
+            // Only the plane area is known to the estimator. Bound the scratch
+            // conservatively; the actual rental uses the logical shape.
+            let k,b = 2UL * uint64 radius + 1UL,uint64 workers
+            let cap = uint64 Array.MaxLength
+            let scratch = min cap (min cap (k*k) * k)
+            let element = uint64 (Marshal.SizeOf<'T>())
+            (k-1UL+2UL*b)*pixels*element + b*(scratch*element + KernelBackend.descriptorBudget k)
+        parallelCollectPlanes $"{name}.chunk.radius{radius}.workers{workers}" radius workers
+            Chunk.decRef Chunk.decRef (KernelBackend.median radius) memoryNeed
+    else
+        medianNthElementParallelCollectStage 0 name radius workers original
+
 
 let medianNthElementUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
     medianNthElementStage<uint16> 0 "chunkMedianNthElementUInt16" radius medianNthElementUInt16Slice

@@ -1234,25 +1234,34 @@ let private convolveVectorComponentsSingleSliceFloat32
         (vectorComponentMemoryNeed 6 (2 * workers))
         id
 
-let private vectorAxes (kernel:float32[]) =
-    StackConvolve.floatAxes "vector convolution"
-        (not (isNull kernel) && kernel.Length <= 63 && Array.forall Single.IsFinite kernel)
+let private vectorPass axis (kernel:float32[]) workers original =
+    if isNull kernel || kernel.Length = 0 || kernel.Length % 2 = 0 then
+        invalidArg "kernel" "Expected a non-empty odd vector kernel."
+    if KernelBackend.selectConvolution<float32> "vector convolution" kernel then
+        let radius = if axis = 2 then kernel.Length/2 else 0
+        let taps = Array.copy kernel
+        let run region items =
+            let axes : ChunkKernel.FloatAxes =
+                { X = fun k c -> KernelBackend.axisPass KernelBackend.AlongX k region [|c|]
+                  Y = fun k c -> KernelBackend.axisPass KernelBackend.AlongY k region [|c|]
+                  Z = fun k cs -> KernelBackend.axisPass KernelBackend.AlongZ k region cs }
+            ChunkKernel.convolveVectorComponentsWith axes axis taps radius 1 items |> List.exactlyOne
+        let memory n =
+            vectorComponentMemoryNeed 6 (2*radius+2*workers) n
+            + uint64 workers * KernelBackend.descriptorBudget (uint64 (2*radius+1))
+        parallelCollectPlanes $"vectorAxis{axis}.chunk" radius workers Chunk.decRefVector Chunk.decRefVector run memory
+    else original ()
 
 let private convolveVectorComponentsXFloat32 (kernel: float32[]) workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
-    let axes = vectorAxes kernel
-    convolveVectorComponentsSingleSliceFloat32
-        "X"
-        kernel
-        workers
-        (fun taps v -> ChunkKernel.convolveVectorComponentsWith axes 0 taps 0 1 [|v|] |> List.exactlyOne)
+    vectorPass 0 kernel workers (fun () ->
+        convolveVectorComponentsSingleSliceFloat32 "X" kernel workers (fun taps v ->
+            ChunkKernel.convolveVectorComponentsWith ChunkKernel.nativeAxes 0 taps 0 1 [|v|] |> List.exactlyOne))
 
 let private convolveVectorComponentsYFloat32 (kernel: float32[]) workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
-    let axes = vectorAxes kernel
-    convolveVectorComponentsSingleSliceFloat32
-        "Y"
-        kernel
-        workers
-        (fun taps v -> ChunkKernel.convolveVectorComponentsWith axes 1 taps 0 1 [|v|] |> List.exactlyOne)
+    vectorPass 1 kernel workers (fun () ->
+        convolveVectorComponentsSingleSliceFloat32 "Y" kernel workers (fun taps v ->
+            ChunkKernel.convolveVectorComponentsWith ChunkKernel.nativeAxes 1 taps 0 1 [|v|] |> List.exactlyOne))
+
 
 let private convolveVectorComponentsZChunkFloat32 axes (kernel: float32[]) (items: VectorChunk<float32>[]) =
     if items.Length <> kernel.Length then
@@ -1268,7 +1277,7 @@ let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) 
     if workers < 1 then
         invalidArg "workers" $"chunkConvolveVectorComponentsZFloat32 expects at least one worker, got {workers}."
 
-    let axes = vectorAxes kernel
+    let axes = ChunkKernel.nativeAxes
     let mapper _debug (window: Window<VectorChunk<float32>>) =
         let items = window.Items |> List.toArray
         let _emitStart, emitCount = window.EmitRange
@@ -1280,16 +1289,12 @@ let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) 
         finally
             releaseConsumedVectorWindow window
 
-    parallelCollectWithResourceWindow
-        $"chunkConvolveVectorComponentsZFloat32.k{kernel.Length}.workers{workers}"
-        kernel.Length
-        workers
-        1
-        radius
-        zeroVectorFloat32Like
-        mapper
-        (vectorComponentMemoryNeed 6 (kernel.Length + 2 * workers - 1))
-        id
+    vectorPass 2 kernel workers (fun () ->
+        parallelCollectWithResourceWindow
+            $"chunkConvolveVectorComponentsZFloat32.k{kernel.Length}.workers{workers}"
+            kernel.Length workers 1 radius zeroVectorFloat32Like mapper
+            (vectorComponentMemoryNeed 6 (kernel.Length + 2 * workers - 1)) id)
+
 
 let convolveVectorComponentsFloat32NativeParallelCollect (xKernel: float32[]) (yKernel: float32[]) (zKernel: float32[]) (workers: int) : Stage<VectorChunk<float32>, VectorChunk<float32>> =
     convolveVectorComponentsXFloat32 xKernel workers
@@ -1709,13 +1714,23 @@ let private derivativeScalarFromSmoothedWindow name workers f : Stage<Chunk<floa
         (fun n -> uint64 (3 + workers) * chunkMemoryNeed<float32> n)
         id
 
+let private vectorDerivative name op components workers original =
+    if KernelBackend.select name true then
+        parallelCollectPlanes (name+".chunk") 1 workers Chunk.decRef Chunk.decRefVector
+            (KernelBackend.vectorStencilAt op)
+            (fun n -> uint64 (2 + workers*(1+components)) * chunkMemoryNeed<float32> n)
+    else derivativeVectorFromSmoothedWindow name components workers original
+
+let private scalarDerivative name op workers original =
+    if KernelBackend.select name true then
+        parallelCollectPlanes (name+".chunk") 1 workers Chunk.decRef Chunk.decRef
+            (KernelBackend.scalarStencilAt op)
+            (fun n -> uint64 (2 + 2*workers) * chunkMemoryNeed<float32> n)
+    else derivativeScalarFromSmoothedWindow name workers original
+
 let gradientVectorFromSmoothed () =
-    derivativeVectorFromSmoothedWindow
-        "chunkGradientVectorNative"
-        3
-        1
-        (if KernelBackend.select "gradientVector" true then KernelBackend.vectorStencil KernelBackend.Gradient
-         else ChunkKernel.gradientVectorFromSmoothedNative)
+    vectorDerivative "chunkGradientVectorNative" KernelBackend.Gradient 3 1 ChunkKernel.gradientVectorFromSmoothedNative
+
 
 let gradientVectorNativeParallelCollectXYZ workers sigmaX radiusX sigmaY radiusY sigmaZ radiusZ : Stage<Chunk<float32>, VectorChunk<float32>> =
     StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
@@ -1745,23 +1760,16 @@ let symmetricMatrixEigensystemFloat32 workers : Stage<VectorChunk<float32>, Vect
 let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, VectorChunk<float32>> =
     let smooth = StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
     let derivatives =
-        derivativeVectorFromSmoothedWindow
-            "chunkHessianUpperNative"
-            6
-            workers
-            (if KernelBackend.select "hessianUpper" true then KernelBackend.vectorStencil KernelBackend.Hessian
-             else ChunkKernel.hessianUpperFromSmoothedNative)
+        vectorDerivative "chunkHessianUpperNative" KernelBackend.Hessian 6 workers ChunkKernel.hessianUpperFromSmoothedNative
+
     smooth --> derivatives
 
 let hessianUpperNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, VectorChunk<float32>> =
     hessianUpperNativeParallelCollectXYZ sigma radius sigma radius sigma radius workers
 
 let laplacianFromSmoothed workers =
-    derivativeScalarFromSmoothedWindow
-        "chunkLaplacianNative"
-        workers
-        (if KernelBackend.select "laplacian" true then KernelBackend.scalarStencil KernelBackend.Laplacian
-         else ChunkKernel.laplacianFromSmoothedNative)
+    scalarDerivative "chunkLaplacianNative" KernelBackend.Laplacian workers ChunkKernel.laplacianFromSmoothedNative
+
 
 let laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, Chunk<float32>> =
     StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
@@ -1771,11 +1779,8 @@ let laplacianNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, 
     laplacianNativeParallelCollectXYZ sigma radius sigma radius sigma radius workers
 
 let sobelMagnitudeNativeParallelCollect workers : Stage<Chunk<float32>, Chunk<float32>> =
-    derivativeScalarFromSmoothedWindow
-        "chunkSobelMagnitudeNative"
-        workers
-        (if KernelBackend.select "sobelMagnitude" true then KernelBackend.scalarStencil KernelBackend.SobelMagnitude
-         else ChunkKernel.sobelMagnitudeFromNativeFloat32)
+    scalarDerivative "chunkSobelMagnitudeNative" KernelBackend.SobelMagnitude workers ChunkKernel.sobelMagnitudeFromNativeFloat32
+
 
 let inline map<'T, 'U when 'T: equality and 'U: equality
                          and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType

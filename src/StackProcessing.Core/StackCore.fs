@@ -412,6 +412,68 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     else
         None
 
+// Coordinates belong to this stream, not to the source file's possibly sparse Index.
+[<Struct>]
+type internal PlaneRegion = { Depth:uint64; Z:uint64; First:uint64 }
+
+// Workers borrow from one queue. No worker releases an input; after the join
+// the queue drops precisely the prefix that the next batch cannot reference.
+let internal parallelCollectPlanes name (radius:int) (workers:int)
+    (releaseInput:'S -> unit) (releaseOutput:'T -> unit)
+    (compute:PlaneRegion -> 'S[] -> 'T) memoryNeed : Stage<'S,'T> =
+    if radius < 0 || workers < 1 then invalidArg "workers" "Invalid radius or worker count."
+    let r = uint64 radius
+    let apply debug (input:AsyncSeq<'S>) = asyncSeq {
+        let arrivals = AsyncSeq.append (AsyncSeq.map ValueSome input) (AsyncSeq.singleton ValueNone)
+        let pending = ResizeArray<'S>()
+        let mutable first = 0UL
+        let mutable next = 0UL
+        let mutable received = 0UL
+        let results = Array.zeroCreate<'T> workers
+        let ready = Array.zeroCreate<bool> workers
+        try
+            for arrival in arrivals do
+                match arrival with
+                | ValueSome item ->
+                    pending.Add item
+                    received <- Checked.(+) received 1UL
+                | ValueNone -> ()
+                // The sentinel flushes the remaining partial windows after EOF.
+                while next < received && (ValueOption.isNone arrival || received-next >= uint64 workers+r) do
+                    let count = int (min (uint64 workers) (received-next))
+
+                    if debug && DebugLevel.current() >= 3u then
+                        printfn $"[{name}] Processing batch of {count} clipped windows"
+                    let run i =
+                        let z = next + uint64 i
+                        let start = max z r - r
+                        // Before EOF the received prefix includes the complete right halo.
+                        let stop = z + min (received-z) (r+1UL)
+                        let items = Array.init (int (stop-start)) (fun j -> pending[int (start-first)+j])
+                        results[i] <- compute {Depth=received; Z=z; First=start} items
+                        ready[i] <- true
+                    if count = 1 then run 0
+                    else System.Threading.Tasks.Parallel.For(0,count,Action<int> run) |> ignore
+                    next <- next + uint64 count
+                    let expired =
+                        if ValueOption.isNone arrival && next = received then pending.Count
+                        else int (max next r - r - first)
+                    for i = 0 to expired-1 do releaseInput pending[i]
+                    pending.RemoveRange(0,expired)
+                    first <- first + uint64 expired
+                    for i = 0 to count-1 do
+                        let output = results[i]
+                        results[i] <- Unchecked.defaultof<'T>
+                        ready[i] <- false
+                        yield output
+        finally
+            for i = 0 to workers-1 do
+                if ready[i] then releaseOutput results[i]
+            for item in pending do releaseInput item
+    }
+    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map memoryNeed) id
+
 let parallelCollectWithResourceWindow<'S, 'T>
     name
     windowSize

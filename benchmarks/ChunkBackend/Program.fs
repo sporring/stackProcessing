@@ -36,6 +36,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
             let c = C.create<'T> (uint64 w,uint64 h,1UL)
             f.ReadExactly(c.Bytes,0,c.ByteLength)
             c)
+    let capacity = input[0].Bytes.Length
     let stream () = input |> AsyncSeq.ofSeq |> AsyncSeq.map C.incRef
     let consume f s = s |> AsyncSeq.iter f |> Async.RunSynchronously
     if not resident then
@@ -98,14 +99,48 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
     if (C.stats()).Live <> 0L then failwith "Verification leaked chunks"
     let report =
         {| samples = times.ToArray(); allocations = allocations.ToArray()
-           peak = peak; rss = rss; rentals = rentals; returns = returns; calls = calls |}
+           peak = peak; peakChunks = (C.stats()).PeakLive; planeCapacity = capacity
+           rss = rss; rentals = rentals; returns = returns; calls = calls |}
     printfn "%s" (JsonSerializer.Serialize report)
+
+// Run separately from either timed process. Match plane tap order and typed
+// stores without borrowing either convolution implementation.
+let private oracle dir (op:string) w h d k =
+    let path name = Path.Combine(dir,name)
+    let integer = op.EndsWith("16")
+    let n = w*h*d
+    use src = new BinaryReader(File.OpenRead(path "src"))
+    let mutable data = Array.init n (fun _ -> if integer then float32 (src.ReadUInt16()) else src.ReadSingle())
+    let pass nx ny nz (taps:float32[]) =
+        data <- Array.init n (fun i ->
+            let x,y,z = i%w,i/w%h,i/(w*h)
+            let mutable sum = 0.f
+            for iz = max 0 (nz/2-z) to min (nz-1) (nz/2+d-1-z) do
+                for iy = max 0 (ny/2-y) to min (ny-1) (ny/2+h-1-y) do
+                    let row = ((z+iz-nz/2)*h+y+iy-ny/2)*w+x-nx/2
+                    for ix = max 0 (nx/2-x) to min (nx-1) (nx/2+w-1-x) do
+                        sum <- MathF.FusedMultiplyAdd(data[row+ix],taps[(iz*ny+iy)*nx+ix],sum)
+            if integer then Math.Clamp(MathF.Round sum,0.f,65535.f) else sum)
+    if op.StartsWith("gaussian") then
+        let taps = StackConvolve.gaussianKernel 1. (k/2)
+        pass k 1 1 taps
+        pass 1 k 1 taps
+        pass 1 1 k taps
+    else
+        use weights = new BinaryReader(File.OpenRead(path "weights"))
+        pass k k k (Array.init (k*k*k) (fun _ -> weights.ReadSingle()))
+    use dst = new BinaryWriter(File.Create(path "result"))
+    for v in data do
+        if integer then dst.Write(uint16 v) else dst.Write v
+    printfn "{}"
 
 let private paired (args: string[]) =
     let dir,scope,op = args[0],args[1],args[2]
     let w,h,d,k = int args[3],int args[4],int args[5],int args[6]
     setWorkers (int args[7])
     match op with
+    | _ when scope="oracle" -> oracle dir op w h d k
+    | "median16" -> measure<uint16,uint16> dir scope w h d 1 (fun () -> medianUInt16 (k/2))
     | "threshold" -> measure<uint16,byte> dir scope w h d 1 (fun () -> threshold 32767.2)
     | "gaussian" -> measure<float32,float32> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
     | "gaussian16" -> measure<uint16,uint16> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))

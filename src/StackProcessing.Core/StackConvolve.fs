@@ -580,43 +580,10 @@ let private convolveNativeFixedKernelSlices<'T when 'T: equality and 'T: (new: u
         for i in 0 .. retainedInputHandles - 1 do
             inputHandles[i].Free()
 
-// The Rust UInt16 kernel fuses each multiply-add. The C++ compiler may not:
-// 7 * float32(1/7) - 0.5 rounds to 1 when fused, otherwise to 0.
-let private verifiedAxisTarget =
-    OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture = Architecture.Arm64
+let private planeMemory elementSize support workers pixels =
+    let b,k = uint64 workers,uint64 support
+    (k - 1UL + 2UL*b) * pixels * elementSize + b * KernelBackend.descriptorBudget k
 
-let private hasReferenceLibrary = lazy (
-    let mutable handle = 0n
-    let found = NativeLibrary.TryLoad(ChunkKernel.LowLevelNative.LibraryPath, typeof<Chunk<uint16>>.Assembly,
-                                      Nullable DllImportSearchPath.AssemblyDirectory, &handle)
-    if found then NativeLibrary.Free handle
-    found)
-
-let private checkContraction () =
-    let taps = [|-0.5f; 1.f/7.f; 0.f|]
-    let plan = createKernelPlan (Array3D.init 3 1 1 (fun x _ _ -> taps[x]))
-    let planes = Array.init 3 (fun _ -> Chunk.create<uint16> (3UL,3UL,1UL))
-    let check (c:Chunk<uint16>) =
-        try (Chunk.span c)[4] = 1us
-        finally Chunk.decRef c
-    try
-        (Chunk.span planes[0]).Fill 1us
-        (Chunk.span planes[1]).Fill 10us
-        (Chunk.span planes[2]).Fill 10us
-        (Chunk.span planes[1])[1] <- 1us
-        (Chunk.span planes[1])[3] <- 1us
-        (Chunk.span planes[1])[4] <- 7us
-        let fixedOutput = convolveNativeFixedKernelSlices 3 3 plan taps 0 1 [|planes[1]|]
-        check fixedOutput.Head &&
-        check (ChunkKernel.convolveNativeX taps planes[1]) &&
-        check (ChunkKernel.convolveNativeY taps planes[1]) &&
-        check (ChunkKernel.convolveNativeZ taps planes)
-    finally
-        Array.iter Chunk.decRef planes
-
-// Without lowlevel, use only a previously verified target profile.
-let private uint16Contraction = lazy (
-    if hasReferenceLibrary.Value then checkContraction () else verifiedAxisTarget)
 
 let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (kernel: float32[,,])
@@ -700,15 +667,6 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
     let plan = createKernelPlan kernel
     let nativeKernel = flattenKernelForNative kernel
     let operation = $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
-    let run =
-        if typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16> then
-            if KernelBackend.selectConvolution<'T> operation
-                    (plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel) uint16Contraction then
-                Some (KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel)
-            else None
-        elif KernelBackend.select operation (plan.Depth = 1 && KernelBackend.exactIntegerXY<'T> nativeKernel) then
-            Some (fun (items:Chunk<'T>[]) -> KernelBackend.correlateXY plan.Width plan.Height nativeKernel items[0])
-        else None
     let outputBatchSize = batchSize
     let windowLength = plan.Depth
     let elementSize = uint64 (Marshal.SizeOf<'T>())
@@ -754,13 +712,8 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
             for chunk in chunks do
                 validateTypedSliceChunk "native convolution" width height chunk
 
-            match run with
-            | Some compute ->
-                if emitStart <> uint plan.PadZ || emitCount <> 1u || chunks.Length <> plan.Depth then
-                    invalidOp "Expected one centered output from a full convolution window."
-                [ compute chunks ]
-            | None ->
-                convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
+            convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
+
 
     let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
         try
@@ -768,16 +721,13 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
         finally
             releaseConsumed window
 
-    parallelCollectWithResourceWindow
-        $"{stageName}.parallelCollect"
-        windowLength
-        batchSize
-        1
-        (int plan.PadZ)
-        zeroMaker
-        convolveAndRelease
-        memoryNeed
-        id
+    if KernelBackend.selectConvolution<'T> operation nativeKernel then
+        parallelCollectPlanes $"{stageName}.chunk" plan.PadZ batchSize Chunk.decRef Chunk.decRef
+            (KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel)
+            (planeMemory elementSize plan.Depth batchSize)
+    else
+        parallelCollectWithResourceWindow $"{stageName}.parallelCollect" windowLength batchSize
+            1 plan.PadZ zeroMaker convolveAndRelease memoryNeed id
 
 type ConvolveAxis =
     | X
@@ -795,34 +745,6 @@ let gaussianKernel sigma radius =
             float32 (Math.Exp(-(x * x) / (2.0 * sigma * sigma))))
     let sum = kernel |> Array.sum
     kernel |> Array.map (fun value -> value / sum)
-
-type private AxisRoute = Original | FixedPlane | Dedicated | IntegerXY
-
-let private mixedAxisRounding = lazy (
-    let taps = gaussianKernel 1. 3
-    let check w h values expected run =
-        let src = Chunk.create<uint16> (w,h,1UL)
-        try
-            (Array.map uint16 values).AsSpan().CopyTo(Chunk.span src)
-            let dst = run taps src
-            try (Chunk.span dst)[3] = expected
-            finally Chunk.decRef dst
-        finally Chunk.decRef src
-    verifiedAxisTarget && (not hasReferenceLibrary.Value ||
-        (uint16Contraction.Value &&
-         check 7UL 1UL [|12070;64950;5757;24685;29366;62365;49555|] 25500us ChunkKernel.convolveNativeX &&
-         check 1UL 7UL [|41578;18487;40871;38259;12279;44097;27252|] 31817us ChunkKernel.convolveNativeY)))
-
-let internal floatAxes name supported : ChunkKernel.FloatAxes =
-    if KernelBackend.selectAxis<float32> name supported mixedAxisRounding then
-        let single axis taps src =
-            KernelBackend.axisPass axis taps [|src|] |> Chunk.withSameIndex src
-        { X = single KernelBackend.AlongX
-          Y = single KernelBackend.AlongY
-          Z = fun taps items ->
-              KernelBackend.axisPass KernelBackend.AlongZ taps items
-              |> Chunk.withSameIndex items[items.Length/2] }
-    else ChunkKernel.nativeAxes
 
 let private validateAxisKernel (kernel: float32[]) =
     if isNull kernel then
@@ -851,7 +773,7 @@ let private convolveNativeAxisChunk<'T when 'T: equality and 'T: (new: unit -> '
         ChunkKernel.convolveNativeZ<'T> kernel items
 
 let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    route
+    useChunkProcessing
     axis
     (kernel: float32[])
     workers
@@ -890,26 +812,8 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
             |> List.truncate (int window.ReleaseCount)
             |> List.iter Chunk.decRef
 
-    let compute =
-        if route <> Original then
-            let run =
-                match axis with
-                | _ when route = IntegerXY ->
-                    let kx,ky = if axis = Y then 1,kernel.Length else kernel.Length,1
-                    fun (items:Chunk<'T>[]) -> KernelBackend.correlateXY kx ky kernel items[0]
-                | X when route = FixedPlane -> KernelBackend.convolve kernel.Length 1 1 kernel
-                | Y when route = FixedPlane -> KernelBackend.convolve 1 kernel.Length 1 kernel
-                | Z when route = FixedPlane -> KernelBackend.convolve 1 1 kernel.Length kernel
-                | X -> KernelBackend.axisPass KernelBackend.AlongX kernel
-                | Y -> KernelBackend.axisPass KernelBackend.AlongY kernel
-                | Z -> KernelBackend.axisPass KernelBackend.AlongZ kernel
-            fun (items: Chunk<'T>[]) ->
-                let width,height,_ = items[0].Size
-                for item in items do
-                    validateTypedSliceChunk "axis convolution" (int width) (int height) item
-                run items |> Chunk.withSameIndex items[padding]
-        else
-            convolveNativeAxisChunk<'T> axis kernel
+    let compute = convolveNativeAxisChunk<'T> axis kernel
+
 
     let singletonMapper _debug (window: Window<Chunk<'T>>) =
         let items = window.Items |> List.toArray
@@ -931,43 +835,24 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
         finally
             releaseConsumed window
 
-    match axis with
-    | X
-    | Y ->
-        parallelCollectWithResourceWindow
-            $"chunkConvolveNative{axisName}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
-            windowLength
-            workers
-            1
-            padding
-            zeroMaker
-            singletonMapper
-            memoryNeed
-            id
-    | Z ->
-        parallelCollectWithResourceWindow
-            $"chunkConvolveNativeZ.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
-            windowLength
-            workers
-            1
-            padding
-            zeroMaker
-            overlappingMapper
-            memoryNeed
-            id
+    let name = $"chunkConvolveNative{axisName}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
+    if useChunkProcessing then
+        let direction =
+            match axis with X -> KernelBackend.AlongX | Y -> KernelBackend.AlongY | Z -> KernelBackend.AlongZ
+        parallelCollectPlanes (name+".chunk") padding workers Chunk.decRef Chunk.decRef
+            (KernelBackend.axisPass direction kernel)
+            (planeMemory (uint64 (Marshal.SizeOf<'T>())) windowLength workers)
+    else
+        let mapper = if axis = Z then overlappingMapper else singletonMapper
+        parallelCollectWithResourceWindow name windowLength workers 1 padding zeroMaker mapper memoryNeed id
+
 
 let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers =
     validateAxisKernel kernel |> ignore
     let name = $"convolve{axis} {typeof<'T>.Name}"
-    if typeof<'T> = typeof<byte> || typeof<'T> = typeof<sbyte> then
-        let taps = Array.copy kernel
-        let supported = (axis <> Z || taps.Length = 1) && KernelBackend.exactIntegerXY<'T> taps
-        if KernelBackend.select name supported then convolveAxisStage<'T> IntegerXY axis taps workers
-        else convolveAxisStage<'T> Original axis kernel workers
-    else
-        let eligible = kernel.Length <= 63 && Array.forall Single.IsFinite kernel
-        let route = if KernelBackend.selectAxis<'T> name eligible mixedAxisRounding then Dedicated else Original
-        convolveAxisStage<'T> route axis kernel workers
+    let native = KernelBackend.selectConvolution<'T> name kernel
+    convolveAxisStage<'T> native axis (if native then Array.copy kernel else kernel) workers
+
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers
@@ -1055,6 +940,7 @@ let internal gaussianPlanner () =
 
 let gaussianFilterWindowedXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigmaX widthX sigmaY widthY sigmaZ widthZ workers : Stage<Chunk<'T>, Chunk<'T>> =
+    if workers < 1 then invalidArg "workers" "Expected positive worker count."
     let plan = gaussianPlanner ()
     let passes =
         [ X, plan sigmaX widthX; Y, plan sigmaY widthY; Z, plan sigmaZ widthZ ]
@@ -1062,16 +948,9 @@ let gaussianFilterWindowedXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and
     match passes with
     | [] -> identityStage "chunkGaussian.identity"
     | _ ->
-        let name = $"Gaussian {typeof<'T>.Name}"
-        let finite = passes |> List.forall (snd >> Array.forall Single.IsFinite)
-        let route =
-            if typeof<'T> = typeof<float32> && passes |> List.forall (fun (a,k) -> a <> Z || k.Length <= 11) then
-                if KernelBackend.select name finite then FixedPlane else Original
-            elif KernelBackend.selectAxis<'T> name
-                    (finite && passes |> List.forall (fun (_,k) -> k.Length <= 63)) mixedAxisRounding then Dedicated
-            else Original
         passes
-        |> List.map (fun (axis,k) -> convolveAxisStage<'T> route axis k workers)
+        |> List.map (fun (axis,k) -> convolveNativeAxisParallelCollect<'T> axis k workers)
+
         |> List.reduce Stage.compose
 
 let gaussianFilterNativeParallelCollectXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>

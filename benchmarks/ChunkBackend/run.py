@@ -14,6 +14,14 @@ import tempfile
 import numpy as np
 
 
+def migration_cases():
+    shape = (33, 64, 131)
+    for scope in ("memory", "tiff", "zarr"):
+        for workers in (1, 3):
+            for op, k in (("convolve", 5), ("gaussian16", 7), ("median16", 3)):
+                yield scope, op, shape, k, workers
+
+
 def cases(uint16=False):
     if uint16:
         shape = (33, 64, 131)
@@ -50,6 +58,10 @@ def fixture(op, shape, k):
         src = rng.integers(65536, size=shape, dtype=np.uint16)
     else:
         src = rng.uniform(-1, 1, shape).astype(np.float32)
+    if op.startswith("median"):
+        from numpy.lib.stride_tricks import sliding_window_view
+        windows = sliding_window_view(np.pad(src, k//2), (k,)*3)
+        return src, np.empty(0, np.float32), np.median(windows, axis=(-3, -2, -1))
     if op.startswith("convolve"):
         weights = np.random.default_rng(20261219+k).uniform(-1, 1, (k, k, k))
         weights = (weights / np.abs(weights).sum()).astype(np.float32)
@@ -57,15 +69,8 @@ def fixture(op, shape, k):
         taps = np.exp(-0.5 * (np.arange(k) - k//2)**2)
         taps /= taps.sum()
         weights = np.einsum("i,j,k->ijk", taps, taps, taps)
-    if op.endswith("16"):
-        # Exact integer oracle: run the existing C++ pipeline on identical input.
-        # Float64 FFT would not model per-tap FMA or rounded axis intermediates.
-        return src, weights, None
-    size = tuple(n + k - 1 for n in shape)
-    a = np.fft.rfftn(src.astype(float), s=size, axes=(0, 1, 2))
-    b = np.fft.rfftn(np.flip(weights).astype(float), s=size, axes=(0, 1, 2))
-    full = np.fft.irfftn(a*b, s=size, axes=(0, 1, 2))
-    return src, weights, full[tuple(slice(k//2, k//2+n) for n in shape)].copy()
+    return src, weights, None
+
 
 
 def run(dll, mode, scope, op, src, weights, workers, k):
@@ -109,6 +114,7 @@ def main():
     parser.add_argument("csv", type=Path)
     parser.add_argument("--scope", choices=["memory", "tiff", "zarr"])
     parser.add_argument("--uint16", action="store_true", help="UInt16 convolution and Gaussian vs C++")
+    parser.add_argument("--migration", action="store_true", help="Matched resident, TIFF and Zarr filter cases")
     parser.add_argument("--reverse", action="store_true", help="Reverse each backend pair")
     args = parser.parse_args()
     with args.csv.open("x", newline="") as stream:
@@ -117,8 +123,10 @@ def main():
                          "Mvox_s", "rss_bytes", "peak_live_bytes", "managed_bytes",
                          "rents", "returns", "rust_calls", "max_error", "pair_error",
                          "output_sha256", "first_ms", "warm1_ms", "warm2_ms",
-                         *[f"run{i}_ms" for i in range(1, 8)]])
-        for i, (scope, op, shape, k, workers) in enumerate(cases(args.uint16)):
+                         *[f"run{i}_ms" for i in range(1, 8)], "peak_chunks", "plane_capacity",
+                         "legacy_outside_tolerance"])
+        selected = migration_cases() if args.migration else cases(args.uint16)
+        for i, (scope, op, shape, k, workers) in enumerate(selected):
             if args.scope and scope != args.scope:
                 continue
             src, weights, ref = fixture(op, shape, k)
@@ -127,17 +135,25 @@ def main():
             if args.reverse:
                 modes = modes[::-1]
             pair = {m: run(args.dll, m, scope, op, src, weights, workers, k) for m in modes}
-            delta = check(pair[candidate][0], pair["stack"][0])
             if ref is None:
-                ref = pair["stack"][0]
-            errors = {m: check(pair[m][0], ref) for m in modes}
+                ref, _ = run(args.dll, "stack", "oracle", op, src, weights, workers, k)
+            if pair[candidate][0].tobytes() != ref.astype(src.dtype if op != "threshold" else np.uint8).tobytes():
+                raise ValueError(f"{op}: strict output differs from full-volume oracle")
+            if op in ("threshold", "median16"):
+                check(pair["stack"][0], ref)
+            errors = {m: np.abs(pair[m][0].astype(float) - ref).max() for m in modes}
+            delta = errors["stack"]
+            tol = 0 if src.dtype.kind == "u" else 1e-6 * (1 + np.abs(ref))
+            legacy = np.count_nonzero(np.abs(pair["stack"][0].astype(float) - ref) > tol)
+
             for m, (out, r) in pair.items():
                 ms = statistics.median(r["samples"][3:])
                 writer.writerow([scope, op, "x".join(map(str, shape)), k, workers, m,
                                  ms, src.size/ms/1000, r["rss"], r["peak"],
                                  statistics.median(r["allocations"][3:]), r["rentals"],
                                  r["returns"], r["calls"], errors[m], delta,
-                                 hashlib.sha256(out).hexdigest(), *r["samples"]])
+                                 hashlib.sha256(out).hexdigest(), *r["samples"], r["peakChunks"],
+                                 r["planeCapacity"], legacy])
                 print(scope, op, shape, k, workers, m, round(ms, 3), flush=True)
             stream.flush()
 

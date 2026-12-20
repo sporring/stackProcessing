@@ -1,7 +1,7 @@
 # Requests for the ChunkProcessing development thread
 
-Handover baseline: ChunkProcessing `0ec7362` and the StackProcessing
-working tree based on `b6fcde8d`. Check the current bindings before adding
+Handover baseline: ChunkProcessing `68f9e20` with its working-tree
+handover, StackProcessing `92a533c0`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
 for the host side. TIFF I/O and FFTW are out of scope; section 9 is on hold.
 Mirror new calls in a versioned
@@ -19,16 +19,16 @@ errors, including partial setup. No hidden copies, conversions, scratch images
 or heap allocations during application. Test guard bytes, pointer identity,
 missing interior planes, aliasing, invalid shapes, concurrent disjoint calls,
 and weak-reference/pin cleanup in every wrapper. Compare against pinned
-StackProcessing 05a9e98d behavior, not a translation of unreviewed C++.
+StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
 ## Next requests: replace computational C++ calls
 
-**Outstanding: integer convolution** (section 1), starting with UInt8.
-Extend the independent fixed and axis plane calls. Dense `CorrelateInto`
-uses a wider accumulator; do not stage a Float32 image to convert input.
-Provide both the Rust implementation and matching C/.NET bindings.
-Do not port scheduling or IO.
+**Delivered:** six-type fixed and axis convolution, shape-aware median,
+and bounded descriptor workspace. No request for C++ rounding emulation.
+Next: validate native assets and pair wrapper builds on Windows, Linux
+and macOS. A v1 version probe alone cannot identify every kernel revision.
+
 Use dense views, singleton lists (dense fast path) and independent slabs
 where applicable, disjoint outputs and caller scratch. Never treat a storage
 seam as a physical boundary. Test the same logical input with all layouts.
@@ -43,104 +43,23 @@ Vector fields already have independent components. Reuse scalar axis calls
 per component first. Only request a batched component binding if measurements
 justify it. Do not mirror unused C++ exports just for symbol parity.
 
-## 1. UInt16 fixed kernel (implemented)
+## 1. Fixed kernels (integrated)
 
-```csharp
-void ConvolvePlaneInto(ulong depth, ulong height, ulong width, ulong z,
-    ReadOnlySpan<Plane> planes, ulong kz, ulong ky, ulong kx,
-    ReadOnlySpan<float> weights, Span<ushort> output);
-```
+Use ConvolvePlaneInto for UInt8, Int8, UInt16, Int16, Int32 and Float32.
+No dense wide correlation workaround. See the [host contract](CHUNKPROCESSING.md)
+and ChunkProcessing spec/numerics.md. Require bit-exact ordered Float32
+FMA, per-pass saturating nearest-even integer stores and unchanged tails.
+Retain the Int32 precision and UInt8/Int8 half-tie fixtures.
 
-Keep the u16 source and output specialization, not a cast around the f32
-interface. Support positive odd lengths including 1 and at least kz through
-11. Advertise the actual limit. Match the fixed native StackProcessing
-cross-correlation in Z,Y,X iteration order. Use Float32 products and sum.
-Once per output map NaN and nonpositive to 0, >=65535 to 65535, otherwise
-nearest integer, ties to even. Check target compiler contraction at half
-integers against the real C++ baseline. Any integer discrepancy blocks
-dispatch on that configuration. Test negative taps, both saturation limits,
-0.5/1.5/2.5, 65534.5, singleton axes, uneven windows, clipped boundaries,
-seam impulses, nonsymmetric and non-cubic kernels, and 3,5,7,11 cubes.
-Only the clipped radius kz/2 and WH output are needed.
+## 2. Axis passes (integrated)
 
-### Additional integer overloads requested
+ConvolveAxisPlaneInto uses the same standard. Keep AxisInputRange,
+MedianRequirementsFor and PlaneWorkspaceBytes stable. Exercise clipped
+supports above 64 actual inputs with a distinct table per simultaneous call.
+Do not restore the old 11/63 support limits. Keep X6 and historical Y6 and Z6
+as fused-oracle tests, not compiler-profile selection. Require the seven-tap
+UInt16 Gaussian X/Y centers 25501 and 31816, not 25500 and 31817.
 
-StackProcessing now uses `CorrelateInto` for [provably exact XY kernels](CHUNKPROCESSING.md#integer-convolution-on-a-single-plane-a782057).
-This does not cover general Float32 weights or disjoint Z slices.
-Keep the wide operation unchanged. A useful regression case is byte
-input 5 with a single 0.1f tap: the native Float32 path yields 0, whereas
-the wider sum yields 1. Also check Int32 input 16777217 with tap 1.f:
-the reference converts the input to Float32 before multiplication.
-
-Use the same argument order and plane descriptors as the existing UInt16
-overloads, e.g. for byte:
-
-```csharp
-void ConvolvePlaneInto(ulong depth, ulong height, ulong width, ulong z,
-    ReadOnlySpan<Plane> planes, ulong kz, ulong ky, ulong kx,
-    ReadOnlySpan<float> weights, Span<byte> output);
-void ConvolveAxisPlaneInto(ulong depth, ulong height, ulong width, ulong z,
-    ReadOnlySpan<Plane> planes, Axis axis, ReadOnlySpan<float> taps,
-    Span<byte> output);
-```
-
-Extend ConvolvePlaneInto with matching input and output T for byte, sbyte,
-Int16 and Int32. Extend ConvolveAxisPlaneInto for byte, sbyte and Int32.
-Start with byte. Int16 axis support would be an extension, not a replacement:
-there is no corresponding axis export in lowlevel. Use concrete overloads.
-Preserve tap order, zero exterior, per-pass saturation and rounding of
-the corresponding lowlevel export. Check actual accumulator precision by
-type, especially Int32 near +/-2^24, extrema and cancellation; do not assume
-the UInt16 profile. Test signed kernels, ties, clipped tails, impulse seams,
-singleton axes, mixed widths and intermediate XYZ bytes. Require exact
-results and no conversion image. Report unsupported type/axis combinations
-explicitly rather than enabling a numerically different implementation.
-
-## 2. Axis passes for streaming Gaussian (delivered on M1)
-
-The fused UInt16 plane overload works for fixed 3D and Z and the tested
-short X/Y passes. Do not silently change its arithmetic. The optimized
-Apple arm64 C++ axis kernels can round a vector block's products separately
-and fuse the tail. A fused-only replacement differs by one at some voxels.
-For sigma 1, seven StackProcessing taps, check the following center samples
-against the actual X and Y passes (before further smoothing):
-
-- X row [12070,64950,5757,24685,29366,62365,49555]: 25500 vs fused 25501.
-- Y column, width 1, [41578,18487,40871,38259,12279,44097,27252]:
-  31817 vs fused 31816.
-
-The dedicated binding supports 1-63 odd taps. Recheck its profile including
-truncated rows at both physical borders. Compare every intermediate byte
-against the target C++ release across widths 1, 3, 128 and 131, lengths
-3, 5, 7, 9 and 11 and mixed supports. Document compiler/CPU limits and
-decline unsupported cases before writing. The two witnesses now pass with
-the dedicated axis kernel, not the general fixed-plane call.
-
-No new whole-volume Gaussian call is needed. Keep using plane convolution
-with two singleton dimensions for compatible axes. Prioritize ushort for:
-
-```csharp
-void ConvolveAxisPlaneInto(ulong depth, ulong height, ulong width, ulong z,
-    ReadOnlySpan<Plane> planes, Axis axis, ReadOnlySpan<float> taps,
-    Span<float> output); // also Span<ushort>, matching source
-```
-
-Accept already normalized StackProcessing taps, no recomputation. Support
-odd lengths including Z > 11 with explicitly bounded descriptors. X or Y
-borrows one plane. Z borrows radius taps.Length/2 on each side, clipped only
-at domain ends. Zero exterior without renormalization. One typed WH output.
-Test X, Y, Z intermediate outputs independently and composed, anisotropic
-support, sigma=1 length=3 singleton, half ties and exact u16 intermediates.
-Use the Float32 tolerance in [the contract](CHUNKPROCESSING.md). Benchmark
-the chain including pins, compared with existing axis C++ and the plane API.
-
-Repeat [AxisProbe.fsx](../benchmarks/ChunkBackend/AxisProbe.fsx) on each
-target. The historical failures below apply to the fixed-plane API only.
-At 31x17x11 on arm64, order-six taps [1,-6,15,-20,15,-6,1] produce
-Y(z=2, linear XY index=249) -0.163706020 vs reference -0.163707688,
-Z(z=4, index=98) 0.336082399 vs 0.336084247. Resolve the contraction
-profile for each target without changing the existing fixed-plane API.
-Require all three axes and orders 1-6 to pass the original tolerance.
 
 ### Gaussian identity and planning (delivered and integrated)
 
@@ -151,12 +70,10 @@ even with explicit support. All inactive means forwarding the original
 owner with its metadata and exact bits. Width one at positive sigma is
 still an active pass. Derivatives retain their own windows.
 
-**Remaining numerical issue for the resident implementation:** X input
-[46155,32012,29087], sigma 1, three taps gives 35086 in the resident XYZ
-routine versus 35087 in C++ and the dedicated Rust axis. Keep the regression
-and do not substitute the resident kernel for the split StackProcessing
-profile. Confirm the dedicated rounding on each target before expanding
-dispatch. Do not change other consumers' arithmetic to fix this case.
+Preserve [46155,32012,29087], sigma 1, three taps -> center 35087.
+The historic resident 35086 is not a target. StackProcessing continues
+to schedule individual XYZ passes rather than the resident implementation.
+
 
 ## 3. Binary zonohedral lines (implemented)
 

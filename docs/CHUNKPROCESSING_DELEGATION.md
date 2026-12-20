@@ -12,8 +12,9 @@ the axis compositions on the Rust route. The dense image reducers use
 additive histograms and checked merges. The Rust backend also handles
 geometry on macOS arm64 and streamed banded signed distance. The counts and fixed-plane
 failures in the historical audit below describe earlier snapshots.
-Run AxisProbe with `--fixed-plane` for that comparison; its default now
-checks the dedicated axis binding. TIFF and FFTW are out of scope.
+At `68f9e20` AxisProbe checks both Rust routes against FMA in one run.
+See [current evidence](CHUNKPROCESSING_RESULTS.md). TIFF and FFTW are out of scope.
+
 
 ## Retiring computational C++ calls
 
@@ -25,18 +26,16 @@ to ChunkProcessing. The following migration work belongs to StackProcessing.
 
 | Priority | Remaining dependency | StackProcessing action |
 |---|---|---|
-| 1. Convolution | [Fixed](../src/StackProcessing.Core/StackConvolve.fs#L493) and [axis](../src/Chunk/ChunkFunctions.fs#L3029) calls still serve the default backend, unsupported types and unverified targets. | Start with UInt8. Check intermediate bytes, rounding witnesses and real pipelines on each target before retiring a route. |
+| 1. Convolution | [Fixed](../src/StackProcessing.Core/StackConvolve.fs#L493) and [axis](../src/Chunk/ChunkFunctions.fs#L3029) calls still serve the default backend, unsupported types and direct chunk APIs. | All six plane types are now routed. Check intermediate bytes, rounding witnesses and real pipelines on each target before retiring a route. |
 | 2. Geometry | [Original chunk functions](../src/Chunk/ChunkFunctions.fs#L2684) remain C++ references and fallback. DSL and stage calls route through StackProcessing.Core. | Validate fractional interpolation, integer ties and both Euler directions on additional targets before extending dispatch. |
 | 3. Banded signed distance | [Original chunk function](../src/Chunk/ChunkFunctions.fs#L3288) remains the C++ reference and default. The Rust stage uses clipped real masks and pooled workspace. | Compare peak memory and runtime on representative strides before switching defaults. |
 | Later | C++ median remains the default and fallback. FFTW is called directly. The native build links LibTIFF. | Keep these paths. Do not remove the shared library or its build and packaging rules when individual kernels move. |
 
-For UInt8 and Int8, both fixed XY and X/Y passes now use Rust when
-Float32 and Float64 arithmetic are provably identical. Int16 fixed XY
-also qualifies. This borrows a single plane as a depth-one dense volume.
-For independent multi-plane fixed and axis convolution
-the .NET binding still covers only UInt16 and Float32. UInt8, Int8, Int16
-and Int32 need compatible arithmetic and plane entry points. Even with
-Rust selected, eligibility probes can use C++ when available.
+No computational C++ rounding probe remains for migrated filters.
+The [host scheduler](../src/StackProcessing.Core/StackCore.fs) owns
+buffer lifetime through each worker join. Vector fields reuse typed
+axis calls per component; no packed image or Rust scheduler is required.
+
 
 The four `sp_convolve_float32_vector_components*` exports and
 `sp_convolve_float32_slab` have declarations
@@ -49,7 +48,7 @@ mode, assert dispatch counts, check full outputs and balanced rentals, and
 measure time and peak live bytes. Repeat the migrated cases with no
 `lowlevel` in the loader path. Keep reference tests with C++ installed
 separate from that check. Before deleting code, account for the default
-backend, fallback, platform checks, direct callers and numerical probes.
+backend, fallback, platform checks, direct callers and explicit reference comparisons.
 
 ## Future of Chunk.Core
 
@@ -66,7 +65,7 @@ not a count of kernels executed at runtime:
 | File | Remaining uses |
 |---|---|
 | StackChunk.fs | Layout, crop, copy, padding, casts, map operations, noise, transforms, distance, reference derivatives, vector convolution, stats, histogram domains, sparse and binned counts, equalization |
-| StackConvolve.fs | Fixed convolution imports, finite difference taps, reference axes, arithmetic probes and fallback |
+| StackConvolve.fs | Fixed convolution imports, finite difference taps, reference axes and fallback |
 | StackMedian.fs | Original four C++ slab kernels and availability check |
 | StackFFT.fs | FFT plan caches, transforms and shifts; FFTW imports themselves are in Chunk.fs |
 | StackIO.fs | Byte-to-Float32 span conversion |
@@ -86,17 +85,15 @@ not eliminate the FFTW dependency.
    references, tests and packaging before retiring the separate project.
    This is independent of whether the native library is still needed.
 
-## Deferred median follow-up
+## Median follow-up
 
-**StackProcessing only.** The current ChunkProcessing singleton policy is
-acceptable. No upstream change is requested. When adopting the shape-aware
-binding, review [the host adapter](../src/StackProcessing.Core/KernelBackend.fs#L158):
-it currently describes a padded local Z window. Neither the padded count
-nor the depth of one streamed slice establishes the logical image depth.
-Use the logical shape for support and scratch planning where available.
-Test a single voxel, a single XY image, singleton X or Y, and genuine 3D
-data streamed one plane at a time, including a one-plane final batch.
-Keep this separate from the C++ retirement work.
+Integrated: real stream coordinates and shape-aware support. A singleton
+domain axis contributes one vote position, while a one-plane owner in a
+deeper volume still needs its real neighbors. Count exterior zero votes
+on active axes. The legacy padded cube is not the parity oracle for singleton
+images. The planner has area but not shape and uses a conservative scratch
+bound. Runtime rentals use the actual query.
+
 
 ## Historical audit
 
@@ -250,7 +247,7 @@ At radius 3 the ring reserved 12 intermediate planes for dilation/erosion,
 25 for opening/closing, excluding source and final results. Measure again
 with identical scheduling, pool counters, RSS and I/O before switching.
 
-**Negative result:** [AxisProbe.fsx](../benchmarks/ChunkBackend/AxisProbe.fsx)
+**Historical negative result (superseded by the fused contract):** [AxisProbe.fsx](../benchmarks/ChunkBackend/AxisProbe.fsx)
 compared orders 1-6 on every axis using the actual Float32 stages against
 the bound plane kernel. 504 output planes across 31x17x11, 1x5x2, 7x1x1
 and 1/3 workers. At each worker count six Y6 and seven Z6 samples on the
