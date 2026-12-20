@@ -42,6 +42,12 @@ Prefer immutable archives made from the tag, not from a working directory. Keep 
 
 ## Pre-Release Checklist
 
+Install Rust with Cargo as well as .NET. Record the ChunkProcessing revision
+and rebuild both binding files together on each target platform. Include
+`ChunkProcessing.dll`, the matching native `chunkprocessing_ffi` library
+and their notices in the release. The separate lowlevel library now supplies
+only TIFF and FFTW. Do not ship stale builds containing the retired kernels.
+
 Install dotnet, e.g., on Ubuntu
 
 ```bash
@@ -104,6 +110,7 @@ source checkout rather than a public NuGet package.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
+git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 ```
 
@@ -112,6 +119,7 @@ build and test:
 ```bash
 dotnet build Zarr.NET/Zarr.NET.csproj --configuration Release --nologo
 cd stackProcessing
+dotnet msbuild scripts/ChunkProcessing.proj
 bash lowlevel/build.sh
 dotnet restore StackProcessing.sln
 dotnet build StackProcessing.sln --configuration Release --nologo

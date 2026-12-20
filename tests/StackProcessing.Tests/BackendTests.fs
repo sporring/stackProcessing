@@ -26,15 +26,10 @@ let private input w h d =
 
 let private kernel = Array3D.create 1 1 3 1.0f
 
-let private required = Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "require"
-let private preferred = required || Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk"
 let private missing = Environment.GetEnvironmentVariable("SP_TEST_MISSING") = "1"
 
 let private checkCalls before expected =
-    let delta = (KernelBackend.snapshot()).Calls - before
-    if required then Expect.equal delta expected "Native calls required, not fallback"
-    elif Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") <> "chunk" then
-        Expect.equal delta 0L "Original backend made a Rust call"
+    Expect.equal ((KernelBackend.snapshot()).Calls - before) expected "Mandatory ChunkProcessing dispatch"
 
 let private compareVolume (stage: Stage<Chunk<float32>,Chunk<float32>>) w h d indexed expected =
     let sources =
@@ -79,7 +74,7 @@ let private reference (k:float32[,,]) (src:Chunk<float32>[]) x y z =
                     sum <- sum + float k[ix,iy,iz] * float ((Chunk.span src[l])[j*int w+i])
     sum
 
-let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes kz (values:uint16[]) expected =
+let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes _kz (values:uint16[]) expected =
     balanced (fun () ->
         let before = (KernelBackend.snapshot()).Calls
         let rentals = (Chunk.stats()).Created
@@ -107,7 +102,7 @@ let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes 
             for i = 0 to d-1 do
                 Expect.equal sources[i].RefCount.Value 1 "Only test owner retained"
                 Expect.sequenceEqual sources[i].Bytes saved[i] "Source and inactive bytes"
-            Expect.equal ((Chunk.stats()).Created-rentals) (int64 ((1+passes)*d + (if preferred then 0 else kz-1))) "No staging planes"
+            Expect.equal ((Chunk.stats()).Created-rentals) (int64 ((1+passes)*d)) "No staging planes"
             checkCalls before (int64 (passes*d))
         finally Array.iter Chunk.decRef sources)
 
@@ -286,7 +281,7 @@ let suite =
                     checkCalls before 3L
                 finally Chunk.decRefVector v)
 
-        testCase "two components retain host semantics or fail closed" <| fun _ ->
+        testCase "two components retain host semantics" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
                 let run () =
@@ -299,12 +294,7 @@ let suite =
                         try Expect.equal ((Chunk.span dst)[0]) 8.f "Two components"
                         finally Chunk.decRef dst)
                     |> Async.RunSynchronously
-                if required then
-                    try
-                        run ()
-                        failtest "Strict backend accepted two components"
-                    with e when (e.GetBaseException() :? NotSupportedException) -> ()
-                else run ()
+                run ()
                 checkCalls before 0L)
 
         testCase "threshold exact inclusive mask, active bytes and metadata" <| fun _ ->
@@ -399,7 +389,7 @@ let suite =
                         let k = Array3D.init kx ky kz (fun i j l -> float32 ((i+2*j+5*l)%9-4) / float32 (4*kx*ky*kz))
                         let rentals = (Chunk.stats()).Created
                         compareVolume (StackConvolve.convolveFixedKernelNativeFloat32Parallel k workers) w h d false (reference k)
-                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2*d + (if preferred then 0 else kz-1))) "No staging chunks"
+                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2*d)) "No staging chunks"
                         calls <- calls + int64 d
                 checkCalls before calls)
 
@@ -473,7 +463,7 @@ let suite =
                                 Expect.equal (c.Size,c.ByteLength) (sources[z].Size,sources[z].ByteLength) "Active plane"
                                 for i = 0 to w*h-1 do
                                     let range n =
-                                        let r = if preferred && n=1 then 0 else radius
+                                        let r = if n=1 then 0 else radius
                                         [-r..r]
                                     let cube = [| for dz in range d do
                                                       for dy in range h do
@@ -495,11 +485,10 @@ let suite =
             check (StackMedian.medianNativeNthElementUInt16 2) uint16 2 1 1 1
             check (StackMedian.medianNativeNthElementUInt8 0) byte 0 3 1 2
 
-            if preferred then
-                check (medianUInt8 1) byte 1 5 3 1
-                check (medianUInt8 32) byte 32 1 1 67
+            check (medianUInt8 1) byte 1 5 3 1
+            check (medianUInt8 32) byte 32 1 1 67
 
-        if preferred && not missing then
+        if not missing then
             testCase "integer convolution fused witnesses and signed saturation" <| fun _ ->
                 let check (values:'T[]) (taps:float32[]) expected =
                     balanced (fun () ->
@@ -628,7 +617,7 @@ let suite =
                     |> Async.RunSynchronously
                 let taps = [|-0.5f;0.f;0.5f|]
                 let xy = convolveX<byte> taps
-                if required then taps[1] <- 0.1f
+                taps[1] <- 0.1f
                 run [|1uy;3uy;8uy;7uy;5uy;9uy|] xy [|2uy;4uy;0uy;2uy;1uy;0uy|]
                 run [|1y;3y;5y;-1y;-3y;-5y|] (convolveY [|0.5f;0.f;-0.5f|]) [|0y;2y;2y;0y;2y;2y|]
                 run [|1uy;3uy;5uy;7uy;9uy;11uy|] (convolveZ [|0.5f|]) [|0uy;2uy;2uy;4uy;4uy;6uy|]
@@ -640,9 +629,8 @@ let suite =
             checkUInt16 (point 0.5f) 5 1 1 1 1 row [|0us;2us;2us;16384us;32768us|]
             checkUInt16 (point 2.f) 5 1 1 1 1 row [|2us;6us;10us;65535us;65535us|]
             checkUInt16 (point -1.f) 5 1 1 1 1 row (Array.zeroCreate 5)
-            if required then
-                let k = Array3D.init 3 1 1 (fun i _ _ -> [|-0.5f;1.f/7.f;0.f|].[i])
-                checkUInt16 (convolve k) 3 1 1 1 1 [|1us;7us;10us|] [|0us;1us;0us|]
+            let k = Array3D.init 3 1 1 (fun i _ _ -> [|-0.5f;1.f/7.f;0.f|].[i])
+            checkUInt16 (convolve k) 3 1 1 1 1 [|1us;7us;10us|] [|0us;1us;0us|]
             for workers in [1;3;8] do
                 let w,h,d = 131,3,7
                 let data = Array.init (w*h*d) (fun i -> uint16 ((i*179+17)%65536))
@@ -680,14 +668,14 @@ let suite =
                 for w,h,values in [7,1,[|12070;64950;5757;24685;29366;62365;49555|]
                                    1,7,[|41578;18487;40871;38259;12279;44097;27252|]] do
                     let data = Array.map uint16 values
-                    let baseline =
+                    let axis =
                         if w=7 then ChunkCore.ChunkFunctions.convolveNativeX<uint16> taps
                         else ChunkCore.ChunkFunctions.convolveNativeY<uint16> taps
-                    let historical () =
+                    let direct () =
                         let c = Chunk.create<uint16> (uint64 w,uint64 h,1UL)
                         data.AsSpan().CopyTo(Chunk.span c)
                         try
-                            let output = baseline c
+                            let output = axis c
                             try (Chunk.span output).ToArray()
                             finally Chunk.decRef output
                         finally Chunk.decRef c
@@ -697,7 +685,8 @@ let suite =
                             sum <- MathF.FusedMultiplyAdd(float32 data[j],taps[j-x+3],sum)
                         uint16 (MathF.Round sum))
                     Expect.equal fused[3] (if w=7 then 25501us else 31816us) "Reviewed center"
-                    checkUInt16 (make w h) w h 1 3 1 data (if preferred then fused else historical ()))
+                    Expect.sequenceEqual (direct ()) fused "Direct chunk API"
+                    checkUInt16 (make w h) w h 1 3 1 data fused)
 
         testCase "axis kernels include long Z support and sixth derivatives" <| fun _ ->
             balanced (fun () ->
@@ -779,8 +768,7 @@ let suite =
                         |> Async.RunSynchronously
                         Expect.equal z d "Final partial batch"
                         checkCalls before (int64 d)
-                        if required then
-                            Expect.equal ((Chunk.stats()).Created-rentals) (int64 (d*(1+expected.Length))) "Only inputs and results"
+                        Expect.equal ((Chunk.stats()).Created-rentals) (int64 (d*(1+expected.Length))) "Only inputs and results"
                     check (gradientVector 0. 1u) [|dx value; dy value; dz value|]
                     check (hessianUpper 0. 1) [|xx; dy (dx value); dz (dx value); yy; dz (dy value); zz|])
 
@@ -860,44 +848,41 @@ let suite =
                         finally Chunk.decRef dst
                 checkCalls before 36L)
 
-        testCase "unsupported stages fallback or refuse before enumeration" <| fun _ ->
+        testCase "invalid convolutions fail before enumeration; host morphology remains available" <| fun _ ->
             let before = KernelBackend.snapshot()
-            let reject f =
-                if required then Expect.throwsT<NotSupportedException> f "Strict rejection"
-                else f ()
-            reject (fun () -> convolve<uint32> kernel |> ignore)
-            reject (fun () -> convolveZ<double> [|1.f|] |> ignore)
+            let unsupported f = Expect.throwsT<NotSupportedException> f "No retired fallback"
+            unsupported (fun () -> convolve<uint32> kernel |> ignore)
+            unsupported (fun () -> convolveZ<double> [|1.f|] |> ignore)
 
-            reject (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
-            reject (fun () -> binaryDilate 3u |> ignore)
-            reject (fun () -> binaryErode 3u |> ignore)
-            if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk" then
-                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 5L "Explicit fallback"
+            unsupported (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
+            binaryDilate 3u |> ignore
+            binaryErode 3u |> ignore
+            Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 3L "Only invalid kernels"
 
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
                 let before = KernelBackend.snapshot()
-                let selections =
+                let mandatory =
                     [ (fun () -> convolve<float32> kernel |> ignore)
                       (fun () -> convolve<byte> (Array3D.create 1 1 1 1.f) |> ignore)
                       (fun () -> convolveX<sbyte> [|0.5f|] |> ignore)
-                      (fun () -> threshold<int16> -1.5 |> ignore)
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
                       (fun () -> medianInt32 1 |> ignore)
                       (fun () -> sobelMagnitude () |> ignore)
-                      (fun () -> imageHistogramDense<byte> () |> ignore)
                       (fun () -> ChunkFunctions.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)
-                      (fun () -> signedDistanceBand 2u 3u |> ignore)
+                      (fun () -> signedDistanceBand 2u 3u |> ignore) ]
+                let selections =
+                    [ (fun () -> threshold<int16> -1.5 |> ignore)
+                      (fun () -> imageHistogramDense<byte> () |> ignore)
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
-                for select in selections do
-                    if required then Expect.throwsT<PlatformNotSupportedException> select "Fail closed"
-                    else select ()
+                for select in mandatory @ selections do
+                    Expect.throwsT<PlatformNotSupportedException> select "Fail closed"
                 Expect.equal ((KernelBackend.snapshot()).Unavailable-before.Unavailable)
-                    (int64 selections.Length) "ABI unavailable"
+                    (int64 (mandatory.Length + selections.Length)) "ABI unavailable"
 
-        if required && not missing then
-            testCase "Rust fractional geometry matches the C++ reference on non-square planes" <| fun _ ->
+        if not missing then
+            testCase "Rust fractional geometry matches independent interpolation on non-square planes" <| fun _ ->
                 balanced (fun () ->
                     let check (convert:int -> 'T) =
                         let make offset =
@@ -919,17 +904,41 @@ let suite =
                                         else Expect.equal a[i] b[i] "Round only after Z"
                                 finally Chunk.decRef actual
                             finally Chunk.decRef expected
+                        let lerp (a:float) b t = Math.FusedMultiplyAdd(b-a,t,a)
+                        let sample (src:Chunk<'T>) nearest x y =
+                            let get i j = Convert.ToDouble(box ((Chunk.span src)[j*7+i]))
+                            if nearest then
+                                let i,j = int (floor (x+0.5)),int (floor (y+0.5))
+                                if i<0 || j<0 || i>=7 || j>=3 then 0. else get i j
+                            elif x<0. || y<0. || x>6. || y>2. then 0.
+                            else
+                                let i,j = int x,int y
+                                let row k = lerp (get i k) (get (min 6 (i+1)) k) (x-float i)
+                                lerp (row j) (row (min 2 (j+1))) (y-float j)
+                        let reference w h f =
+                            let dst = Chunk.create<'T> (uint64 w,uint64 h,1UL)
+                            for i = 0 to w*h-1 do
+                                let value:float = f (float (i%w)) (float (i/w))
+                                (Chunk.span dst)[i] <- unbox (Convert.ChangeType(value,typeof<'T>))
+                            dst
+                        let rotated angle dx dy x y =
+                            let c,s = cos angle,sin angle
+                            let u,v = x-1.3-dx,y-1.1-dy
+                            sample lower false (Math.FusedMultiplyAdd(c,u,-s*v)+1.3) (Math.FusedMultiplyAdd(s,u,c*v)+1.1)
                         try
                             let rotation,shift = (1.3,1.1,-0.31),(0.7,-0.23)
-                            compare (ChunkCore.ChunkFunctions.euler2DTransformNativeChunk rotation shift lower)
+                            compare (reference 7 3 (rotated 0.31 0.7 -0.23))
                                 (fun () -> euler2DTransform rotation shift lower)
-                            compare (ChunkCore.ChunkFunctions.euler2DRotateNativeChunk (1.3,1.1) 0.31 lower)
-                                (fun () -> KernelBackend.euler2D false (1.3,1.1,0.31) (0.,0.) lower)
-                            for nearest,mode in [true,ChunkCore.ChunkFunctions.NearestNeighbor; false,ChunkCore.ChunkFunctions.Linear] do
-                                compare (ChunkCore.ChunkFunctions.resample2DNativeChunk mode 9u 4u 0.8 0.9 lower)
-                                    (fun () -> KernelBackend.resample2D nearest 9u 4u 0.8 0.9 lower)
-                                compare (ChunkCore.ChunkFunctions.resize3DPairSliceNativeChunk mode 9u 4u 0.8 0.9 0.4 lower upper)
-                                    (fun () -> KernelBackend.resizePair nearest 9u 4u 0.8 0.9 0.4 lower upper)
+                            compare (reference 7 3 (rotated 0.31 0. 0.))
+                                (fun () -> ChunkCore.NativeKernels.euler2D false (1.3,1.1,0.31) (0.,0.) lower)
+                            for nearest in [true;false] do
+                                let scaled c x y = sample c nearest (x*0.8) (y*0.9)
+                                compare (reference 9 4 (scaled lower))
+                                    (fun () -> ChunkCore.NativeKernels.resample2D nearest 9u 4u 0.8 0.9 lower)
+                                compare (reference 9 4 (fun x y ->
+                                    let a = scaled lower x y
+                                    if nearest then a else lerp a (scaled upper x y) 0.4))
+                                    (fun () -> ChunkCore.NativeKernels.resizePair nearest 9u 4u 0.8 0.9 0.4 lower upper)
                         finally
                             Chunk.decRef lower
                             Chunk.decRef upper
@@ -961,8 +970,8 @@ let suite =
                     let data = Chunk.create<byte> (1UL,1UL,1UL)
                     try
                         let planes = [|src; src; {src with ByteLength = 8}|]
-                        Expect.throws (fun () -> KernelBackend.vectorStencilAt KernelBackend.Hessian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
-                        Expect.throws (fun () -> KernelBackend.scalarStencilAt KernelBackend.Laplacian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
+                        Expect.throws (fun () -> ChunkCore.NativeKernels.vectorStencilAt ChunkCore.NativeKernels.Hessian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
+                        Expect.throws (fun () -> ChunkCore.NativeKernels.scalarStencilAt ChunkCore.NativeKernels.Laplacian {Depth=3UL;Z=1UL;First=0UL} planes |> ignore) "Short last plane"
                         data.Bytes[0] <- 5uy
                         let counts = Array.zeroCreate<uint64> 256
                         counts[5] <- UInt64.MaxValue
@@ -1001,17 +1010,17 @@ let suite =
                         guard dst.Bytes
                         (Chunk.span src).Fill 3us
                         (Chunk.span plane).Fill 1.f
-                        KernelBackend.thresholdInto 2. src mask
-                        KernelBackend.convolveInto 1 1 1 [|2.f|] [|plane|] dst
+                        ChunkCore.NativeKernels.thresholdInto 2. src mask
+                        ChunkCore.NativeKernels.convolveInto 1 1 1 [|2.f|] [|plane|] dst
                         checkTail mask
                         checkTail dst
                         // A staged copy on either side would conceal the overlap from Rust.
                         Expect.throwsT<ArgumentException>
-                            (fun () -> KernelBackend.thresholdInto 2. src {mask with Bytes=src.Bytes}) "Mask alias"
+                            (fun () -> ChunkCore.NativeKernels.thresholdInto 2. src {mask with Bytes=src.Bytes}) "Mask alias"
                         Expect.throwsT<ArgumentException>
-                            (fun () -> KernelBackend.convolveInto 1 1 1 [|2.f|] [|plane|] plane) "Plane alias"
+                            (fun () -> ChunkCore.NativeKernels.convolveInto 1 1 1 [|2.f|] [|plane|] plane) "Plane alias"
                         Expect.throwsT<ArgumentException>
-                            (fun () -> KernelBackend.convolveInto 1 1 1 [|2.f|] [|src|] src) "UInt16 plane alias"
+                            (fun () -> ChunkCore.NativeKernels.convolveInto 1 1 1 [|2.f|] [|src|] src) "UInt16 plane alias"
                     finally
                         Chunk.decRef src
                         Chunk.decRef mask
@@ -1029,7 +1038,7 @@ let suite =
                     Expect.throws run "Native rejected truncated plane"
                     Expect.isGreaterThan (KernelBackend.snapshot()).Errors before.Errors "Errors must not trigger fallback")
 
-        if required && not missing then
+        if not missing then
             testCase "slow consumer bounds long halo and disposal returns worker rentals" <| fun _ ->
                 for stage in [StackConvolve.convolveNativeZParallelCollect<float32> (Array.create 65 1.f) 3
                               StackMedian.medianNativeNthElementFloat32ParallelCollect 32 3] do

@@ -1,6 +1,7 @@
 *.dll
 .DS_Store
 *.dylib
+/lib/libchunkprocessing_ffi.so
 *.fs~
 *.out
 **/bin

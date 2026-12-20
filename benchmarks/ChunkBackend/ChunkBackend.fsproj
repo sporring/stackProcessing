@@ -7,7 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/StackProcessing/StackProcessing.fsproj" />
-    <Compile Include="Batch.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 </Project>

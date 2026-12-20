@@ -113,11 +113,11 @@ under MPL-2.0. For a port based on StackProcessing source:
    process. Verify permission separately for any code or fixture actually
    copied.
 
-The managed threshold and convolution kernels are candidates for the first
-ports. Review each selected symbol and its helpers at the pinned revision.
-Treat ports that use `lowlevel.cpp` as a separate review, including whether
-the selected code can be extracted without the unresolved distance-transform
-routine or linked dependencies.
+The current host consumes ChunkProcessing for thresholding, convolution and
+other kernels. Record the revision and include its corresponding notices
+and source information when shipping the binding and native library.
+Historical ports from `lowlevel.cpp` still need a separate provenance
+review. Its distance transform was removed, not relicensed.
 
 ## Release Checks
 
@@ -132,7 +132,7 @@ routine or linked dependencies.
   [NuGet pack metadata](https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#pack-target).
 - Resolve the FFTW and Zarr.NET distribution terms for the actual source and
   binary combinations. Confirm `lowlevel.cpp` provenance before making an
-  MPL claim for that file or redistributing it on that basis. If the EDT code
+  MPL claim for that file or redistributing it on that basis. For historical copies, if the EDT code
   came from the GPL reference, restore the required attribution and honor
   its license, obtain separate permission, or replace it with an independent
   implementation.
@@ -143,6 +143,6 @@ routine or linked dependencies.
   inventory components included in its exact binary.
 
 These are release checks for the current inventory. The unresolved questions
-are the EDT's origin, surviving pre-license contributions, full artifact-level
+include the retired EDT's origin, surviving pre-license contributions, full artifact-level
 dependency terms, and permissions for any additional external assets. See the
 [developer release process](../notes/DeveloperReleaseProcess.md).

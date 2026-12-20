@@ -1,5 +1,41 @@
 # ChunkProcessing experiments
 
+## Required ChunkProcessing, no runtime selector
+
+StackProcessing based on `1cec8cd0`, ChunkProcessing working tree at
+`68f9e20`, Zarr.NET `4375831`. Apple M1, macOS arm64, .NET 10 Release.
+The rebuilt lowlevel library exports 13 TIFF and 21 FFTW entry points;
+all 33 custom computational exports were removed.
+
+* StackProcessing.Tests: 118/118 with the reduced library. Backend subset:
+  44/44 with lowlevel absent. Separate missing-wrapper and missing-native
+  checks both reported the required error. This does not remove the need
+  for lowlevel when using TIFF or FFTW.
+* The derivative probe checked 1,008 planes exactly. The smoothWGauss
+  sample built with both binding files copied to its output.
+* [Raw measurements](../benchmarks/ChunkBackend/results/retired.csv):
+  18/18 full outputs matched independent scalar FMA or NumPy oracles
+  bit for bit. Fresh processes, 33 x 64 x 131 ZYX, median milliseconds
+  of seven trials following first call and two warm-ups. Each pair is
+  **one worker / three workers**. TIFF and Zarr include reads and writes.
+
+| Kernel | Resident ms | TIFF ms | Zarr ms | Calls per trial |
+|---|---:|---:|---:|---:|
+| Float32 convolution 5³ | 7.00 / 1.68 | 62.13 / 77.49 | 504.13 / 418.13 | 33 |
+| UInt16 Gaussian XYZ, 7 taps | 3.07 / 4.07 | 73.00 / 78.72 | 510.74 / 598.03 | 99 |
+| UInt16 median, radius 1 | 121.84 / 63.16 | 160.64 / 116.17 | 348.90 / 606.27 | 33 |
+
+Worker count is not a universal speedup, especially for small I/O workloads.
+The CSV also records live bytes, pool activity, allocations, RSS and first
+calls. These measurements validate the single route, not a paired speedup.
+Linux and Windows still need verification.
+
+## Historical experiments
+
+Everything below describes earlier revisions. Environment switches, C++
+comparators and paired-run options mentioned there no longer exist. For
+the old benchmark harness see revision `1cec8cd0`.
+
 ## Fused plane migration (ChunkProcessing 68f9e20)
 
 Host 92a533c0 plus this migration, sibling working tree including its untracked
@@ -431,7 +467,7 @@ not separately instrumented. The original threshold does not call native.
 ## Should calls batch outputs?
 
 The existing stage emits one plane per stride-one window on both backends.
-[Batch probe](../benchmarks/ChunkBackend/Batch.fs) isolated the multi-plane
+The batch probe (revision `1cec8cd0`, `benchmarks/ChunkBackend/Batch.fs`) isolated the multi-plane
 C++ entry with one caller, fresh pin tables per call, independent resident
 planes, 65 outputs and a short last batch. Seven-run medians after checking
 the entire result exactly against B=1. Plane pins and maximum simultaneously

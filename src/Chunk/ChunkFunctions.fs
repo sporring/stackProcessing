@@ -122,339 +122,6 @@ module ChunkFunctions =
         for i in 0 .. span.Length - 1 do
             span[i] <- value
 
-    module LowLevelNative =
-        [<Literal>]
-        let LibraryPath = "lowlevel"
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_median_uint16_nth_slab")>]
-        extern void medianUInt16NthSlab(
-            nativeint slices,
-            nativeint output,
-            int width,
-            int height,
-            int windowLength,
-            int radius,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_median_uint8_nth_slab")>]
-        extern void medianUInt8NthSlab(
-            nativeint slices,
-            nativeint output,
-            int width,
-            int height,
-            int windowLength,
-            int radius,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_median_int32_nth_slab")>]
-        extern void medianInt32NthSlab(
-            nativeint slices,
-            nativeint output,
-            int width,
-            int height,
-            int windowLength,
-            int radius,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_median_float32_nth_slab")>]
-        extern void medianFloat32NthSlab(
-            nativeint slices,
-            nativeint output,
-            int width,
-            int height,
-            int windowLength,
-            int radius,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_slab")>]
-        extern void convolveFloat32Slab(
-            nativeint slices,
-            nativeint output,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_slices")>]
-        extern void convolveFloat32Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint8_slices")>]
-        extern void convolveUInt8Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int8_slices")>]
-        extern void convolveInt8Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint16_slices")>]
-        extern void convolveUInt16Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int16_slices")>]
-        extern void convolveInt16Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int32_slices")>]
-        extern void convolveInt32Slices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelWidth,
-            int kernelHeight,
-            int kernelDepth,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint8_x_slices")>]
-        extern void convolveUInt8XSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint8_y_slices")>]
-        extern void convolveUInt8YSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint8_z_slices")>]
-        extern void convolveUInt8ZSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int8_x_slices")>]
-        extern void convolveInt8XSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int8_y_slices")>]
-        extern void convolveInt8YSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int8_z_slices")>]
-        extern void convolveInt8ZSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint16_x_slices")>]
-        extern void convolveUInt16XSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint16_y_slices")>]
-        extern void convolveUInt16YSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_uint16_z_slices")>]
-        extern void convolveUInt16ZSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int32_x_slices")>]
-        extern void convolveInt32XSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int32_y_slices")>]
-        extern void convolveInt32YSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_int32_z_slices")>]
-        extern void convolveInt32ZSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_x_slices")>]
-        extern void convolveFloat32XSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_y_slices")>]
-        extern void convolveFloat32YSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_z_slices")>]
-        extern void convolveFloat32ZSlices(nativeint slices, nativeint outputs, nativeint kernel, int width, int height, int windowLength, int kernelLength, int outputStart, int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_vector_components_slices")>]
-        extern int convolveFloat32VectorComponentsSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int components,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount,
-            int axis)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_vector_components_x_slices")>]
-        extern int convolveFloat32VectorComponentsXSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int components,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_vector_components_y_slices")>]
-        extern int convolveFloat32VectorComponentsYSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int components,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_convolve_float32_vector_components_z_slices")>]
-        extern int convolveFloat32VectorComponentsZSlices(
-            nativeint slices,
-            nativeint outputs,
-            nativeint kernel,
-            int width,
-            int height,
-            int components,
-            int windowLength,
-            int kernelLength,
-            int outputStart,
-            int outputCount)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_signed_distance_band_uint8_slices")>]
-        extern int signedDistanceBandUInt8Slices(
-            nativeint slices,
-            nativeint outputs,
-            int width,
-            int height,
-            int windowLength,
-            int outputStart,
-            int outputCount,
-            float32 bandRadius)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_resample_2d")>]
-        extern int resample2D(
-            nativeint input,
-            nativeint output,
-            int pixelType,
-            int inputWidth,
-            int inputHeight,
-            int outputWidth,
-            int outputHeight,
-            double spacingX,
-            double spacingY,
-            int interpolation)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_resize_3d_pair_slice")>]
-        extern int resize3DPairSlice(
-            nativeint lower,
-            nativeint upper,
-            nativeint output,
-            int pixelType,
-            int inputWidth,
-            int inputHeight,
-            int outputWidth,
-            int outputHeight,
-            double spacingX,
-            double spacingY,
-            double zFraction,
-            int interpolation)
-
-        [<DllImport(LibraryPath, EntryPoint = "sp_euler_2d")>]
-        extern int euler2D(
-            nativeint input,
-            nativeint output,
-            int pixelType,
-            int width,
-            int height,
-            double centerX,
-            double centerY,
-            double angle,
-            double dx,
-            double dy,
-            int inverse,
-            int interpolation)
-
-        let ensureAvailable () =
-            let mutable handle = nativeint 0
-            let searchPath = Nullable(DllImportSearchPath.AssemblyDirectory)
-            if NativeLibrary.TryLoad(LibraryPath, typeof<ChunkLayout>.Assembly, searchPath, &handle) then
-                NativeLibrary.Free(handle)
-            else
-                invalidOp "Native StackProcessing helper 'lowlevel' was not found. Build it with lowlevel/build.sh or lowlevel/build.ps1 so the platform library is placed in the solution lib directory and copied to the application output."
-
     let copyChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
         let output = create<'T> chunk.Size
         try
@@ -2176,67 +1843,8 @@ module ChunkFunctions =
             reraise()
 
     let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
-        let output = Chunk.create<uint8> chunk.Size
-        try
-            let t = typeof<'T>
-            let outputPixels = output.Bytes.AsSpan(0, output.ByteLength)
-            if t = typeof<uint8> then
-                let threshold = byte (Math.Clamp(Math.Ceiling(threshold), 0.0, 255.0))
-                let inputPixels = chunk.Bytes.AsSpan(0, chunk.ByteLength)
-                thresholdUInt8Vector threshold inputPixels outputPixels
-            elif t = typeof<int8> then
-                let threshold = sbyte (Math.Clamp(Math.Ceiling(threshold), float SByte.MinValue, float SByte.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, sbyte>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            elif t = typeof<uint16> then
-                let threshold = uint16 (Math.Clamp(Math.Ceiling(threshold), 0.0, float UInt16.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            elif t = typeof<int16> then
-                let threshold = int16 (Math.Clamp(Math.Ceiling(threshold), float Int16.MinValue, float Int16.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            elif t = typeof<uint32> then
-                let threshold = uint32 (Math.Clamp(Math.Ceiling(threshold), 0.0, float UInt32.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                for i = 0 to inputPixels.Length - 1 do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-            elif t = typeof<int32> then
-                let threshold = int32 (Math.Clamp(Math.Ceiling(threshold), float Int32.MinValue, float Int32.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            elif t = typeof<float32> then
-                let threshold = float32 threshold
-                let inputPixels = MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            elif t = typeof<float> then
-                let inputPixels = MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-                    i <- i + 1
-            else
-                invalidArg "T" $"ChunkFunctions.threshold supports Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, and Float chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
+        NativeKernels.threshold<'T> threshold chunk
+
 
     let castChunkToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
         let output = Chunk.create<uint8> chunk.Size
@@ -2661,55 +2269,6 @@ module ChunkFunctions =
                 Chunk.decRef output
                 reraise()
 
-    let private nativePixelType<'T> =
-        let t = typeof<'T>
-        if t = typeof<uint8> then 1
-        elif t = typeof<int8> then 2
-        elif t = typeof<uint16> then 3
-        elif t = typeof<int16> then 4
-        elif t = typeof<int32> then 5
-        elif t = typeof<float32> then 6
-        else
-            invalidArg "T" $"Chunk native 2D resampling supports UInt8, Int8, UInt16, Int16, Int32, and Float32 chunks, got {t.Name}."
-
-    let private validateNative2DSlice name (chunk: Chunk<'T>) =
-        let width64, height64, depth64 = chunk.Size
-        if depth64 <> 1UL then
-            invalidArg name $"Chunk native 2D resampling expects 2D slice chunks with depth 1, got {chunk.Size}."
-        if width64 > uint64 Int32.MaxValue || height64 > uint64 Int32.MaxValue then
-            invalidArg name $"Chunk native 2D resampling dimensions must fit Int32, got {chunk.Size}."
-        int width64, int height64
-
-    let private runNative2DUnary<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        name
-        outputSize
-        nativeCall
-        (chunk: Chunk<'T>)
-        =
-        LowLevelNative.ensureAvailable ()
-        let output = Chunk.create<'T> outputSize
-        let mutable inputHandle = Unchecked.defaultof<GCHandle>
-        let mutable outputHandle = Unchecked.defaultof<GCHandle>
-        let mutable inputPinned = false
-        let mutable outputPinned = false
-        try
-            try
-                inputHandle <- GCHandle.Alloc(chunk.Bytes, GCHandleType.Pinned)
-                inputPinned <- true
-                outputHandle <- GCHandle.Alloc(output.Bytes, GCHandleType.Pinned)
-                outputPinned <- true
-                let status = nativeCall (inputHandle.AddrOfPinnedObject()) (outputHandle.AddrOfPinnedObject())
-                if status <> 0 then
-                    invalidOp $"{name} failed in native helper with status {status}."
-                output
-            finally
-                if outputPinned then outputHandle.Free()
-                if inputPinned then inputHandle.Free()
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
-
     let resample2DNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         interpolation
         outputWidth
@@ -2723,17 +2282,7 @@ module ChunkFunctions =
         if spacingX <= 0.0 then invalidArg "spacingX" "Chunk resample2D expects positive X spacing."
         if spacingY <= 0.0 then invalidArg "spacingY" "Chunk resample2D expects positive Y spacing."
 
-        let inputWidth, inputHeight = validateNative2DSlice "chunk" chunk
-        let outputWidthI = checkedUIntToInt "outputWidth" outputWidth
-        let outputHeightI = checkedUIntToInt "outputHeight" outputHeight
-        let pixelType = nativePixelType<'T>
-        let interpolation = ResampleInterpolation.toNative interpolation
-        runNative2DUnary
-            "sp_resample_2d"
-            (uint64 outputWidth, uint64 outputHeight, 1UL)
-            (fun input output ->
-                LowLevelNative.resample2D(input, output, pixelType, inputWidth, inputHeight, outputWidthI, outputHeightI, spacingX, spacingY, interpolation))
-            chunk
+        NativeKernels.resample2D (interpolation = NearestNeighbor) outputWidth outputHeight spacingX spacingY chunk
 
     let resize3DPairSliceNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         interpolation
@@ -2745,10 +2294,6 @@ module ChunkFunctions =
         (lower: Chunk<'T>)
         (upper: Chunk<'T>)
         =
-        let inputWidth, inputHeight = validateNative2DSlice "lower" lower
-        let upperWidth, upperHeight = validateNative2DSlice "upper" upper
-        if inputWidth <> upperWidth || inputHeight <> upperHeight then
-            invalidArg "upper" $"Chunk resize3D expects matching source slice sizes, got lower={lower.Size}, upper={upper.Size}."
         if outputWidth = 0u then invalidArg "outputWidth" "Chunk resize3D expects a positive output width."
         if outputHeight = 0u then invalidArg "outputHeight" "Chunk resize3D expects a positive output height."
         if spacingX <= 0.0 then invalidArg "spacingX" "Chunk resize3D expects positive X spacing."
@@ -2756,80 +2301,21 @@ module ChunkFunctions =
         if zFraction < 0.0 || zFraction > 1.0 then
             invalidArg "zFraction" $"Chunk resize3D expects zFraction in [0, 1], got {zFraction}."
 
-        let outputWidthI = checkedUIntToInt "outputWidth" outputWidth
-        let outputHeightI = checkedUIntToInt "outputHeight" outputHeight
-        let pixelType = nativePixelType<'T>
-        let interpolation = ResampleInterpolation.toNative interpolation
-        LowLevelNative.ensureAvailable ()
-        let output = Chunk.create<'T> (uint64 outputWidth, uint64 outputHeight, 1UL)
-        let mutable lowerHandle = Unchecked.defaultof<GCHandle>
-        let mutable upperHandle = Unchecked.defaultof<GCHandle>
-        let mutable outputHandle = Unchecked.defaultof<GCHandle>
-        let mutable lowerPinned = false
-        let mutable upperPinned = false
-        let mutable outputPinned = false
-
-        try
-            try
-                lowerHandle <- GCHandle.Alloc(lower.Bytes, GCHandleType.Pinned)
-                lowerPinned <- true
-                upperHandle <- GCHandle.Alloc(upper.Bytes, GCHandleType.Pinned)
-                upperPinned <- true
-                outputHandle <- GCHandle.Alloc(output.Bytes, GCHandleType.Pinned)
-                outputPinned <- true
-
-                LowLevelNative.resize3DPairSlice(
-                    lowerHandle.AddrOfPinnedObject(),
-                    upperHandle.AddrOfPinnedObject(),
-                    outputHandle.AddrOfPinnedObject(),
-                    pixelType,
-                    inputWidth,
-                    inputHeight,
-                    outputWidthI,
-                    outputHeightI,
-                    spacingX,
-                    spacingY,
-                    zFraction,
-                    interpolation)
-                |> NativeSp.checkStatus "sp_resize_3d_pair_slice"
-
-                output
-            finally
-                if outputPinned then outputHandle.Free()
-                if upperPinned then upperHandle.Free()
-                if lowerPinned then lowerHandle.Free()
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
+        NativeKernels.resizePair (interpolation = NearestNeighbor) outputWidth outputHeight spacingX spacingY zFraction lower upper
 
     let euler2DTransformNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (centerX, centerY, angle)
         (dx, dy)
         (chunk: Chunk<'T>)
         =
-        let width, height = validateNative2DSlice "chunk" chunk
-        let pixelType = nativePixelType<'T>
-        runNative2DUnary
-            "sp_euler_2d.transform"
-            chunk.Size
-            (fun input output ->
-                LowLevelNative.euler2D(input, output, pixelType, width, height, centerX, centerY, angle, dx, dy, 1, ResampleInterpolation.toNative Linear))
-            chunk
+        NativeKernels.euler2D true (centerX,centerY,angle) (dx,dy) chunk
 
     let euler2DRotateNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (centerX, centerY)
         angle
         (chunk: Chunk<'T>)
         =
-        let width, height = validateNative2DSlice "chunk" chunk
-        let pixelType = nativePixelType<'T>
-        runNative2DUnary
-            "sp_euler_2d.rotate"
-            chunk.Size
-            (fun input output ->
-                LowLevelNative.euler2D(input, output, pixelType, width, height, centerX, centerY, angle, 0.0, 0.0, 0, ResampleInterpolation.toNative Linear))
-            chunk
+        NativeKernels.euler2D false (centerX,centerY,angle) (0.,0.) chunk
 
     let private validateOddKernel name (kernel: float32[]) =
         if isNull kernel then
@@ -2837,26 +2323,6 @@ module ChunkFunctions =
         if kernel.Length = 0 || kernel.Length % 2 = 0 then
             invalidArg name $"Chunk convolution expects a non-empty odd-length kernel, got {kernel.Length}."
         kernel.Length / 2
-
-    let private validateUInt8Slice name (chunk: Chunk<uint8>) =
-        let width64, height64, depth64 = chunk.Size
-        if depth64 <> 1UL then
-            invalidArg name $"Chunk convolution expects 2D slice chunks with depth 1, got {chunk.Size}."
-        if width64 > uint64 Int32.MaxValue || height64 > uint64 Int32.MaxValue then
-            invalidArg name $"Chunk convolution dimensions must fit Int32, got {chunk.Size}."
-        int width64, int height64
-
-    let private validateUInt8Window name (window: Chunk<uint8>[]) =
-        if isNull window then
-            nullArg name
-        if window.Length = 0 then
-            invalidArg name "Chunk convolution expects at least one input slice."
-        let width, height = validateUInt8Slice $"{name}[0]" window[0]
-        for i in 1 .. window.Length - 1 do
-            let otherWidth, otherHeight = validateUInt8Slice $"{name}[{i}]" window[i]
-            if otherWidth <> width || otherHeight <> height then
-                invalidArg name $"Chunk convolution expects all input slices to have size {width}x{height}, got {window[i].Size} at index {i}."
-        width, height
 
     let private flattenKernel (kernel: float32[,,]) =
         let width = kernel.GetLength(0)
@@ -2879,74 +2345,22 @@ module ChunkFunctions =
         if outputCount < 1 then
             invalidArg "outputCount" $"Chunk native convolution expects positive outputCount, got {outputCount}."
 
-        let width, height = validateUInt8Window "window" window
-        let kernelWidth, kernelHeight, kernelDepth, nativeKernel = flattenKernel kernel
-        LowLevelNative.ensureAvailable ()
-
-        let outputs =
-            Array.init outputCount (fun _ -> create<uint8> (uint64 width, uint64 height, 1UL))
-
-        let inputHandles = Array.zeroCreate<GCHandle> window.Length
-        let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-        let mutable retainedInputHandles = 0
-        let mutable retainedOutputHandles = 0
-        let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable inputPointersPinned = false
-        let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable outputPointersPinned = false
-        let mutable kernelHandle = Unchecked.defaultof<GCHandle>
-        let mutable kernelPinned = false
-
+        if isNull window || outputStart > window.Length - outputCount then
+            invalidArg "window" "The convolution output range must lie inside the supplied window."
+        let kx,ky,kz,taps = flattenKernel kernel
+        if kx%2=0 || ky%2=0 || kz%2=0 then invalidArg "kernel" "Expected odd kernel extents."
+        let outputs = ResizeArray<Chunk<byte>>(outputCount)
         try
-            try
-                let inputPointers = Array.zeroCreate<nativeint> window.Length
-                for i in 0 .. window.Length - 1 do
-                    inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                    retainedInputHandles <- retainedInputHandles + 1
-                    inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
-
-                let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-                for i in 0 .. outputs.Length - 1 do
-                    outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                    retainedOutputHandles <- retainedOutputHandles + 1
-                    outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-                inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-                inputPointersPinned <- true
-                outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-                outputPointersPinned <- true
-                kernelHandle <- GCHandle.Alloc(nativeKernel, GCHandleType.Pinned)
-                kernelPinned <- true
-
-                LowLevelNative.convolveUInt8Slices(
-                    inputPointerHandle.AddrOfPinnedObject(),
-                    outputPointerHandle.AddrOfPinnedObject(),
-                    kernelHandle.AddrOfPinnedObject(),
-                    width,
-                    height,
-                    window.Length,
-                    kernelWidth,
-                    kernelHeight,
-                    kernelDepth,
-                    outputStart,
-                    outputCount)
-
-                outputs |> Array.toList
-            with
-            | _ ->
-                outputs |> Array.iter decRef
-                reraise()
-        finally
-            if kernelPinned then
-                kernelHandle.Free()
-            if outputPointersPinned then
-                outputPointerHandle.Free()
-            if inputPointersPinned then
-                inputPointerHandle.Free()
-            for i in 0 .. retainedOutputHandles - 1 do
-                outputHandles[i].Free()
-            for i in 0 .. retainedInputHandles - 1 do
-                inputHandles[i].Free()
+            for z = outputStart to outputStart+outputCount-1 do
+                let first = max 0 (z-kz/2)
+                let last = min (window.Length-1) (z+kz/2)
+                let region : NativeKernels.PlaneRegion = {Depth=uint64 window.Length; Z=uint64 z; First=uint64 first}
+                let items = if last-first+1=window.Length then window else window[first..last]
+                outputs.Add(NativeKernels.convolve kx ky kz taps region items)
+            List.ofSeq outputs
+        with _ ->
+            Seq.iter decRef outputs
+            reraise()
 
     let private kernelX (kernel: float32[]) =
         let values = Array3D.zeroCreate<float32> kernel.Length 1 1
@@ -2992,166 +2406,22 @@ module ChunkFunctions =
             outputs |> List.iter decRef
             invalidOp $"Native Z convolution unexpectedly returned {outputs.Length} outputs."
 
-    type private NativeAxis =
-        | NativeX
-        | NativeY
-        | NativeZ
-
-    let private validateScalarSlice<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name (chunk: Chunk<'T>) =
-        let width64, height64, depth64 = chunk.Size
-        if depth64 <> 1UL then
-            invalidArg name $"Chunk convolution expects 2D slice chunks with depth 1, got {chunk.Size}."
-        if width64 > uint64 Int32.MaxValue || height64 > uint64 Int32.MaxValue then
-            invalidArg name $"Chunk convolution dimensions must fit Int32, got {chunk.Size}."
-        int width64, int height64
-
-    let private validateScalarWindow<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name (window: Chunk<'T>[]) =
-        if isNull window then
-            nullArg name
-        if window.Length = 0 then
-            invalidArg name "Chunk convolution expects at least one input slice."
-        let width, height = validateScalarSlice $"{name}[0]" window[0]
-        for i in 1 .. window.Length - 1 do
-            let otherWidth, otherHeight = validateScalarSlice $"{name}[{i}]" window[i]
-            if otherWidth <> width || otherHeight <> height then
-                invalidArg name $"Chunk convolution expects all input slices to have size {width}x{height}, got {window[i].Size} at index {i}."
-        width, height
-
-    let private invokeNativeAxis<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        axis
-        slices
-        outputs
-        kernel
-        width
-        height
-        windowLength
-        kernelLength
-        outputStart
-        outputCount
-        =
-        let t = typeof<'T>
-        match axis with
-        | NativeX when t = typeof<uint8> -> LowLevelNative.convolveUInt8XSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeY when t = typeof<uint8> -> LowLevelNative.convolveUInt8YSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeZ when t = typeof<uint8> -> LowLevelNative.convolveUInt8ZSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeX when t = typeof<int8> -> LowLevelNative.convolveInt8XSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeY when t = typeof<int8> -> LowLevelNative.convolveInt8YSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeZ when t = typeof<int8> -> LowLevelNative.convolveInt8ZSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeX when t = typeof<uint16> -> LowLevelNative.convolveUInt16XSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeY when t = typeof<uint16> -> LowLevelNative.convolveUInt16YSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeZ when t = typeof<uint16> -> LowLevelNative.convolveUInt16ZSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeX when t = typeof<int32> -> LowLevelNative.convolveInt32XSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeY when t = typeof<int32> -> LowLevelNative.convolveInt32YSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeZ when t = typeof<int32> -> LowLevelNative.convolveInt32ZSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeX when t = typeof<float32> -> LowLevelNative.convolveFloat32XSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeY when t = typeof<float32> -> LowLevelNative.convolveFloat32YSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | NativeZ when t = typeof<float32> -> LowLevelNative.convolveFloat32ZSlices(slices, outputs, kernel, width, height, windowLength, kernelLength, outputStart, outputCount)
-        | _ ->
-            invalidArg "T" $"Chunk native axis convolution supports UInt8, Int8, UInt16, Int32, and Float32 chunks, got {t.Name}."
-
-    let private convolveNativeAxis<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        axis
-        (kernel: float32[])
-        outputStart
-        outputCount
-        (window: Chunk<'T>[])
-        =
-        validateOddKernel "kernel" kernel |> ignore
-        if outputStart < 0 then
-            invalidArg "outputStart" $"Chunk native axis convolution expects non-negative outputStart, got {outputStart}."
-        if outputCount < 1 then
-            invalidArg "outputCount" $"Chunk native axis convolution expects positive outputCount, got {outputCount}."
-
-        let width, height = validateScalarWindow "window" window
-        LowLevelNative.ensureAvailable ()
-
-        let outputs =
-            Array.init outputCount (fun _ -> create<'T> (uint64 width, uint64 height, 1UL))
-
-        let inputHandles = Array.zeroCreate<GCHandle> window.Length
-        let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-        let mutable retainedInputHandles = 0
-        let mutable retainedOutputHandles = 0
-        let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable inputPointersPinned = false
-        let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable outputPointersPinned = false
-        let mutable kernelHandle = Unchecked.defaultof<GCHandle>
-        let mutable kernelPinned = false
-
-        try
-            try
-                let inputPointers = Array.zeroCreate<nativeint> window.Length
-                for i in 0 .. window.Length - 1 do
-                    inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                    retainedInputHandles <- retainedInputHandles + 1
-                    inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
-
-                let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-                for i in 0 .. outputs.Length - 1 do
-                    outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                    retainedOutputHandles <- retainedOutputHandles + 1
-                    outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-                inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-                inputPointersPinned <- true
-                outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-                outputPointersPinned <- true
-                kernelHandle <- GCHandle.Alloc(kernel, GCHandleType.Pinned)
-                kernelPinned <- true
-
-                invokeNativeAxis<'T>
-                    axis
-                    (inputPointerHandle.AddrOfPinnedObject())
-                    (outputPointerHandle.AddrOfPinnedObject())
-                    (kernelHandle.AddrOfPinnedObject())
-                    width
-                    height
-                    window.Length
-                    kernel.Length
-                    outputStart
-                    outputCount
-
-                outputs |> Array.toList
-            with
-            | _ ->
-                outputs |> Array.iter decRef
-                reraise()
-        finally
-            if kernelPinned then
-                kernelHandle.Free()
-            if outputPointersPinned then
-                outputPointerHandle.Free()
-            if inputPointersPinned then
-                inputPointerHandle.Free()
-            for i in 0 .. retainedOutputHandles - 1 do
-                outputHandles[i].Free()
-            for i in 0 .. retainedInputHandles - 1 do
-                inputHandles[i].Free()
+    let private singlePlane : NativeKernels.PlaneRegion = {Depth=1UL; Z=0UL; First=0UL}
 
     let convolveNativeX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (chunk: Chunk<'T>) =
-        match convolveNativeAxis<'T> NativeX kernel 0 1 [| chunk |] with
-        | [ output ] -> output |> withSameIndex chunk
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native specialized X convolution unexpectedly returned {outputs.Length} outputs."
+        validateOddKernel "kernel" kernel |> ignore
+        NativeKernels.axisPass NativeKernels.AlongX kernel singlePlane [|chunk|]
 
     let convolveNativeY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (chunk: Chunk<'T>) =
-        match convolveNativeAxis<'T> NativeY kernel 0 1 [| chunk |] with
-        | [ output ] -> output |> withSameIndex chunk
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native specialized Y convolution unexpectedly returned {outputs.Length} outputs."
+        validateOddKernel "kernel" kernel |> ignore
+        NativeKernels.axisPass NativeKernels.AlongY kernel singlePlane [|chunk|]
 
     let convolveNativeZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (window: Chunk<'T>[]) =
         let radius = validateOddKernel "kernel" kernel
         if window.Length <> kernel.Length then
             invalidArg "window" $"Native specialized Z convolution expects one window slice per kernel tap, got {window.Length} slices and {kernel.Length} taps."
-        match convolveNativeAxis<'T> NativeZ kernel radius 1 window with
-        | [ output ] -> output |> withSameIndex window[radius]
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native specialized Z convolution unexpectedly returned {outputs.Length} outputs."
+        let region = {singlePlane with Depth=uint64 window.Length; Z=uint64 radius}
+        NativeKernels.axisPass NativeKernels.AlongZ kernel region window
 
     let convolveNativeXUInt8Specialized (kernel: float32[]) (chunk: Chunk<uint8>) =
         convolveNativeX<uint8> kernel chunk
@@ -3290,232 +2560,27 @@ module ChunkFunctions =
             invalidArg "bandRadius" "Chunk signed distance band requires a positive band radius."
         if isNull window || window.Length = 0 then
             invalidArg "window" "Chunk signed distance band requires a non-empty window."
-        if outputStart < 0 || outputCount < 0 || outputStart + outputCount > window.Length then
+        if outputStart < 0 || outputCount < 0 || outputStart > window.Length - outputCount then
             invalidArg "outputStart" $"Chunk signed distance band emit range ({outputStart}, {outputCount}) exceeds window length {window.Length}."
 
-        let width, height, depth = window[0].Size
-        if depth <> 1UL then
-            invalidArg "window" $"Chunk signed distance band expects 2D slice chunks with depth 1, got {window[0].Size}."
-        let widthI = checkedIntDimension "width" width
-        let heightI = checkedIntDimension "height" height
-        for i in 1 .. window.Length - 1 do
-            if window[i].Size <> (width, height, 1UL) then
-                invalidArg "window" $"Chunk signed distance band expects all slices to have size {(width, height, 1UL)}, got {window[i].Size} at window index {i}."
+        if outputCount = 0 then []
+        else NativeKernels.distanceSlab bandRadius outputStart outputCount window
 
-        LowLevelNative.ensureAvailable ()
+    let private stencil run (window:Chunk<float32>[]) =
+        if window.Length <> 3 then invalidArg "window" "Expected a three-slice derivative window."
+        run {singlePlane with Depth=3UL; Z=1UL} window
 
-        let outputs =
-            Array.init outputCount (fun _ -> create<float32> (width, height, 1UL))
+    let gradientVectorFromSmoothedNative window =
+        stencil (NativeKernels.vectorStencilAt NativeKernels.Gradient) window
 
-        let inputHandles = Array.zeroCreate<GCHandle> window.Length
-        let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-        let mutable retainedInputHandles = 0
-        let mutable retainedOutputHandles = 0
-        let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable inputPointersPinned = false
-        let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-        let mutable outputPointersPinned = false
+    let hessianUpperFromSmoothedNative window =
+        stencil (NativeKernels.vectorStencilAt NativeKernels.Hessian) window
 
-        try
-            try
-                let inputPointers = Array.zeroCreate<nativeint> window.Length
-                for i in 0 .. window.Length - 1 do
-                    inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                    retainedInputHandles <- retainedInputHandles + 1
-                    inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
+    let laplacianFromSmoothedNative window =
+        stencil (NativeKernels.scalarStencilAt NativeKernels.Laplacian) window
 
-                let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-                for i in 0 .. outputs.Length - 1 do
-                    outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                    retainedOutputHandles <- retainedOutputHandles + 1
-                    outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-                inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-                inputPointersPinned <- true
-                outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-                outputPointersPinned <- true
-
-                NativeSp.checkStatus
-                    "sp_signed_distance_band_uint8_slices"
-                    (LowLevelNative.signedDistanceBandUInt8Slices(
-                        inputPointerHandle.AddrOfPinnedObject(),
-                        outputPointerHandle.AddrOfPinnedObject(),
-                        widthI,
-                        heightI,
-                        window.Length,
-                        outputStart,
-                        outputCount,
-                        float32 bandRadius))
-
-                outputs |> Array.toList
-            with
-            | _ ->
-                outputs |> Array.iter decRef
-                reraise()
-        finally
-            if outputPointersPinned then
-                outputPointerHandle.Free()
-            if inputPointersPinned then
-                inputPointerHandle.Free()
-            for i in 0 .. retainedOutputHandles - 1 do
-                outputHandles[i].Free()
-            for i in 0 .. retainedInputHandles - 1 do
-                inputHandles[i].Free()
-
-    let private validateDerivativeWindow name (window: Chunk<float32>[]) =
-        let firstOrder = finiteDiffKernel1D 1u
-        if window.Length <> firstOrder.Length then
-            invalidArg "window" $"{name} expects a smoothed 3-slice window, got {window.Length} slices."
-        let center = window[firstOrder.Length / 2]
-        for i in 0 .. window.Length - 1 do
-            if window[i].Size <> center.Size then
-                invalidArg "window" $"{name} expects all window chunks to have size {center.Size}, got {window[i].Size} at slice {i}."
-        center
-
-    let private sumFloat32Chunks3 name (a: Chunk<float32>) (b: Chunk<float32>) (c: Chunk<float32>) =
-        validateSameSize name a b
-        validateSameSize name a c
-        let output = create<float32> a.Size
-        try
-            let aPixels = span<float32> a
-            let bPixels = span<float32> b
-            let cPixels = span<float32> c
-            let outputPixels = span<float32> output
-            let mutable i = 0
-            while i < outputPixels.Length do
-                outputPixels[i] <- aPixels[i] + bPixels[i] + cPixels[i]
-                i <- i + 1
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
-
-    // Track partial results too: a later axis call may fail after earlier rentals.
-    let private collectPlanes n (make:int -> Chunk<float32>) =
-        let planes = Array.zeroCreate<Chunk<float32>> n
-        let mutable made = 0
-        try
-            while made < n do
-                planes[made] <- make made
-                made <- made + 1
-            planes
-        with _ ->
-            for i = 0 to made-1 do decRef planes[i]
-            reraise()
-
-    let private mixedZ (axes:FloatAxes) taps pass (window:Chunk<float32>[]) =
-        let planes = collectPlanes window.Length (fun i -> pass taps window[i])
-        try axes.Z taps planes
-        finally Array.iter decRef planes
-
-    let internal gradientWith (axes:FloatAxes) (window:Chunk<float32>[]) =
-        let center = validateDerivativeWindow "gradientVectorFromSmoothedNative" window
-        let taps = finiteDiffKernel1D 1u
-        let outputs = collectPlanes 3 (function
-            | 0 -> axes.X taps center
-            | 1 -> axes.Y taps center
-            | _ -> axes.Z taps window)
-        { SpatialSize=center.Size; Components=outputs }
-
-    let internal hessianWith (axes:FloatAxes) (window:Chunk<float32>[]) =
-        let center = validateDerivativeWindow "hessianUpperFromSmoothedNative" window
-        let first = finiteDiffKernel1D 1u
-        let second = finiteDiffKernel1D 2u
-        let outputs = collectPlanes 6 (function
-            | 0 -> axes.X second center
-            | 1 ->
-                let dx = axes.X first center
-                try axes.Y first dx
-                finally decRef dx
-            | 2 -> mixedZ axes first axes.X window
-            | 3 -> axes.Y second center
-            | 4 -> mixedZ axes first axes.Y window
-            | _ -> axes.Z second window)
-        { SpatialSize=center.Size; Components=outputs }
-
-    let internal laplacianWith (axes:FloatAxes) (window:Chunk<float32>[]) =
-        let center = validateDerivativeWindow "laplacianFromSmoothedNative" window
-        let taps = finiteDiffKernel1D 2u
-        let d = collectPlanes 3 (function
-            | 0 -> axes.X taps center
-            | 1 -> axes.Y taps center
-            | _ -> axes.Z taps window)
-        try sumFloat32Chunks3 "laplacianFromSmoothedNative" d[0] d[1] d[2]
-        finally Array.iter decRef d
-
-    let gradientVectorFromSmoothedNative window = gradientWith nativeAxes window
-    let hessianUpperFromSmoothedNative window = hessianWith nativeAxes window
-    let laplacianFromSmoothedNative window = laplacianWith nativeAxes window
-
-    let private sobelDerivative = [| -1.0f; 0.0f; 1.0f |]
-    let private sobelSmooth = [| 0.25f; 0.5f; 0.25f |]
-
-    let private sobelX (axes:FloatAxes) (window: Chunk<float32>[]) =
-        let zSmooth = axes.Z sobelSmooth window
-        try
-            let ySmooth = axes.Y sobelSmooth zSmooth
-            try
-                axes.X sobelDerivative ySmooth
-            finally
-                decRef ySmooth
-        finally
-            decRef zSmooth
-
-    let private sobelY (axes:FloatAxes) (window: Chunk<float32>[]) =
-        let zSmooth = axes.Z sobelSmooth window
-        try
-            let xSmooth = axes.X sobelSmooth zSmooth
-            try
-                axes.Y sobelDerivative xSmooth
-            finally
-                decRef xSmooth
-        finally
-            decRef zSmooth
-
-    let private sobelZ (axes:FloatAxes) (window: Chunk<float32>[]) =
-        let xySmooth =
-            collectPlanes window.Length (fun i ->
-                let slice = window[i]
-                let xSmooth = axes.X sobelSmooth slice
-                try
-                    axes.Y sobelSmooth xSmooth
-                finally
-                    decRef xSmooth)
-        try
-            axes.Z sobelDerivative xySmooth
-        finally
-            xySmooth |> Array.iter decRef
-
-    let internal sobelWith (axes:FloatAxes) (window: Chunk<float32>[]) =
-        validateDerivativeWindow "sobelMagnitudeFromNativeFloat32" window |> ignore
-        let d = collectPlanes 3 (function
-            | 0 -> sobelX axes window
-            | 1 -> sobelY axes window
-            | _ -> sobelZ axes window)
-        try
-            let dx,dy,dz = d[0],d[1],d[2]
-            let output = create<float32> dx.Size
-            try
-                validateSameSize "sobelMagnitudeFromNativeFloat32" dx dy
-                validateSameSize "sobelMagnitudeFromNativeFloat32" dx dz
-                let dxPixels = span<float32> dx
-                let dyPixels = span<float32> dy
-                let dzPixels = span<float32> dz
-                let outputPixels = span<float32> output
-                let mutable i = 0
-                while i < outputPixels.Length do
-                    outputPixels[i] <- MathF.Sqrt(dxPixels[i] * dxPixels[i] + dyPixels[i] * dyPixels[i] + dzPixels[i] * dzPixels[i])
-                    i <- i + 1
-                output
-            with
-            | _ ->
-                decRef output
-                reraise()
-        finally
-            Array.iter decRef d
-
-    let sobelMagnitudeFromNativeFloat32 window = sobelWith nativeAxes window
+    let sobelMagnitudeFromNativeFloat32 window =
+        stencil (NativeKernels.scalarStencilAt NativeKernels.SobelMagnitude) window
 
     let addCountsInto (target: uint64[]) (source: uint64[]) =
         if target.Length <> source.Length then

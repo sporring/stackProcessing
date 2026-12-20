@@ -26,8 +26,6 @@ let private writer scope path d : Stage<Chunk<'T>,unit> =
 let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType
                            and 'U:equality and 'U:struct and 'U:(new:unit -> 'U) and 'U :> ValueType>
     dir scope w h d passes (makeStage:unit -> Stage<Chunk<'T>,Chunk<'U>>) =
-    let mode = Environment.GetEnvironmentVariable "STACKPROCESSING_BACKEND"
-    if mode <> "stack" && mode <> "require" then failwith "Specify stack or require"
     let path name = Path.Combine(dir,name)
     let resident = scope="memory"
     let input =
@@ -45,7 +43,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
 
     let checkCalls (before:KernelBackend.Counters) =
         let counters = KernelBackend.snapshot()
-        let expected = if mode="require" then int64 (passes*d) else 0L
+        let expected = int64 (passes*d)
         if counters.Calls-before.Calls <> expected || counters.Unsupported <> before.Unsupported ||
            counters.Unavailable+counters.Errors <> 0L then
             failwithf "Expected %d Rust calls per trial: %A" expected counters
@@ -103,8 +101,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
            rss = rss; rentals = rentals; returns = returns; calls = calls |}
     printfn "%s" (JsonSerializer.Serialize report)
 
-// Run separately from either timed process. Match plane tap order and typed
-// stores without borrowing either convolution implementation.
+// Outside the timed process, match plane tap order and typed stores.
 let private oracle dir (op:string) w h d k =
     let path name = Path.Combine(dir,name)
     let integer = op.EndsWith("16")
@@ -134,7 +131,8 @@ let private oracle dir (op:string) w h d k =
         if integer then dst.Write(uint16 v) else dst.Write v
     printfn "{}"
 
-let private paired (args: string[]) =
+[<EntryPoint>]
+let main (args: string[]) =
     let dir,scope,op = args[0],args[1],args[2]
     let w,h,d,k = int args[3],int args[4],int args[5],int args[6]
     setWorkers (int args[7])
@@ -152,7 +150,3 @@ let private paired (args: string[]) =
         else measure<float32,float32> dir scope w h d 1 (fun () -> convolve kernel)
     | _ -> invalidArg "operation" op
     0
-
-[<EntryPoint>]
-let main args =
-    if args = [|"batch"|] then Batch.run () else paired args

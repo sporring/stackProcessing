@@ -37,14 +37,14 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 ## Algorithm References and Provenance
 
-- The separable squared Euclidean distance transform in
-  [`lowlevel.cpp`](lowlevel/lowlevel.cpp) follows the lower-envelope method of
+- The retired separable squared Euclidean distance transform in
+  `lowlevel/lowlevel.cpp` at `1cec8cd0` followed the lower-envelope method of
   Felzenszwalb and Huttenlocher. The authors' downloadable C++ `dt.h` carries a
   GPL-2.0-or-later notice. The StackProcessing routine shares the structure of
   the published algorithm and reference routine, with differences in storage
   and infinity handling. The checked Git history does not establish whether the
-  routine was derived from the paper or adapted from the GPL code. Keep the
-  translation unit out of the MPL header pass pending confirmation.
+  routine was derived from the paper or adapted from the GPL code. Review that history before reusing the old code. Current banded distance
+  uses ChunkProcessing; the transform is no longer in lowlevel.
   [Paper](https://theoryofcomputing.org/articles/v008a019/) and
   [authors' code download](https://cs.brown.edu/people/pfelzens/dt/).
 - The binary morphology notes describe van Herk / Gil-Werman-style line
@@ -63,6 +63,7 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 | Component | Use and terms |
 | --- | --- |
+| [ChunkProcessing](https://github.com/sporring/ChunkProcessing) | Required .NET binding and Rust native kernels, MPL-2.0. Include the matching source location, license and applicable notices from that revision, including its third-party inventory, when distributing these components. |
 | FFTW | `lowlevel/CMakeLists.txt` links single-precision `fftw3f` into the native helper. The ITK benchmark also calls FFTW. Upstream offers GPL-2.0-or-later and separate commercial terms. The default helper links FFTW even when the caller uses only a non-FFT operation. Review the terms of the combination for distribution, including dynamically linked builds. [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html) and [FFTW FAQ](https://www.fftw.org/faq/section1.html). |
 | LibTIFF | The native helper and benchmark shim link LibTIFF. Preserve the applicable Sam Leffler and Silicon Graphics notices and permission terms, the Berkeley LZW notice where applicable, and notices for codecs shipped with the chosen build. The license includes restrictions on names in publicity. [LibTIFF license](https://gitlab.com/libtiff/libtiff/-/raw/master/LICENSE.md). |
 | Zarr.NET fork | A source project reference in StackProcessing.Core. The sibling checkout reviewed was `d7f500e2f192069c9bd958e0991c3088eb193466` and carries GPLv3. It references AWS SDK Core/S3 4.0.3.15/4.0.18.7 (Apache-2.0), K4os.Compression.LZ4 1.3.8, and ZstdSharp.Port 0.8.7 (MIT). Check licenses and bundled codec notices for the exact release graph. [Pinned fork](https://github.com/sporring/Zarr.NET/tree/d7f500e2f192069c9bd958e0991c3088eb193466). |

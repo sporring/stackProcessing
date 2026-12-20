@@ -1,5 +1,21 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+    <ChunkProcessingAssembly Condition="'$(ChunkProcessingAssembly)' == ''">$(MSBuildThisFileDirectory)lib/ChunkProcessing.dll</ChunkProcessingAssembly>
+    <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">chunkprocessing_ffi.dll</ChunkProcessingNativeName>
+    <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libchunkprocessing_ffi.dylib</ChunkProcessingNativeName>
+    <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libchunkprocessing_ffi.so</ChunkProcessingNativeName>
+    <ChunkProcessingNative Condition="'$(ChunkProcessingNative)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName)</ChunkProcessingNative>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+    <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
+    <None Include="$(ChunkProcessingNative)" Link="$(ChunkProcessingNativeName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="EnsureChunkProcessing" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+    <Error Condition="!Exists('$(ChunkProcessingAssembly)') Or !Exists('$(ChunkProcessingNative)')"
+           Text="ChunkProcessing is required. Run dotnet msbuild scripts/ChunkProcessing.proj from the repository root or set ChunkProcessingAssembly and ChunkProcessingNative to matching library paths." />
+  </Target>
   <ItemGroup Condition="'$(IsPackable)' == 'true' And '$(PackageLicenseExpression)' == 'MPL-2.0'">
     <None Include="$(MSBuildThisFileDirectory)LICENSE" Pack="true" PackagePath="" />
     <None Include="$(MSBuildThisFileDirectory)THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="" />

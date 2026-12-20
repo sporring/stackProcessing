@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Run with the optional binding and Release test assemblies; see docs/CHUNKPROCESSING_DELEGATION.md.
+// Run with the required binding and Release test assemblies; see docs/CHUNKPROCESSING_DELEGATION.md.
 #r "FSharp.Control.AsyncSeq.dll"
 #r "AsyncSeqExtensions.dll"
 #r "SlimPipeline.dll"
@@ -13,9 +13,6 @@ open System
 open StackCore
 open FSharp.Control
 open ChunkProcessing
-
-if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") <> "stack" then
-    failwith "Run the reference stages with STACKPROCESSING_BACKEND=stack."
 
 let mutable failures = 0
 
@@ -38,7 +35,7 @@ let probe w h d =
                 (stage.Build()).Apply false (AsyncSeq.ofSeq source)
                 |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
             let mutable mismatches = 0
-            let mutable historical = 0
+            let mutable pipelineErrors = 0
             try
                 if expected.Length <> d then failwithf "%s: wrong output length" name
                 for z = 0 to d - 1 do
@@ -73,12 +70,14 @@ let probe w h d =
                             if not fixedPlane then
                                 let error = abs (fused-reference[i])
                                 if not (Single.IsFinite error && error <= 1e-6f + 1e-6f * abs reference[i]) then
-                                    historical <- historical + 1
+                                    pipelineErrors <- pipelineErrors + 1
+                                if BitConverter.SingleToInt32Bits reference[i] <> BitConverter.SingleToInt32Bits fused then
+                                    mismatches <- mismatches + 1
                                 worst <- max worst error
 
             finally
                 Array.iter Chunk.decRef expected
-            if historical > 0 then printfn "%s C++ outside legacy tolerance: %d" name historical
+            if pipelineErrors > 0 then printfn "%s pipeline outside legacy tolerance: %d" name pipelineErrors
             failures <- failures + mismatches
 
             if input |> Array.exists (fun p -> p.RefCount.Value <> 1) then
@@ -90,7 +89,7 @@ let probe w h d =
             check $"X{order}" (StackProcessing.finiteDiffX order) taps (n,1,1)
             check $"Y{order}" (StackProcessing.finiteDiffY order) taps (1,n,1)
             check $"Z{order}" (StackProcessing.finiteDiffZ order) taps (1,1,n)
-        printfn "%dx%dx%d: %d fixed+axis planes, maximum absolute C++ difference %g" w h d planes worst
+        printfn "%dx%dx%d: %d fixed+axis planes, maximum absolute pipeline difference %g" w h d planes worst
     finally
         Chunk.decRef result
         Array.iter Chunk.decRef input

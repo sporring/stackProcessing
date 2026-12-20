@@ -1,6 +1,11 @@
 This directory holds platform-native helper libraries used by StackProcessing.
 
-Build the current low-level helper from the repository root:
+From the repository root, prepare the required ChunkProcessing.dll and matching
+chunkprocessing_ffi native library with Rust/Cargo and .NET 10:
+
+dotnet msbuild scripts/ChunkProcessing.proj
+
+Build the separate TIFF and FFTW helper from the repository root:
 
 ```bash
 bash lowlevel/build.sh

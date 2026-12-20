@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""Paired DSL benchmark. Uses the repository benchmark environment (NumPy)."""
+"""Validated ChunkProcessing DSL benchmark. Uses the repository benchmark environment (NumPy)."""
 import argparse
 import csv
 import hashlib
@@ -73,14 +73,14 @@ def fixture(op, shape, k):
 
 
 
-def run(dll, mode, scope, op, src, weights, workers, k):
+def run(dll, scope, op, src, weights, workers, k):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         src.tofile(path / "src")
         weights.tofile(path / "weights")
         d, h, w = src.shape
         command = ["dotnet", dll, path, scope, op, *map(str, (w, h, d, k, workers))]
-        env = dict(os.environ, STACKPROCESSING_BACKEND=mode, DOTNET_TieredCompilation="0")
+        env = dict(os.environ, DOTNET_TieredCompilation="0")
         # PeakWorkingSet64 returns zero on macOS. Obtain per-child peak RSS
         # from wait4, not the high-water mark across previous children.
         with (path / "log").open("w+") as log, subprocess.Popen(command, env=env, stdout=log) as proc:
@@ -91,7 +91,7 @@ def run(dll, mode, scope, op, src, weights, workers, k):
                 proc.wait(timeout=180)
             log.seek(0)
             if proc.returncode:
-                raise RuntimeError(f"{mode} {scope} {op} exited {proc.returncode}: {log.read()}")
+                raise RuntimeError(f"{scope} {op} exited {proc.returncode}: {log.read()}")
             report = json.loads(log.read().splitlines()[-1])
             if hasattr(os, "wait4"):
                 report["rss"] = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
@@ -100,61 +100,39 @@ def run(dll, mode, scope, op, src, weights, workers, k):
         return output, report
 
 
-def check(output, expected):
-    err = np.abs(output.astype(float) - expected)
-    tol = 0 if output.dtype.kind == "u" else 1e-6 * (1 + np.abs(expected))
-    if not np.all(err <= tol):
-        raise ValueError(f"Failed full-volume validation, max error {err.max()}")
-    return err.max()
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dll", type=Path)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--scope", choices=["memory", "tiff", "zarr"])
-    parser.add_argument("--uint16", action="store_true", help="UInt16 convolution and Gaussian vs C++")
+    parser.add_argument("--uint16", action="store_true", help="UInt16 convolution and Gaussian")
     parser.add_argument("--migration", action="store_true", help="Matched resident, TIFF and Zarr filter cases")
-    parser.add_argument("--reverse", action="store_true", help="Reverse each backend pair")
     args = parser.parse_args()
     with args.csv.open("x", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["scope", "op", "zyx", "k", "workers", "mode", "median_ms",
+        writer.writerow(["scope", "op", "zyx", "k", "workers", "median_ms",
                          "Mvox_s", "rss_bytes", "peak_live_bytes", "managed_bytes",
-                         "rents", "returns", "rust_calls", "max_error", "pair_error",
+                         "rents", "returns", "rust_calls", "max_error",
                          "output_sha256", "first_ms", "warm1_ms", "warm2_ms",
-                         *[f"run{i}_ms" for i in range(1, 8)], "peak_chunks", "plane_capacity",
-                         "legacy_outside_tolerance"])
+                         *[f"run{i}_ms" for i in range(1, 8)], "peak_chunks", "plane_capacity"])
         selected = migration_cases() if args.migration else cases(args.uint16)
-        for i, (scope, op, shape, k, workers) in enumerate(selected):
+        for scope, op, shape, k, workers in selected:
             if args.scope and scope != args.scope:
                 continue
             src, weights, ref = fixture(op, shape, k)
-            candidate = "require"
-            modes = ("stack", candidate) if i % 2 == 0 else (candidate, "stack")
-            if args.reverse:
-                modes = modes[::-1]
-            pair = {m: run(args.dll, m, scope, op, src, weights, workers, k) for m in modes}
+            out, r = run(args.dll, scope, op, src, weights, workers, k)
             if ref is None:
-                ref, _ = run(args.dll, "stack", "oracle", op, src, weights, workers, k)
-            if pair[candidate][0].tobytes() != ref.astype(src.dtype if op != "threshold" else np.uint8).tobytes():
-                raise ValueError(f"{op}: strict output differs from full-volume oracle")
-            if op in ("threshold", "median16"):
-                check(pair["stack"][0], ref)
-            errors = {m: np.abs(pair[m][0].astype(float) - ref).max() for m in modes}
-            delta = errors["stack"]
-            tol = 0 if src.dtype.kind == "u" else 1e-6 * (1 + np.abs(ref))
-            legacy = np.count_nonzero(np.abs(pair["stack"][0].astype(float) - ref) > tol)
-
-            for m, (out, r) in pair.items():
-                ms = statistics.median(r["samples"][3:])
-                writer.writerow([scope, op, "x".join(map(str, shape)), k, workers, m,
-                                 ms, src.size/ms/1000, r["rss"], r["peak"],
-                                 statistics.median(r["allocations"][3:]), r["rentals"],
-                                 r["returns"], r["calls"], errors[m], delta,
-                                 hashlib.sha256(out).hexdigest(), *r["samples"], r["peakChunks"],
-                                 r["planeCapacity"], legacy])
-                print(scope, op, shape, k, workers, m, round(ms, 3), flush=True)
+                ref, _ = run(args.dll, "oracle", op, src, weights, workers, k)
+            if out.tobytes() != ref.astype(out.dtype).tobytes():
+                raise ValueError(f"{op}: output differs from full-volume oracle")
+            ms = statistics.median(r["samples"][3:])
+            writer.writerow([scope, op, "x".join(map(str, shape)), k, workers,
+                             ms, src.size/ms/1000, r["rss"], r["peak"],
+                             statistics.median(r["allocations"][3:]), r["rentals"],
+                             r["returns"], r["calls"], np.abs(out.astype(float) - ref).max(),
+                             hashlib.sha256(out).hexdigest(), *r["samples"], r["peakChunks"],
+                             r["planeCapacity"]])
+            print(scope, op, shape, k, workers, round(ms, 3), flush=True)
             stream.flush()
 
 

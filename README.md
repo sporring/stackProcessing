@@ -18,7 +18,7 @@ More technical notes are in:
 - [notes/StackProcessing.md](notes/StackProcessing.md): how Chunk operations are bound to the streaming engine.
 - [notes/ChunkBackboneStageGaps.md](notes/ChunkBackboneStageGaps.md): current Chunk runtime status.
 - [notes/supportingSoftware.md](notes/supportingSoftware.md): build, test, calibration, and benchmark support tools.
-- [Experimental ChunkProcessing backend](docs/CHUNKPROCESSING.md): opt-in Rust kernels, limitations, and measured comparisons. The default build is unchanged.
+- [ChunkProcessing integration](docs/CHUNKPROCESSING.md): required Rust kernels, supported operations and measured results.
 - [notes/dsl-stage-graph-enrichment.md](notes/dsl-stage-graph-enrichment.md): possible future optimizer/DSL graph work.
 
 Those notes are written for programmers, maintainers, and theoretically minded readers.
@@ -50,27 +50,31 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-1. Install the .NET 10 SDK.
-2. Clone the repository.
-3. Build the solution.
-4. Run Studio.
+Install the .NET 10 SDK and Rust with Cargo. For TIFF and FFT support, also
+install CMake, a C++ compiler, FFTW (single precision) and LibTIFF. On Unix
+the native build uses pkg-config.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
+git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 cd stackProcessing
+dotnet msbuild scripts/ChunkProcessing.proj
+bash lowlevel/build.sh
 dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
-The current developer build expects the `Zarr.NET` checkout to sit next to
-`stackProcessing`. If it is elsewhere, pass
-`/p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` to `dotnet build`.
+On Windows use `lowlevel/build.ps1` instead of the Bash script. For other
+checkout locations set `-p:ChunkProcessingRoot=...` on the preparation
+command and `-p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` on builds.
 
-Some high-performance Chunk stages use low-level native helper libraries built
-from the `lowlevel/` sources. Build or restore those native binaries before running
-samples that use median filters, convolution, FFT, resampling, signed distance
-bands, or connected components.
+ChunkProcessing supplies the numerical kernels. Re-run the preparation
+command when that checkout changes. The matching .NET and native libraries
+go into `lib/`. There is no backend switch. The separate `lowlevel/`
+library provides only TIFF and FFTW interop. See the
+[build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
+for prebuilt libraries and verification.
 
 ## Studio
 

@@ -1,5 +1,10 @@
 # Requests for the ChunkProcessing development thread
 
+Host update: the required Rust binding replaces all custom computational
+C++ exports. No further upstream work is needed to remove those exports.
+See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating
+older requests below as outstanding. FFTW and TIFF are retained.
+
 Handover baseline: ChunkProcessing `68f9e20` with its working-tree
 handover, StackProcessing `92a533c0`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
@@ -272,7 +277,7 @@ transforms and out-of-bounds fill. Keep physical metadata in the host.
 
 ### Explicit geometry kernels (integrated on macOS arm64)
 
-Match [the native sampling rules](../lowlevel/lowlevel.cpp#L2684) for
+Match [the sampling contract](CHUNKPROCESSING.md#geometry-and-banded-distance-a782057) for
 Float32, byte, sbyte, UInt16, Int16 and Int32. Concrete overloads:
 
 ```csharp

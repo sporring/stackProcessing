@@ -1,12 +1,18 @@
-# Experimental computational backend: integration contract
+# ChunkProcessing integration contract
 
 ## Current migration contract (supersedes earlier experiments)
 
-Host baseline 92a533c0, ChunkProcessing working tree at 68f9e20 including
-the untracked handover. This is the numerical standard for the migrated
-routes, not a change to the process default. Historical results below
-describe earlier builds. The legacy and unavailable-library fallback
-paths can produce different answers; use require for reproducibility.
+The native `lowlevel` ABI is now **FFTW and TIFF only**. ChunkProcessing
+is required for fixed and axis convolution (including vector components,
+Gaussian planning and finite differences), fused stencils, native median,
+planar geometry and banded signed distance. Direct chunk calls and stages
+share the same adapter. No C++ retries or replacement F# kernels. Reject
+unsupported types, nonfinite coefficients and a missing runtime before
+enumerating inputs. Preserve the existing DSL, ownership and clipped
+window scheduling. The backend switch is retired. Use Rust for supported inputs and F#
+for host-only cases such as non-three-component magnitude. Compare mandatory routes with independent
+oracles, not a second invocation labelled as legacy. Earlier performance
+tables are historical comparisons with the retired kernels.
 
 * convolve -> Native.ConvolvePlaneInto; convolveX/Y/Z, finite differences,
   box and Gaussian passes -> Native.ConvolveAxisPlaneInto. Both accept
@@ -52,26 +58,13 @@ See the [host migration handover](CHUNKPROCESSING_DELEGATION.md#retiring-computa
 
 ## Boundary and selection
 
-Keep DSL types, optimizer, costs, stages, IO, pool, window geometry and workers
-in StackProcessing. In StackProcessing.Core select once at stage construction
-using process setting `STACKPROCESSING_BACKEND`:
-
-- unset or `stack`: original implementation. No Rust probe.
-- `chunk`: prefer the experimental kernels. Unsupported type/support is
-  intentional fallback. Missing binding or failed ABI probe is separately
-  reported, before any input is consumed.
-- `require`: reject both forms of fallback for the candidate stages. Use in
-  dedicated processes and check successful calls equal expected work. Unrelated
-  stages aren't replacements. Unknown settings are errors.
-
-Use the unmodified net10 wrapper via opt-in `-p:ChunkProcessingAssembly=...`
-and a matching private v1 64-bit release library in the application directory.
-The normal build needs neither. Retain the same application binary between
-timed runs. Record dispatch counters (success per native call, unsupported and
-unavailable per selection, failure per thrown call). Propagate wrapper errors,
-including partial pin failures, and discard the destination. Never retry a
-started kernel. No async native work, retained pins, pixel marshaling, nested
-worker pool or backend-owned allocations of image storage.
+StackProcessing owns scheduling, stream order, pooled storage, cancellation
+and release. ChunkProcessing defines numerical results for delegated
+operations. Calls borrow active spans or plane descriptors synchronously;
+no cross-call pinning, halo packing or nested worker pool. Select by
+operation, type and shape, never by environment. Unsupported cases only
+use F# where a separate host implementation is documented. Never retry
+a failed native call against a possibly modified destination.
 
 ## Byte and vector pass contract (ChunkProcessing 78d0449)
 
@@ -80,7 +73,7 @@ the backend at pipe build, not F# module initialization. Use one synchronous
 call per nonempty item; borrow only active spans. Preserve the existing
 shape checks, output metadata, paired releases and pool rentals. No extra
 image scratch or copies. Keep unsupported empty chunks and non-three-channel
-norms on the host in preferred mode; reject in strict mode when encountered.
+norms on the host.
 
 - maskAnd/Or/Xor are bitwise on all bytes. maskNot returns one for zero.
   The difference in the eight compound morphology stages returns one for
@@ -114,8 +107,7 @@ norms on the host in preferred mode; reject in strict mode when encountered.
   `Native.PlanGaussianAxis(double, uint?)` at stage construction. Use
   IsIdentity, not tap count or radius, to omit an axis. Validate all axes,
   even disabled ones. Both signs of zero disable smoothing; reject negative
-  or nonfinite sigma and invalid widths. Give the original backend the same
-  contract when running without the planner. With no active axes, forward
+  or nonfinite sigma and invalid widths. With no active axes, forward
   the owner unchanged: no pins, rentals, metadata changes or kernel calls.
   Keep downstream derivatives and their windows. Count computations, not
   planning queries. Keep XYZ order for active axes and use dedicated
@@ -135,8 +127,7 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   once at stage construction for signed and unsigned 8/16/32-bit integers,
   Float32 and Float64. Round integer levels upward and clamp to T; convert
   floating levels to T without rounding to integers. Compare inclusively,
-  with NaN comparisons false. Return exactly 0 or 1. Add UInt32 to the
-  original backend too. Preserve metadata, read only active bytes, rent one
+  with NaN comparisons false. Return exactly 0 or 1. Preserve metadata, read only active bytes, rent one
   output and make one call per chunk regardless of depth. No halo or copy.
 - `thresholdZarrChunksUInt8` uses that byte kernel on the located chunk.
   Keep the index, layout and original host release path. Do not change
@@ -167,8 +158,6 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   once per additional worker at completion. Propagate overflow;
   never reuse a failed table. No per-chunk count array or pixel copies.
   Sparse, estimated and user-binned histograms have different contracts.
-- Original implementations remain the default. Use a matched wrapper and
-  native build with these entry points for the opt-in backend.
 
 ## Geometry and banded distance (a782057)
 
@@ -178,11 +167,10 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   mode. `Euler2DInto` uses linear sampling, inverse mapping for transforms
   (including the public chunk function), forward mapping for rotation.
   Supply H,W, radians and XY coordinates. Rent one unindexed result per
-  call; do not copy, preconvert, or retain sources. Gate the six existing
-  types (UInt8, Int8, UInt16, Int16, Int32, Float32) on verified macOS
-  arm64 rounding. Integer results must be exact; use 1e-6 absolute plus
-  relative error for finite Float32. Keep other targets on the reference
-  route or reject in strict mode.
+  call; do not copy, preconvert, or retain sources. Use the six existing
+  types (UInt8, Int8, UInt16, Int16, Int32, Float32). Require exact integer
+  results and 1e-6 absolute plus relative tolerance for finite Float32.
+  Verification so far is on macOS arm64.
 - Keep the radius r, stride B and shared-window ownership for
   `signedDistanceBand`. Represent exterior Z slots with empty markers on
   the Rust route only. Exclude them from the descriptors: Rust supplies
@@ -227,9 +215,7 @@ out of routine tests.
 
 ## What is wired up
 
-The public DSL has no new parameters. Set the environment variable **before**
-constructing any stages and don't change it during a run. In a build with
-the binding, `chunk` and `require` dispatch:
+The public DSL is unchanged. The following dispatch counts apply to eligible inputs:
 
 | DSL | Eligible | Successful calls |
 |---|---|---|
@@ -241,34 +227,26 @@ the binding, `chunk` and `require` dispatch:
 | medianUInt8, medianUInt16, medianInt32, medianFloat32 | Nonnegative radius with feasible clipped input and scratch | One per output |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
-| resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 on macOS arm64 | One per emitted plane, including repeated end pairs |
+| resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 | One per emitted plane, including repeated end pairs |
 | signedDistanceBand | UInt8 mask to Float32 | One per nonempty slab, including a partial final slab |
 | Pointwise arithmetic, comparisons, ranges and casts | Compatible typed spans (see KernelBackend) | One per operation per chunk |
 | Statistics, projections and three-component covariance | Finite Float32 inputs | Ordered accumulation plus applicable merges or finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
 | binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Final difference only, nonempty byte chunks | One per output; line passes still use StackProcessing |
 | vectorMagnitudeFloat32, vectorMagnitudeSquaredFloat32, projectVectorBasis | Three nonempty Float32 components | One per vector chunk, including all three projection outputs |
-| Other convolution and Gaussian types | No compatible binding | Explicit fallback or strict rejection |
-| binaryErode, binaryDilate | Bound upstream, not routed here | Explicit fallback or strict rejection |
+| Other convolution and Gaussian types | No compatible binding | Rejected |
+| binaryErode, binaryDilate | Bound upstream, not routed here | Host line passes |
 
 The Gaussian route uses Rust planning and separate convolution calls, not
 the resident XYZ kernel.
 Float32 convolution assumes finite samples and representable partials;
-the host does not scan images for eligibility. Median has its own total order. The selector applies
-to the listed stage entry points and callers that compose them, not every
-operation in the library. The DSL's direct Euler function selects on
-invocation. The underlying Chunk.Core reference kernels and e.g. binary
-opening are not converted. Strict mode is not proof of dispatch
-for an arbitrary graph: check the per-trial call delta as well.
+the host does not scan images for eligibility. Median has its own total order.
 
-[KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs) resolves
-the implementation and counts stage calls. Unsupported selections and
-unavailable bindings log separate reasons in preferred mode. Strict mode
-throws NotSupportedException and PlatformNotSupportedException respectively.
-V1 probes ABI version, not each symbol. A missing operation symbol or
-failed invocation is a runtime error, never a reason to run the old kernel
-on a possibly modified destination. Counters are process-wide; compare
-snapshots only in isolated tests/benchmarks.
+[NativeKernels.fs](../src/Chunk/NativeKernels.fs) shares plane kernels and
+thresholding across direct chunk calls and stages. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
+adapts additional operations to the pipeline. An ABI check cannot guarantee
+every entry point exists. Missing bindings and failed native calls are errors.
+Counters are process-wide; check deltas in isolated tests and benchmarks.
 
 ### Ownership correction (legacy padded windows)
 
@@ -285,62 +263,33 @@ outputs, incomplete inputs and early enumerator disposal. Non-resource
 streams keep SlimPipeline.parallelCollect. No pin survives a kernel call.
 Cancellation is cooperative between synchronous calls, not preemptive.
 
-## Local release experiment
+## Local build and verification
 
-Example from this repository root, using a POSIX shell and a local SDK 10,
-Rust toolchain, CMake and the usual [native prerequisites](../README.md).
-Use fresh scratch directories. Copy Zarr.NET sources to avoid MSBuild writing
-to a sibling project. No ChunkProcessing project reference, package install,
-or change to a neighboring checkout is required.
+With Rust, Cargo, .NET 10 and the sibling checkouts in place (see
+[README](../README.md#install-and-run-studio)), run from StackProcessing:
 
-```sh
-out=$(mktemp -d)
-cpRepo=../ChunkProcessing
-rsync -a --exclude=.git --exclude=bin --exclude=obj ../Zarr.NET/ "$out/Zarr.NET/"
-cargo build --locked --release --manifest-path "$cpRepo/Cargo.toml" \
-  -p chunkprocessing-ffi --target-dir "$out/rust"
-dotnet build "$cpRepo/bindings/dotnet/ChunkProcessing.csproj" -c Release \
-  --artifacts-path "$out/wrapper"
-binding="$out/wrapper/bin/ChunkProcessing/release/ChunkProcessing.dll"
-cmake -S lowlevel -B "$out/cpp" -DCMAKE_BUILD_TYPE=Release \
-  -DSTACKPROCESSING_NATIVE_OUTPUT_DIR="$out/cpp"
-cmake --build "$out/cpp" --config Release
-for project in tests/StackProcessing.Tests benchmarks/ChunkBackend; do
-  dotnet build "$project" -c Release --artifacts-path "$out/art" \
-    -p:ZarrNetProject="$out/Zarr.NET/Zarr.NET.csproj" \
-    -p:ChunkProcessingAssembly="$binding" -p:CollectCoverage=false
-done
-tests="$out/art/bin/StackProcessing.Tests/release"
-bench="$out/art/bin/ChunkBackend/release"
-ext=dylib  # so on Linux
-for dir in "$tests" "$bench"; do
-  cp "$out/cpp/liblowlevel.$ext" "$out/rust/release/libchunkprocessing_ffi.$ext" "$dir/"
-done
-STACKPROCESSING_BACKEND=stack dotnet "$tests/StackProcessing.Tests.dll" --sequenced
-STACKPROCESSING_BACKEND=chunk dotnet "$tests/StackProcessing.Tests.dll" --sequenced
-STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-list Backend
-STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-case "matches managed float32 convolution"
-.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/migration.csv" --migration
-.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/paired.csv"
-.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/reverse.csv" --reverse
-.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/uint16.csv" --uint16
-DOTNET_TieredCompilation=0 dotnet "$bench/ChunkBackend.dll" batch
+```bash
+dotnet msbuild scripts/ChunkProcessing.proj
+bash lowlevel/build.sh
+dotnet build tests/StackProcessing.Tests -c Release
+dotnet tests/StackProcessing.Tests/bin/Release/net10.0/StackProcessing.Tests.dll --sequenced
+dotnet fsi --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/AxisProbe.fsx
+dotnet build benchmarks/ChunkBackend -c Release
+.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py benchmarks/ChunkBackend/bin/Release/net10.0/ChunkBackend.dll tmp/migration.csv --migration
 ```
 
-For the unavailable case, use a separate copy of the test output without
-the Rust library on its search path and run the following in a fresh process
-for each of `chunk` and `require`:
+The [preparation target](../scripts/ChunkProcessing.proj) builds the current
+sibling sources under `tmp/chunkprocessing/` and stages the matched pair
+in `lib/`. Alternatively supply absolute MSBuild properties
+`ChunkProcessingAssembly` and `ChunkProcessingNative` for prebuilt files.
+Use binaries for the host OS and architecture. Both are required by the
+core builds and copied to application outputs. A stale local CMake cache
+after a system library upgrade may require a fresh configure of lowlevel.
 
-```sh
-SP_TEST_MISSING=1 STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-case "missing wrapper"
-```
-
-For a normal build omit ChunkProcessingAssembly and use a separate artifacts
-directory. For another application pass the same property when building it
-and place the matching native library next to its executable. On Windows
-the native files are lowlevel.dll and chunkprocessing_ffi.dll. This experiment
-is local only. Before distribution, test each OS/architecture and load the
-matching native assets from a versioned package (runtimes/<rid>/native).
-Retain source notices, MPL terms and [existing third-party
-requirements](../THIRD_PARTY_NOTICES.md) including those for lowlevel.
-No native libraries or wrapper binaries are vendored here.
+In isolated copies of the Release test output, run the test DLL with
+`--sequenced --filter-test-list Backend` without lowlevel, then separately
+omit either the wrapper or Rust library and run with `SP_TEST_MISSING=1`
+and `--sequenced --filter-test-case "missing wrapper"`. This variable only
+selects a test. Keep copies isolated from other native search paths.
+See [results](CHUNKPROCESSING_RESULTS.md) for measurements and historical
+comparisons. For old implementations use a separate checkout at `1cec8cd0`.

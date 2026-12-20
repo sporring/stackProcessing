@@ -413,8 +413,7 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
         None
 
 // Coordinates belong to this stream, not to the source file's possibly sparse Index.
-[<Struct>]
-type internal PlaneRegion = { Depth:uint64; Z:uint64; First:uint64 }
+type internal PlaneRegion = ChunkCore.NativeKernels.PlaneRegion
 
 // Workers borrow from one queue. No worker releases an input; after the join
 // the queue drops precisely the prefix that the next batch cannot reference.
@@ -450,7 +449,7 @@ let internal parallelCollectPlanes name (radius:int) (workers:int)
                         // Before EOF the received prefix includes the complete right halo.
                         let stop = z + min (received-z) (r+1UL)
                         let items = Array.init (int (stop-start)) (fun j -> pending[int (start-first)+j])
-                        results[i] <- compute {Depth=received; Z=z; First=start} items
+                        results[i] <- compute ({Depth=received; Z=z; First=start}:PlaneRegion) items
                         ready[i] <- true
                     if count = 1 then run 0
                     else System.Threading.Tasks.Parallel.For(0,count,Action<int> run) |> ignore

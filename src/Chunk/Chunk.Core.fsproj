@@ -14,7 +14,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="StackProcessing.Core" />
+    <InternalsVisibleTo Include="StackProcessing.Tests" />
     <Compile Include="Chunk.fs" />
+    <Compile Include="NativeKernels.fs" />
     <Compile Include="ChunkFunctions.fs" />
   </ItemGroup>
 

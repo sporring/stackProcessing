@@ -11,7 +11,7 @@ open FSharp.Control
 open SlimPipeline
 open StackCore
 
-module ChunkKernel = ChunkCore.ChunkFunctions
+open ChunkCore
 
 type private ChunkSlice =
     { Index: int
@@ -1941,94 +1941,6 @@ let medianPerreaultHebertUInt8DenseRolling radius : Stage<Chunk<uint8>, Chunk<ui
         memoryModel
         id
 
-let private medianNativeNthSlice<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (invokeNative: nativeint -> nativeint -> int -> int -> int -> int -> int -> int -> unit)
-    width
-    height
-    radius
-    (window: Chunk<'T>[])
-    =
-    ChunkKernel.LowLevelNative.ensureAvailable ()
-
-    let output = Chunk.create<'T> (uint64 width, uint64 height, 1UL)
-    let handles = Array.zeroCreate<GCHandle> window.Length
-    let mutable retainedHandles = 0
-    let mutable outputHandle = Unchecked.defaultof<GCHandle>
-    let mutable outputPinned = false
-    let mutable pointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable pointersPinned = false
-    try
-        try
-            let pointers = Array.zeroCreate<nativeint> window.Length
-            for i in 0 .. window.Length - 1 do
-                handles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                retainedHandles <- retainedHandles + 1
-                pointers[i] <- handles[i].AddrOfPinnedObject()
-
-            outputHandle <- GCHandle.Alloc(output.Bytes, GCHandleType.Pinned)
-            outputPinned <- true
-            pointerHandle <- GCHandle.Alloc(pointers, GCHandleType.Pinned)
-            pointersPinned <- true
-
-            invokeNative
-                (pointerHandle.AddrOfPinnedObject())
-                (outputHandle.AddrOfPinnedObject())
-                width
-                height
-                window.Length
-                radius
-                radius
-                1
-
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
-    finally
-        if pointersPinned then
-            pointerHandle.Free()
-        if outputPinned then
-            outputHandle.Free()
-        for i in 0 .. retainedHandles - 1 do
-            handles[i].Free()
-
-let private medianNativeUInt8NthSlice width height radius (window: Chunk<uint8>[]) =
-    medianNativeNthSlice<uint8>
-        (fun slices output width height windowLength radius outputStart outputCount ->
-            ChunkKernel.LowLevelNative.medianUInt8NthSlab(slices, output, width, height, windowLength, radius, outputStart, outputCount))
-        width
-        height
-        radius
-        window
-
-let private medianNativeUInt16NthSlice width height radius (window: Chunk<uint16>[]) =
-    medianNativeNthSlice<uint16>
-        (fun slices output width height windowLength radius outputStart outputCount ->
-            ChunkKernel.LowLevelNative.medianUInt16NthSlab(slices, output, width, height, windowLength, radius, outputStart, outputCount))
-        width
-        height
-        radius
-        window
-
-let private medianNativeInt32NthSlice width height radius (window: Chunk<int32>[]) =
-    medianNativeNthSlice<int32>
-        (fun slices output width height windowLength radius outputStart outputCount ->
-            ChunkKernel.LowLevelNative.medianInt32NthSlab(slices, output, width, height, windowLength, radius, outputStart, outputCount))
-        width
-        height
-        radius
-        window
-
-let private medianNativeFloat32NthSlice width height radius (window: Chunk<float32>[]) =
-    medianNativeNthSlice<float32>
-        (fun slices output width height windowLength radius outputStart outputCount ->
-            ChunkKernel.LowLevelNative.medianFloat32NthSlab(slices, output, width, height, windowLength, radius, outputStart, outputCount))
-        width
-        height
-        radius
-        window
-
 let private medianNthElementStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (scratchLength:int)
     name
@@ -2287,21 +2199,19 @@ let private medianNthElementParallelCollectStage<'T when 'T: equality and 'T: (n
             memoryModel
             id
 
-let private nativeMedian<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name radius workers original : Stage<Chunk<'T>,Chunk<'T>> =
+let private nativeMedian<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name radius workers : Stage<Chunk<'T>,Chunk<'T>> =
     if radius < 0 then invalidArg "radius" $"{name} expects a non-negative radius, got {radius}."
-    if KernelBackend.select $"{name} radius {radius}" true then
-        let memoryNeed pixels =
-            // Only the plane area is known to the estimator. Bound the scratch
-            // conservatively; the actual rental uses the logical shape.
-            let k,b = 2UL * uint64 radius + 1UL,uint64 workers
-            let cap = uint64 Array.MaxLength
-            let scratch = min cap (min cap (k*k) * k)
-            let element = uint64 (Marshal.SizeOf<'T>())
-            (k-1UL+2UL*b)*pixels*element + b*(scratch*element + KernelBackend.descriptorBudget k)
-        parallelCollectPlanes $"{name}.chunk.radius{radius}.workers{workers}" radius workers
-            Chunk.decRef Chunk.decRef (KernelBackend.median radius) memoryNeed
-    else
-        medianNthElementParallelCollectStage 0 name radius workers original
+    KernelBackend.require $"{name} radius {radius}" true
+    let memoryNeed pixels =
+        // Only the plane area is known to the estimator. Bound the scratch
+        // conservatively; the actual rental uses the logical shape.
+        let k,b = 2UL * uint64 radius + 1UL,uint64 workers
+        let cap = uint64 Array.MaxLength
+        let scratch = min cap (min cap (k*k) * k)
+        let element = uint64 (Marshal.SizeOf<'T>())
+        (k-1UL+2UL*b)*pixels*element + b*(scratch*element + NativeKernels.descriptorBudget k)
+    parallelCollectPlanes $"{name}.chunk.radius{radius}.workers{workers}" radius workers
+        Chunk.decRef Chunk.decRef (NativeKernels.median radius) memoryNeed
 
 
 let medianNthElementUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
@@ -2329,28 +2239,28 @@ let medianSortUInt16ParallelCollect radius workers : Stage<Chunk<uint16>, Chunk<
     medianNthElementParallelCollectStage<uint16> 0 "chunkMedianSortUInt16" radius workers medianSortUInt16Slice
 
 let medianNativeNthElementUInt8 radius : Stage<Chunk<uint8>, Chunk<uint8>> =
-    nativeMedian "chunkMedianNativeNthElementUInt8" radius 1 medianNativeUInt8NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt8" radius 1
 
 let medianNativeNthElementUInt8ParallelCollect radius workers : Stage<Chunk<uint8>, Chunk<uint8>> =
-    nativeMedian "chunkMedianNativeNthElementUInt8" radius workers medianNativeUInt8NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt8" radius workers
 
 let medianNativeNthElementUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
-    nativeMedian "chunkMedianNativeNthElementUInt16" radius 1 medianNativeUInt16NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt16" radius 1
 
 let medianNativeNthElementUInt16ParallelCollect radius workers : Stage<Chunk<uint16>, Chunk<uint16>> =
-    nativeMedian "chunkMedianNativeNthElementUInt16" radius workers medianNativeUInt16NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt16" radius workers
 
 let medianNativeNthElementInt32 radius : Stage<Chunk<int32>, Chunk<int32>> =
-    nativeMedian "chunkMedianNativeNthElementInt32" radius 1 medianNativeInt32NthSlice
+    nativeMedian "chunkMedianNativeNthElementInt32" radius 1
 
 let medianNativeNthElementInt32ParallelCollect radius workers : Stage<Chunk<int32>, Chunk<int32>> =
-    nativeMedian "chunkMedianNativeNthElementInt32" radius workers medianNativeInt32NthSlice
+    nativeMedian "chunkMedianNativeNthElementInt32" radius workers
 
 let medianNativeNthElementFloat32 radius : Stage<Chunk<float32>, Chunk<float32>> =
-    nativeMedian "chunkMedianNativeNthElementFloat32" radius 1 medianNativeFloat32NthSlice
+    nativeMedian "chunkMedianNativeNthElementFloat32" radius 1
 
 let medianNativeNthElementFloat32ParallelCollect radius workers : Stage<Chunk<float32>, Chunk<float32>> =
-    nativeMedian "chunkMedianNativeNthElementFloat32" radius workers medianNativeFloat32NthSlice
+    nativeMedian "chunkMedianNativeNthElementFloat32" radius workers
 
 let medianQuickselectInt16 radius : Stage<Chunk<int16>, Chunk<int16>> =
     medianNthElementStage<int16> 0 "chunkMedianQuickselectInt16" radius medianQuickselectInt16Slice

@@ -7,6 +7,7 @@ open System.Numerics
 open System.Runtime.InteropServices
 open SlimPipeline
 open StackCore
+open ChunkCore
 
 module ChunkKernel = ChunkCore.ChunkFunctions
 
@@ -339,250 +340,9 @@ let private flattenKernelForNative (kernel: float32[,,]) =
                 i <- i + 1
     values
 
-let private convolveNativeFloat32Slices width height (plan: KernelPlan) (nativeKernel: float32[]) outputStart outputCount (window: Chunk<float32>[]) =
-    ChunkKernel.LowLevelNative.ensureAvailable ()
-
-    let outputs =
-        Array.init outputCount (fun _ -> Chunk.create<float32> (uint64 width, uint64 height, 1UL))
-
-    let inputHandles = Array.zeroCreate<GCHandle> window.Length
-    let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-    let mutable retainedInputHandles = 0
-    let mutable retainedOutputHandles = 0
-    let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable inputPointersPinned = false
-    let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable outputPointersPinned = false
-    let mutable kernelHandle = Unchecked.defaultof<GCHandle>
-    let mutable kernelPinned = false
-
-    try
-        try
-            let inputPointers = Array.zeroCreate<nativeint> window.Length
-            for i in 0 .. window.Length - 1 do
-                inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                retainedInputHandles <- retainedInputHandles + 1
-                inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
-
-            let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-            for i in 0 .. outputs.Length - 1 do
-                outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                retainedOutputHandles <- retainedOutputHandles + 1
-                outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-            inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-            inputPointersPinned <- true
-            outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-            outputPointersPinned <- true
-            kernelHandle <- GCHandle.Alloc(nativeKernel, GCHandleType.Pinned)
-            kernelPinned <- true
-
-            ChunkKernel.LowLevelNative.convolveFloat32Slices(
-                inputPointerHandle.AddrOfPinnedObject(),
-                outputPointerHandle.AddrOfPinnedObject(),
-                kernelHandle.AddrOfPinnedObject(),
-                width,
-                height,
-                window.Length,
-                plan.Width,
-                plan.Height,
-                plan.Depth,
-                outputStart,
-                outputCount)
-
-            outputs |> Array.toList
-        with
-        | _ ->
-            outputs |> Array.iter Chunk.decRef
-            reraise()
-    finally
-        if kernelPinned then
-            kernelHandle.Free()
-        if outputPointersPinned then
-            outputPointerHandle.Free()
-        if inputPointersPinned then
-            inputPointerHandle.Free()
-        for i in 0 .. retainedOutputHandles - 1 do
-            outputHandles[i].Free()
-        for i in 0 .. retainedInputHandles - 1 do
-            inputHandles[i].Free()
-
-let private convolveNativeUInt8Slices width height (plan: KernelPlan) (nativeKernel: float32[]) outputStart outputCount (window: Chunk<uint8>[]) =
-    ChunkKernel.LowLevelNative.ensureAvailable ()
-
-    let outputs =
-        Array.init outputCount (fun _ -> Chunk.create<uint8> (uint64 width, uint64 height, 1UL))
-
-    let inputHandles = Array.zeroCreate<GCHandle> window.Length
-    let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-    let mutable retainedInputHandles = 0
-    let mutable retainedOutputHandles = 0
-    let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable inputPointersPinned = false
-    let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable outputPointersPinned = false
-    let mutable kernelHandle = Unchecked.defaultof<GCHandle>
-    let mutable kernelPinned = false
-
-    try
-        try
-            let inputPointers = Array.zeroCreate<nativeint> window.Length
-            for i in 0 .. window.Length - 1 do
-                inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                retainedInputHandles <- retainedInputHandles + 1
-                inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
-
-            let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-            for i in 0 .. outputs.Length - 1 do
-                outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                retainedOutputHandles <- retainedOutputHandles + 1
-                outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-            inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-            inputPointersPinned <- true
-            outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-            outputPointersPinned <- true
-            kernelHandle <- GCHandle.Alloc(nativeKernel, GCHandleType.Pinned)
-            kernelPinned <- true
-
-            ChunkKernel.LowLevelNative.convolveUInt8Slices(
-                inputPointerHandle.AddrOfPinnedObject(),
-                outputPointerHandle.AddrOfPinnedObject(),
-                kernelHandle.AddrOfPinnedObject(),
-                width,
-                height,
-                window.Length,
-                plan.Width,
-                plan.Height,
-                plan.Depth,
-                outputStart,
-                outputCount)
-
-            outputs |> Array.toList
-        with
-        | _ ->
-            outputs |> Array.iter Chunk.decRef
-            reraise()
-    finally
-        if kernelPinned then
-            kernelHandle.Free()
-        if outputPointersPinned then
-            outputPointerHandle.Free()
-        if inputPointersPinned then
-            inputPointerHandle.Free()
-        for i in 0 .. retainedOutputHandles - 1 do
-            outputHandles[i].Free()
-        for i in 0 .. retainedInputHandles - 1 do
-            inputHandles[i].Free()
-
-let private invokeNativeFixedKernelSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    slices
-    outputs
-    kernel
-    width
-    height
-    windowLength
-    kernelWidth
-    kernelHeight
-    kernelDepth
-    outputStart
-    outputCount
-    =
-    let t = typeof<'T>
-    if t = typeof<uint8> then
-        ChunkKernel.LowLevelNative.convolveUInt8Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    elif t = typeof<int8> then
-        ChunkKernel.LowLevelNative.convolveInt8Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    elif t = typeof<uint16> then
-        ChunkKernel.LowLevelNative.convolveUInt16Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    elif t = typeof<int16> then
-        ChunkKernel.LowLevelNative.convolveInt16Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    elif t = typeof<int32> then
-        ChunkKernel.LowLevelNative.convolveInt32Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    elif t = typeof<float32> then
-        ChunkKernel.LowLevelNative.convolveFloat32Slices(slices, outputs, kernel, width, height, windowLength, kernelWidth, kernelHeight, kernelDepth, outputStart, outputCount)
-    else
-        invalidArg "T" $"Native fixed-kernel chunk convolution supports UInt8, Int8, UInt16, Int16, Int32, and Float32 chunks, got {t.Name}."
-
-let private convolveNativeFixedKernelSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    width
-    height
-    (plan: KernelPlan)
-    (nativeKernel: float32[])
-    outputStart
-    outputCount
-    (window: Chunk<'T>[])
-    =
-    ChunkKernel.LowLevelNative.ensureAvailable ()
-
-    let outputs =
-        Array.init outputCount (fun _ -> Chunk.create<'T> (uint64 width, uint64 height, 1UL))
-
-    let inputHandles = Array.zeroCreate<GCHandle> window.Length
-    let outputHandles = Array.zeroCreate<GCHandle> outputs.Length
-    let mutable retainedInputHandles = 0
-    let mutable retainedOutputHandles = 0
-    let mutable inputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable inputPointersPinned = false
-    let mutable outputPointerHandle = Unchecked.defaultof<GCHandle>
-    let mutable outputPointersPinned = false
-    let mutable kernelHandle = Unchecked.defaultof<GCHandle>
-    let mutable kernelPinned = false
-
-    try
-        try
-            let inputPointers = Array.zeroCreate<nativeint> window.Length
-            for i in 0 .. window.Length - 1 do
-                inputHandles[i] <- GCHandle.Alloc(window[i].Bytes, GCHandleType.Pinned)
-                retainedInputHandles <- retainedInputHandles + 1
-                inputPointers[i] <- inputHandles[i].AddrOfPinnedObject()
-
-            let outputPointers = Array.zeroCreate<nativeint> outputs.Length
-            for i in 0 .. outputs.Length - 1 do
-                outputHandles[i] <- GCHandle.Alloc(outputs[i].Bytes, GCHandleType.Pinned)
-                retainedOutputHandles <- retainedOutputHandles + 1
-                outputPointers[i] <- outputHandles[i].AddrOfPinnedObject()
-
-            inputPointerHandle <- GCHandle.Alloc(inputPointers, GCHandleType.Pinned)
-            inputPointersPinned <- true
-            outputPointerHandle <- GCHandle.Alloc(outputPointers, GCHandleType.Pinned)
-            outputPointersPinned <- true
-            kernelHandle <- GCHandle.Alloc(nativeKernel, GCHandleType.Pinned)
-            kernelPinned <- true
-
-            invokeNativeFixedKernelSlices<'T>
-                (inputPointerHandle.AddrOfPinnedObject())
-                (outputPointerHandle.AddrOfPinnedObject())
-                (kernelHandle.AddrOfPinnedObject())
-                width
-                height
-                window.Length
-                plan.Width
-                plan.Height
-                plan.Depth
-                outputStart
-                outputCount
-
-            outputs |> Array.toList
-        with
-        | _ ->
-            outputs |> Array.iter Chunk.decRef
-            reraise()
-    finally
-        if kernelPinned then
-            kernelHandle.Free()
-        if outputPointersPinned then
-            outputPointerHandle.Free()
-        if inputPointersPinned then
-            inputPointerHandle.Free()
-        for i in 0 .. retainedOutputHandles - 1 do
-            outputHandles[i].Free()
-        for i in 0 .. retainedInputHandles - 1 do
-            inputHandles[i].Free()
-
 let private planeMemory elementSize support workers pixels =
     let b,k = uint64 workers,uint64 support
-    (k - 1UL + 2UL*b) * pixels * elementSize + b * KernelBackend.descriptorBudget k
+    (k - 1UL + 2UL*b) * pixels * elementSize + b * NativeKernels.descriptorBudget k
 
 
 let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
@@ -660,74 +420,20 @@ let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: uni
 let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (kernel: float32[,,])
     batchSize
-    =
+    : Stage<Chunk<'T>,Chunk<'T>> =
     if batchSize < 1 then
         invalidArg "batchSize" $"Native chunk convolution expects a positive batch size, got {batchSize}."
 
     let plan = createKernelPlan kernel
     let nativeKernel = flattenKernelForNative kernel
     let operation = $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
-    let outputBatchSize = batchSize
-    let windowLength = plan.Depth
+    KernelBackend.requireConvolution<'T> operation nativeKernel
     let elementSize = uint64 (Marshal.SizeOf<'T>())
-    let memoryNeed nPixels =
-        uint64 (plan.Depth + outputBatchSize - 1 + outputBatchSize) * nPixels * elementSize
     let suffix = if batchSize = 1 then "" else $".parallel{batchSize}"
     let stageName = $"chunkConvolveFixedKernelNative{suffix}.{typeof<'T>.Name}.{plan.Width}x{plan.Height}x{plan.Depth}"
-
-    let zeroMaker _index (source: Chunk<'T>) =
-        let width, height, depth = source.Size
-        if depth <> 1UL then
-            invalidArg "source" $"Native chunk convolution expects 2D slice chunks with depth 1, got {source.Size}."
-        zeroChunkTyped<'T> (int width) (int height)
-
-    let releaseConsumed (window: Window<Chunk<'T>>) =
-        let _emitStart, emitCount = window.EmitRange
-        if emitCount = 0u then
-            window.Items |> List.iter Chunk.decRef
-        else
-            window.Items
-            |> List.truncate (int window.ReleaseCount)
-            |> List.iter Chunk.decRef
-
-    let convolveWindow (retained: Window<Chunk<'T>>) =
-        let emitStart, emitCount = retained.EmitRange
-        if emitCount = 0u then
-            []
-        else
-            let chunks = retained.Items |> List.toArray
-            if chunks.Length < int emitStart + int emitCount then
-                invalidArg "window" $"Native chunk convolution expected enough slices for emit range {retained.EmitRange}, got {chunks.Length}."
-
-            let first = chunks[0]
-            let chunkWidth, chunkHeight, chunkDepth = first.Size
-            if chunkDepth <> 1UL then
-                invalidArg "window" $"Native chunk convolution expects 2D slice chunks with depth 1, got {first.Size}."
-
-            let width = int chunkWidth
-            let height = int chunkHeight
-            if width <= 0 || height <= 0 then
-                invalidArg "window" $"Native chunk convolution expects positive slice dimensions, got {first.Size}."
-
-            for chunk in chunks do
-                validateTypedSliceChunk "native convolution" width height chunk
-
-            convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
-
-
-    let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
-        try
-            convolveWindow window
-        finally
-            releaseConsumed window
-
-    if KernelBackend.selectConvolution<'T> operation nativeKernel then
-        parallelCollectPlanes $"{stageName}.chunk" plan.PadZ batchSize Chunk.decRef Chunk.decRef
-            (KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel)
-            (planeMemory elementSize plan.Depth batchSize)
-    else
-        parallelCollectWithResourceWindow $"{stageName}.parallelCollect" windowLength batchSize
-            1 plan.PadZ zeroMaker convolveAndRelease memoryNeed id
+    parallelCollectPlanes $"{stageName}.chunk" plan.PadZ batchSize Chunk.decRef Chunk.decRef
+        (NativeKernels.convolve plan.Width plan.Height plan.Depth nativeKernel)
+        (planeMemory elementSize plan.Depth batchSize)
 
 type ConvolveAxis =
     | X
@@ -753,106 +459,18 @@ let private validateAxisKernel (kernel: float32[]) =
         invalidArg "kernel" $"Chunk axis convolution expects a non-empty odd-length kernel, got {kernel.Length}."
     kernel.Length / 2
 
-let private convolveNativeAxisChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    axis
-    kernel
-    (items: Chunk<'T>[])
-    =
-    match axis with
-    | X ->
-        if items.Length <> 1 then
-            invalidArg "items" $"Chunk native convolveX expects one slice, got {items.Length}."
-        ChunkKernel.convolveNativeX<'T> kernel items[0]
-    | Y ->
-        if items.Length <> 1 then
-            invalidArg "items" $"Chunk native convolveY expects one slice, got {items.Length}."
-        ChunkKernel.convolveNativeY<'T> kernel items[0]
-    | Z ->
-        if items.Length <> kernel.Length then
-            invalidArg "items" $"Chunk native convolveZ expects {kernel.Length} slices, got {items.Length}."
-        ChunkKernel.convolveNativeZ<'T> kernel items
-
-let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    useChunkProcessing
-    axis
-    (kernel: float32[])
-    workers
-    : Stage<Chunk<'T>, Chunk<'T>> =
+let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers : Stage<Chunk<'T>,Chunk<'T>> =
     let radius = validateAxisKernel kernel
-    if workers < 1 then
-        invalidArg "workers" $"Chunk native axis convolution expects at least one worker, got {workers}."
-
-    let windowLength, padding =
+    KernelBackend.requireConvolution<'T> $"convolve{axis} {typeof<'T>.Name}" kernel
+    let direction,padding =
         match axis with
-        | X
-        | Y -> 1, 0
-        | Z -> kernel.Length, radius
-
-    let axisName =
-        match axis with
-        | X -> "X"
-        | Y -> "Y"
-        | Z -> "Z"
-
-    let memoryNeed nPixels =
-        uint64 (windowLength + workers) * nPixels * uint64 (Marshal.SizeOf<'T>())
-
-    let zeroMaker _index (source: Chunk<'T>) =
-        let width, height, depth = source.Size
-        if depth <> 1UL then
-            invalidArg "source" $"Chunk native convolve{axisName} expects 2D slice chunks with depth 1, got {source.Size}."
-        zeroChunkTyped<'T> (int width) (int height)
-
-    let releaseConsumed (window: Window<Chunk<'T>>) =
-        let _emitStart, emitCount = window.EmitRange
-        if emitCount = 0u then
-            window.Items |> List.iter Chunk.decRef
-        else
-            window.Items
-            |> List.truncate (int window.ReleaseCount)
-            |> List.iter Chunk.decRef
-
-    let compute = convolveNativeAxisChunk<'T> axis kernel
-
-
-    let singletonMapper _debug (window: Window<Chunk<'T>>) =
-        let items = window.Items |> List.toArray
-        try
-            [ compute items ]
-        finally
-            items |> Array.iter Chunk.decRef
-
-    let overlappingMapper _debug (window: Window<Chunk<'T>>) =
-        let _emitStart, emitCount = window.EmitRange
-        let items = window.Items |> List.toArray
-        try
-            if emitCount = 0u then
-                []
-            else
-                if items.Length <> windowLength then
-                    invalidArg "window" $"Chunk native convolve{axisName} expected {windowLength} slices for emitting window {window.EmitRange}, got {items.Length}."
-                [ compute items ]
-        finally
-            releaseConsumed window
-
-    let name = $"chunkConvolveNative{axisName}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}"
-    if useChunkProcessing then
-        let direction =
-            match axis with X -> KernelBackend.AlongX | Y -> KernelBackend.AlongY | Z -> KernelBackend.AlongZ
-        parallelCollectPlanes (name+".chunk") padding workers Chunk.decRef Chunk.decRef
-            (KernelBackend.axisPass direction kernel)
-            (planeMemory (uint64 (Marshal.SizeOf<'T>())) windowLength workers)
-    else
-        let mapper = if axis = Z then overlappingMapper else singletonMapper
-        parallelCollectWithResourceWindow name windowLength workers 1 padding zeroMaker mapper memoryNeed id
-
-
-let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers =
-    validateAxisKernel kernel |> ignore
-    let name = $"convolve{axis} {typeof<'T>.Name}"
-    let native = KernelBackend.selectConvolution<'T> name kernel
-    convolveAxisStage<'T> native axis (if native then Array.copy kernel else kernel) workers
-
+        | X -> NativeKernels.AlongX,0
+        | Y -> NativeKernels.AlongY,0
+        | Z -> NativeKernels.AlongZ,radius
+    let name = $"chunkConvolveNative{axis}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}.chunk"
+    parallelCollectPlanes name padding workers Chunk.decRef Chunk.decRef
+        (NativeKernels.axisPass direction (Array.copy kernel))
+        (planeMemory (uint64 (Marshal.SizeOf<'T>())) (2*padding+1) workers)
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers
@@ -919,24 +537,9 @@ let internal gaussianWidth radius =
         invalidArg "radius" "Gaussian radius must describe a positive Int32 width."
     Some (uint (2 * radius + 1))
 
-// Only the original backend needs to resolve defaults locally.
-let private originalGaussianAxis sigma width =
-    if not (Double.IsFinite sigma) || sigma < 0. then
-        invalidArg "sigma" "Expected a finite non-negative Gaussian sigma."
-    let length =
-        match width with
-        | Some n -> n
-        | None ->
-            let n = Math.Ceiling(2. * sigma + 1.)
-            if n > float Int32.MaxValue then invalidArg "sigma" "Gaussian width is too large."
-            uint n ||| 1u
-    if length > uint Int32.MaxValue || length % 2u = 0u then
-        invalidArg "windowSize" "Expected a positive odd Gaussian width within Int32."
-    if sigma = 0. then None else Some (gaussianKernel sigma (int length / 2))
-
 let internal gaussianPlanner () =
-    if KernelBackend.select "Gaussian planning" true then KernelBackend.planGaussianAxis
-    else originalGaussianAxis
+    KernelBackend.require "Gaussian planning" true
+    NativeKernels.planGaussianAxis
 
 let gaussianFilterWindowedXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigmaX widthX sigmaY widthY sigmaZ widthZ workers : Stage<Chunk<'T>, Chunk<'T>> =

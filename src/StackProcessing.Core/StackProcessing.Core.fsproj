@@ -7,12 +7,6 @@
         <ZarrNetProject Condition="'$(ZarrNetProject)' == ''">../../../Zarr.NET/Zarr.NET.csproj</ZarrNetProject>
     </PropertyGroup>
 
-    <PropertyGroup Condition="'$(ChunkProcessingAssembly)' != ''">
-        <DefineConstants>$(DefineConstants);CHUNKPROCESSING</DefineConstants>
-    </PropertyGroup>
-    <ItemGroup Condition="'$(ChunkProcessingAssembly)' != ''">
-        <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
-    </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="StackProcessing.Tests" />
         <InternalsVisibleTo Include="StackProcessing" />
