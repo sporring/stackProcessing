@@ -33,6 +33,51 @@ including partial pin failures, and discard the destination. Never retry a
 started kernel. No async native work, retained pins, pixel marshaling, nested
 worker pool or backend-owned allocations of image storage.
 
+## Byte and vector pass contract (ChunkProcessing 78d0449)
+
+Use the matching wrapper and native library. For shared stage values resolve
+the backend at pipe build, not F# module initialization. Use one synchronous
+call per nonempty item; borrow only active spans. Preserve the existing
+shape checks, output metadata, paired releases and pool rentals. No extra
+image scratch or copies. Keep unsupported empty chunks and non-three-channel
+norms on the host in preferred mode; reject in strict mode when encountered.
+
+- maskAnd/Or/Xor are bitwise on all bytes. maskNot returns one for zero.
+  The difference in the eight compound morphology stages returns one for
+  nonzero left and zero right. Only the difference is delegated, not the
+  preceding line passes. Require exact bytes.
+- vectorMagnitudeFloat32 and vectorMagnitudeSquaredFloat32 use separate XYZ
+  components and one result. projectVectorBasis uses nine Float32 row weights
+  converted once and three independent destinations. No interleaving. Use
+  finite inputs with representable intermediates, exact simple fixtures and
+  the Float32 tolerance below. Check shared components, non-symmetric rows,
+  active tails, dispatch counts, exceptions and balanced references.
+
+## Axis, pointwise and reduction extension (78d0449 working tree)
+
+Require the matching private wrapper and library including Axis, Pointwise
+and Reductions. Preserve stage names, metadata, ordering and release paths.
+
+- Use Native.ConvolveAxisPlaneInto(depth,h,w,z,planes,axis,taps,dst)
+  on macOS arm64 for verified Float32 and UInt16 axis stages (including
+  derivatives), odd finite taps through 63. Keep local padded Z windows;
+  X/Y see one plane. Check the C++ rounding witnesses if liblowlevel is
+  installed; otherwise rely on the previously verified target profile.
+  Keep the faster fixed-plane Float32 Gaussian route for Z <= 11; use
+  dedicated axes for longer Z and UInt16. Retain the original path for
+  unsupported profiles. No change to fixed 3D convolution.
+- Use Native.ThresholdInto for byte as for UInt16; use ArithmeticInto,
+  UnaryInto, ShiftScaleInto, RangeInto, CompareInto and CastInto on
+  compatible active spans. No extra image or conversion pass. Preserve
+  operand order, IEEE division, exact masks and saturated even rounding.
+- Reduce finite Float32 samples via StatisticsOf/Merge (sample variance),
+  AccumulateProjection in Z order and UpdateCovariance3/Covariance3Into
+  (population, row-major). State is private to one enumeration. Preserve
+  empty-stream behavior. Use 1e-10 absolute plus relative tolerance for
+  ordinary finite double statistics and covariance and the existing 1e-6
+  Float32 criterion for projections and derivatives. Count each call.
+  Do not replace in-place histogram accumulation with per-slice work arrays.
+
 ## Operation contracts (before implementation)
 
 1. `threshold (level:double) : Stage<Chunk<'T>,Chunk<byte>>` in StackProcessing
@@ -135,16 +180,14 @@ selection. Require exact whole-volume comparison with C++ including signed
 fractional kernels, half ties, row tails, short windows and singleton axes.
 Check X, XY and XYZ separately and count all three native calls per slice.
 
-**Compatibility correction after the first full-volume test:** a 7-tap
+**Historical fixed-plane limitation:** a 7-tap
 Gaussian differed by one despite matching the three-tap probe. The local
 optimized C++ X pass uses separately rounded vector products and a fused
 tail. Y can do so on a one-column image. Fixed 3D and Z did not exhibit
-this difference. V1 cannot request the axis-specific rounding. Therefore
-in preferred mode keep any UInt16 X or Y pass longer than three taps in
-C++, with the remaining eligible passes in Rust. Strict mode must reject
-such a stage before input, even if Z is supported. Preserve the existing
-whole-stage fallback for Z > 11 or invalid taps. Never change taps, tolerate
-a one-unit discrepancy or round only the final volume.
+this difference. The dedicated axis binding now models this rounding.
+Select it for all three UInt16 passes together or keep the whole stage
+on the original backend (reject in strict mode). Never change taps,
+tolerate a one-unit discrepancy or round only the final volume.
 
 ## What is wired up
 
@@ -154,9 +197,15 @@ the binding, `chunk` and `require` dispatch:
 
 | DSL | Eligible | Successful calls |
 |---|---|---|
-| threshold | UInt16 to byte, slices or thick chunks | One per input |
+| threshold | UInt16 or byte to byte, slices or thick chunks | One per input |
 | convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
-| gaussianFilter, gaussianFilterXYZ | UInt16 or Float32 slices, finite taps, Z length up to 11 | Three per output, minus one per UInt16 X/Y axis wider than three taps in preferred mode |
+| gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | Three per output |
+| Axis convolution and finite differences | Verified Float32 and UInt16 axes, odd finite kernels up to 63 taps | One per output per axis |
+| Pointwise arithmetic, comparisons, ranges and casts | Compatible typed spans (see KernelBackend) | One per operation per chunk |
+| Statistics, projections and three-component covariance | Finite Float32 inputs | Ordered accumulation plus applicable merges or finalization |
+| maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
+| binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Final difference only, nonempty byte chunks | One per output; line passes still use StackProcessing |
+| vectorMagnitudeFloat32, vectorMagnitudeSquaredFloat32, projectVectorBasis | Three nonempty Float32 components | One per vector chunk, including all three projection outputs |
 | Other convolution and Gaussian types | No compatible binding | Explicit fallback or strict rejection |
 | binaryErode, binaryDilate | Bound upstream, not routed here | Explicit fallback or strict rejection |
 
@@ -164,8 +213,8 @@ The Gaussian route uses Rust **convolution**, not Rust's whole Gaussian plan.
 Keep `stack` for nonfinite samples or potentially overflowing sums. The
 Float32 v1 precondition is not checked pixel by pixel. The selector applies
 to the listed stage entry points and callers that compose them, not every
-operation in the library. Standalone axis stages, raw kernels, and e.g.
-binary opening are not converted. Strict mode is not proof of dispatch
+operation in the library. Raw kernels and e.g. binary opening are not
+converted. Strict mode is not proof of dispatch
 for an arbitrary graph: check the per-trial call delta as well.
 
 [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs) resolves

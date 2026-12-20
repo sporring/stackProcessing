@@ -19,7 +19,7 @@ def cases(uint16=False):
         shape = (33, 64, 131)
         for k in (3, 5, 7, 11):
             yield "memory", "convolve16", shape, k, 1
-        for k in (3, 7):
+        for k in (3, 7, 13):
             yield "memory", "gaussian16", shape, k, 1
         for scope in ("memory", "tiff", "zarr"):
             yield scope, "convolve16", shape, 5, 3
@@ -122,7 +122,7 @@ def main():
             if args.scope and scope != args.scope:
                 continue
             src, weights, ref = fixture(op, shape, k)
-            candidate = "chunk" if op == "gaussian16" and k > 3 else "require"
+            candidate = "require"
             modes = ("stack", candidate) if i % 2 == 0 else (candidate, "stack")
             if args.reverse:
                 modes = modes[::-1]

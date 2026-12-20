@@ -27,8 +27,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
                            and 'U:equality and 'U:struct and 'U:(new:unit -> 'U) and 'U :> ValueType>
     dir scope w h d passes (makeStage:unit -> Stage<Chunk<'T>,Chunk<'U>>) =
     let mode = Environment.GetEnvironmentVariable "STACKPROCESSING_BACKEND"
-    let mixed = mode="chunk" && passes=3 && typeof<'T> = typeof<uint16>
-    if mode <> "stack" && mode <> "require" && not mixed then failwith "Specify stack or require"
+    if mode <> "stack" && mode <> "require" then failwith "Specify stack or require"
     let path name = Path.Combine(dir,name)
     let resident = scope="memory"
     let input =
@@ -45,9 +44,8 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
 
     let checkCalls (before:KernelBackend.Counters) =
         let counters = KernelBackend.snapshot()
-        let expected = if mixed then int64 d elif mode="require" then int64 (passes*d) else 0L
-        let fallback = if mixed then 1L else 0L
-        if counters.Calls-before.Calls <> expected || counters.Unsupported-before.Unsupported <> fallback ||
+        let expected = if mode="require" then int64 (passes*d) else 0L
+        if counters.Calls-before.Calls <> expected || counters.Unsupported <> before.Unsupported ||
            counters.Unavailable+counters.Errors <> 0L then
             failwithf "Expected %d Rust calls per trial: %A" expected counters
 

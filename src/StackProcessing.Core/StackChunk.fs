@@ -905,12 +905,18 @@ let covarianceMatrix : Stage<VectorChunk<float32>, VectorizedMatrix> =
                           xz; yz; zz ] } ]
         }
 
-    Stage.reduce
-        "chunkCovarianceMatrix"
-        reducer
-        Streaming
-        (fun _ -> 6UL * chunkMemoryNeed<float32> 1UL)
-        (fun _ -> 1UL)
+    let native _debug (input: AsyncSeq<VectorChunk<float32>>) =
+        async {
+            let update,finish = KernelBackend.covariance ()
+            for vector in input do
+                try update vector
+                finally Chunk.decRefVector vector
+            return [finish ()]
+        }
+    let stage run =
+        Stage.reduce "chunkCovarianceMatrix" run Streaming
+            (fun _ -> 6UL * chunkMemoryNeed<float32> 1UL) (fun _ -> 1UL)
+    KernelBackend.chooseMap (stage reducer) (stage native)
     --> flattenList ()
 
 let symmetricMatrixEigenbasis (matrix: VectorizedMatrix) : VectorizedMatrix =
@@ -958,6 +964,7 @@ let projectVectorBasisFloat32 (basis: VectorizedMatrix) : Stage<VectorChunk<floa
     if basis.Values.Length <> 9 then
         invalidArg "basis" $"projectVectorBasisFloat32 expected 9 basis values, got {basis.Values.Length}."
     let weights = basis.Values |> List.map float32 |> List.toArray
+    let useRust = KernelBackend.select "projectVectorBasis" true
 
     let mapper (vector: VectorChunk<float32>) =
         let components = int (Chunk.vectorComponentCount vector)
@@ -973,18 +980,21 @@ let projectVectorBasisFloat32 (basis: VectorizedMatrix) : Stage<VectorChunk<floa
 
         let output = Array.init 3 (fun _ -> Chunk.create<float32> vector.SpatialSize)
         try
-            let out0 = Chunk.span<float32> output[0]
-            let out1 = Chunk.span<float32> output[1]
-            let out2 = Chunk.span<float32> output[2]
-            let mutable i = 0
-            while i < spatialCount do
-                let x = xPixels[i]
-                let y = yPixels[i]
-                let z = zPixels[i]
-                out0[i] <- weights[0] * x + weights[1] * y + weights[2] * z
-                out1[i] <- weights[3] * x + weights[4] * y + weights[5] * z
-                out2[i] <- weights[6] * x + weights[7] * y + weights[8] * z
-                i <- i + 1
+            if useRust && KernelBackend.nonempty "projectVectorBasis" spatialCount then
+                KernelBackend.projectInto weights vector.Components output
+            else
+                let out0 = Chunk.span<float32> output[0]
+                let out1 = Chunk.span<float32> output[1]
+                let out2 = Chunk.span<float32> output[2]
+                let mutable i = 0
+                while i < spatialCount do
+                    let x = xPixels[i]
+                    let y = yPixels[i]
+                    let z = zPixels[i]
+                    out0[i] <- weights[0] * x + weights[1] * y + weights[2] * z
+                    out1[i] <- weights[3] * x + weights[4] * y + weights[5] * z
+                    out2[i] <- weights[6] * x + weights[7] * y + weights[8] * z
+                    i <- i + 1
 
             let outputVector: VectorChunk<float32> =
                 { SpatialSize = vector.SpatialSize
@@ -1006,17 +1016,21 @@ let vectorDotFloat32 : Stage<VectorChunk<float32> * VectorChunk<float32>, Chunk<
         Chunk.vectorDotFloat32
         (fun n -> 3UL * chunkMemoryNeed<float32> n)
 
+let private magnitudeStage name squared original =
+    let stage f = releaseUnaryVectorChunk name f (fun n -> 2UL * chunkMemoryNeed<float32> n)
+    let candidate (vector:VectorChunk<float32>) =
+        if vector.Components.Length = 3 && vector.Components[0].ByteLength > 0 then
+            KernelBackend.magnitude squared vector
+        else
+            KernelBackend.select $"{name} requires three nonempty components" false |> ignore
+            original vector
+    KernelBackend.chooseMap (stage original) (stage candidate)
+
 let vectorMagnitudeFloat32 : Stage<VectorChunk<float32>, Chunk<float32>> =
-    releaseUnaryVectorChunk
-        "chunkVectorMagnitudeFloat32"
-        Chunk.vectorMagnitudeFloat32
-        (fun n -> 2UL * chunkMemoryNeed<float32> n)
+    magnitudeStage "chunkVectorMagnitudeFloat32" false Chunk.vectorMagnitudeFloat32
 
 let vectorMagnitudeSquaredFloat32 : Stage<VectorChunk<float32>, Chunk<float32>> =
-    releaseUnaryVectorChunk
-        "chunkVectorMagnitudeSquaredFloat32"
-        Chunk.vectorMagnitudeSquaredFloat32
-        (fun n -> 2UL * chunkMemoryNeed<float32> n)
+    magnitudeStage "chunkVectorMagnitudeSquaredFloat32" true Chunk.vectorMagnitudeSquaredFloat32
 
 let vectorAngleToFloat32 reference : Stage<VectorChunk<float32>, Chunk<float32>> =
     releaseUnaryVectorChunk
@@ -1201,24 +1215,30 @@ let private convolveVectorComponentsSingleSliceFloat32
         (vectorComponentMemoryNeed 6 (2 * workers))
         id
 
+let private vectorAxes (kernel:float32[]) =
+    StackConvolve.floatAxes "vector convolution"
+        (not (isNull kernel) && kernel.Length <= 63 && Array.forall Single.IsFinite kernel)
+
 let private convolveVectorComponentsXFloat32 (kernel: float32[]) workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
+    let axes = vectorAxes kernel
     convolveVectorComponentsSingleSliceFloat32
         "X"
         kernel
         workers
-        ChunkKernel.convolveVectorComponentsNativeXFloat32
+        (fun taps v -> ChunkKernel.convolveVectorComponentsWith axes 0 taps 0 1 [|v|] |> List.exactlyOne)
 
 let private convolveVectorComponentsYFloat32 (kernel: float32[]) workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
+    let axes = vectorAxes kernel
     convolveVectorComponentsSingleSliceFloat32
         "Y"
         kernel
         workers
-        ChunkKernel.convolveVectorComponentsNativeYFloat32
+        (fun taps v -> ChunkKernel.convolveVectorComponentsWith axes 1 taps 0 1 [|v|] |> List.exactlyOne)
 
-let private convolveVectorComponentsZChunkFloat32 (kernel: float32[]) (items: VectorChunk<float32>[]) =
+let private convolveVectorComponentsZChunkFloat32 axes (kernel: float32[]) (items: VectorChunk<float32>[]) =
     if items.Length <> kernel.Length then
         invalidArg "items" $"chunkConvolveVectorComponentsZFloat32 expects {kernel.Length} slices, got {items.Length}."
-    ChunkKernel.convolveVectorComponentsNativeZFloat32 kernel items
+    ChunkKernel.convolveVectorComponentsWith axes 2 kernel (kernel.Length/2) 1 items |> List.exactlyOne
 
 let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) : Stage<VectorChunk<float32>, VectorChunk<float32>> =
     if isNull kernel then
@@ -1229,6 +1249,7 @@ let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) 
     if workers < 1 then
         invalidArg "workers" $"chunkConvolveVectorComponentsZFloat32 expects at least one worker, got {workers}."
 
+    let axes = vectorAxes kernel
     let mapper _debug (window: Window<VectorChunk<float32>>) =
         let items = window.Items |> List.toArray
         let _emitStart, emitCount = window.EmitRange
@@ -1236,7 +1257,7 @@ let private convolveVectorComponentsZFloat32 (kernel: float32[]) (workers: int) 
             if emitCount = 0u then
                 []
             else
-                [ convolveVectorComponentsZChunkFloat32 kernel items ]
+                [ convolveVectorComponentsZChunkFloat32 axes kernel items ]
         finally
             releaseConsumedVectorWindow window
 
@@ -1687,7 +1708,7 @@ let gradientVectorNativeParallelCollectXYZ workers sigmaX radiusX sigmaY radiusY
             "chunkGradientVectorNative"
             3
             1
-            ChunkKernel.gradientVectorFromSmoothedNative
+            (ChunkKernel.gradientWith (StackConvolve.floatAxes "gradientVector" true))
     smooth --> derivatives
 
 let gradientVectorNativeParallelCollect workers sigma radius : Stage<Chunk<float32>, VectorChunk<float32>> =
@@ -1718,7 +1739,7 @@ let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ ra
             "chunkHessianUpperNative"
             6
             workers
-            ChunkKernel.hessianUpperFromSmoothedNative
+            (ChunkKernel.hessianWith (StackConvolve.floatAxes "hessianUpper" true))
     smooth --> derivatives
 
 let hessianUpperNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, VectorChunk<float32>> =
@@ -1730,7 +1751,7 @@ let laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiu
         derivativeScalarFromSmoothedWindow
             "chunkLaplacianNative"
             workers
-            ChunkKernel.laplacianFromSmoothedNative
+            (ChunkKernel.laplacianWith (StackConvolve.floatAxes "laplacian" true))
     smooth --> derivatives
 
 let laplacianNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, Chunk<float32>> =
@@ -1740,7 +1761,7 @@ let sobelMagnitudeNativeParallelCollect workers : Stage<Chunk<float32>, Chunk<fl
     derivativeScalarFromSmoothedWindow
         "chunkSobelMagnitudeNative"
         workers
-        ChunkKernel.sobelMagnitudeFromNativeFloat32
+        (ChunkKernel.sobelWith (StackConvolve.floatAxes "sobelMagnitude" true))
 
 let inline map<'T, 'U when 'T: equality and 'U: equality
                          and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType
@@ -1791,41 +1812,60 @@ let float32UnaryStage name (scalarOp: float32 -> float32) (vectorOp: Vector<floa
 let float32BinaryStage name (scalarOp: float32 -> float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32> -> Vector<float32>) =
     releaseBinaryChunk name (map2Float32Vector name scalarOp vectorOp) (fun n -> 3UL * chunkMemoryNeed<float32> n)
 
+let private pointwiseStage name original native memory =
+    let candidate (src:Chunk<'T>) =
+        if KernelBackend.nonempty name src.ByteLength then native src else original src
+    KernelBackend.chooseMap (releaseUnaryChunk name original memory) (releaseUnaryChunk name candidate memory)
+
+let private floatPass op name scalar vector =
+    pointwiseStage name (mapFloat32Vector name scalar vector) (KernelBackend.pointwise op)
+        (fun n -> 2UL * chunkMemoryNeed<float32> n)
+
+let private pairStage name original native memory =
+    let candidate (a:Chunk<'T>) b =
+        validateSameSize name a b
+        if KernelBackend.nonempty name a.ByteLength then native a b else original a b
+    KernelBackend.chooseMap (releaseBinaryChunk name original memory) (releaseBinaryChunk name candidate memory)
+
+let private floatPair op name scalar vector =
+    pairStage name (map2Float32Vector name scalar vector) (KernelBackend.pair op)
+        (fun n -> 3UL * chunkMemoryNeed<float32> n)
+
 let addScalarFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkAddScalar.Float32.{value}" (fun x -> x + value) (fun v -> v + valueV)
+    floatPass (KernelBackend.Scalar(KernelBackend.Plus,false,value)) $"chunkAddScalar.Float32.{value}" (fun x -> x + value) (fun v -> v + valueV)
 
 let subScalarFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkSubScalar.Float32.{value}" (fun x -> x - value) (fun v -> v - valueV)
+    floatPass (KernelBackend.Scalar(KernelBackend.Minus,false,value)) $"chunkSubScalar.Float32.{value}" (fun x -> x - value) (fun v -> v - valueV)
 
 let scalarSubFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkScalarSub.Float32.{value}" (fun x -> value - x) (fun v -> valueV - v)
+    floatPass (KernelBackend.Scalar(KernelBackend.Minus,true,value)) $"chunkScalarSub.Float32.{value}" (fun x -> value - x) (fun v -> valueV - v)
 
 let mulScalarFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkMulScalar.Float32.{value}" (fun x -> x * value) (fun v -> v * valueV)
+    floatPass (KernelBackend.Scalar(KernelBackend.Times,false,value)) $"chunkMulScalar.Float32.{value}" (fun x -> x * value) (fun v -> v * valueV)
 
 let divScalarFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkDivScalar.Float32.{value}" (fun x -> x / value) (fun v -> v / valueV)
+    floatPass (KernelBackend.Scalar(KernelBackend.Divide,false,value)) $"chunkDivScalar.Float32.{value}" (fun x -> x / value) (fun v -> v / valueV)
 
 let scalarDivFloat32 (value: float32) =
     let valueV = Vector<float32>(value)
-    float32UnaryStage $"chunkScalarDiv.Float32.{value}" (fun x -> value / x) (fun v -> valueV / v)
+    floatPass (KernelBackend.Scalar(KernelBackend.Divide,true,value)) $"chunkScalarDiv.Float32.{value}" (fun x -> value / x) (fun v -> valueV / v)
 
 let addFloat32 =
-    float32BinaryStage "chunkAdd.Float32" (fun a b -> a + b) (fun a b -> a + b)
+    floatPair KernelBackend.Plus "chunkAdd.Float32" (fun a b -> a + b) (fun a b -> a + b)
 
 let subtractFloat32 =
-    float32BinaryStage "chunkSubtract.Float32" (fun a b -> a - b) (fun a b -> a - b)
+    floatPair KernelBackend.Minus "chunkSubtract.Float32" (fun a b -> a - b) (fun a b -> a - b)
 
 let multiplyFloat32 =
-    float32BinaryStage "chunkMultiply.Float32" (fun a b -> a * b) (fun a b -> a * b)
+    floatPair KernelBackend.Times "chunkMultiply.Float32" (fun a b -> a * b) (fun a b -> a * b)
 
 let divideFloat32 =
-    float32BinaryStage "chunkDivide.Float32" (fun a b -> a / b) (fun a b -> a / b)
+    floatPair KernelBackend.Divide "chunkDivide.Float32" (fun a b -> a / b) (fun a b -> a / b)
 
 let inline addScalar value =
     if typeof<'T> = typeof<float32> then
@@ -1899,52 +1939,80 @@ let inline divide<'T when 'T: equality
     else
         map2< 'T, 'T, 'T> $"chunkDivide.{typeof<'T>.Name}" (fun a b -> a / b)
 
-let inline maximum<'T when 'T: equality and 'T: comparison
-                        and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, 'T> $"chunkMaximum.{typeof<'T>.Name}" (fun a b -> if a > b then a else b)
+let private compareStage name op f =
+    let original (a:Chunk<'T>) b = map2Chunk name f a b
+    let memory n = n * uint64 (2 * chunkElementBytes<'T> + 1)
+    if typeof<'T> = typeof<byte> || typeof<'T> = typeof<uint16> || typeof<'T> = typeof<float32> then
+        pairStage name original (KernelBackend.comparePair op) memory
+    else releaseBinaryChunk name original memory
 
-let inline minimum<'T when 'T: equality and 'T: comparison
+let maximum<'T when 'T: equality and 'T: comparison
                         and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, 'T> $"chunkMinimum.{typeof<'T>.Name}" (fun a b -> if a < b then a else b)
+    let name = $"chunkMaximum.{typeof<'T>.Name}"
+    if typeof<'T> = typeof<float32> then
+        let original = ChunkKernel.map2Chunk<float32,float32,float32> name (fun a b -> if a > b then a else b)
+        pairStage name original (KernelBackend.pair KernelBackend.Maximum) (fun n -> 12UL * n)
+        |> box |> unbox<Stage<Chunk<'T> * Chunk<'T>,Chunk<'T>>>
+    else map2<'T,'T,'T> name (fun a b -> if a > b then a else b)
 
-let inline equal<'T when 'T: equality
+let minimum<'T when 'T: equality and 'T: comparison
+                        and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
+    let name = $"chunkMinimum.{typeof<'T>.Name}"
+    if typeof<'T> = typeof<float32> then
+        let original = ChunkKernel.map2Chunk<float32,float32,float32> name (fun a b -> if a < b then a else b)
+        pairStage name original (KernelBackend.pair KernelBackend.Minimum) (fun n -> 12UL * n)
+        |> box |> unbox<Stage<Chunk<'T> * Chunk<'T>,Chunk<'T>>>
+    else map2<'T,'T,'T> name (fun a b -> if a < b then a else b)
+
+let equal<'T when 'T: equality
                       and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkEqual.{typeof<'T>.Name}" (fun a b -> if a = b then 1uy else 0uy)
+    compareStage $"chunkEqual.{typeof<'T>.Name}" KernelBackend.Equal (fun (a:'T) b -> if a = b then 1uy else 0uy)
 
-let inline notEqual<'T when 'T: equality
+let notEqual<'T when 'T: equality
                          and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkNotEqual.{typeof<'T>.Name}" (fun a b -> if a <> b then 1uy else 0uy)
+    compareStage $"chunkNotEqual.{typeof<'T>.Name}" KernelBackend.NotEqual (fun (a:'T) b -> if a <> b then 1uy else 0uy)
 
-let inline greater<'T when 'T: equality and 'T: comparison
+let greater<'T when 'T: equality and 'T: comparison
                         and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkGreater.{typeof<'T>.Name}" (fun a b -> if a > b then 1uy else 0uy)
+    compareStage $"chunkGreater.{typeof<'T>.Name}" KernelBackend.Greater (fun (a:'T) b -> if a > b then 1uy else 0uy)
 
-let inline greaterEqual<'T when 'T: equality and 'T: comparison
+let greaterEqual<'T when 'T: equality and 'T: comparison
                              and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkGreaterEqual.{typeof<'T>.Name}" (fun a b -> if a >= b then 1uy else 0uy)
+    compareStage $"chunkGreaterEqual.{typeof<'T>.Name}" KernelBackend.GreaterEqual (fun (a:'T) b -> if a >= b then 1uy else 0uy)
 
-let inline less<'T when 'T: equality and 'T: comparison
+let less<'T when 'T: equality and 'T: comparison
                      and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkLess.{typeof<'T>.Name}" (fun a b -> if a < b then 1uy else 0uy)
+    compareStage $"chunkLess.{typeof<'T>.Name}" KernelBackend.Less (fun (a:'T) b -> if a < b then 1uy else 0uy)
 
-let inline lessEqual<'T when 'T: equality and 'T: comparison
+let lessEqual<'T when 'T: equality and 'T: comparison
                           and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    map2< 'T, 'T, uint8> $"chunkLessEqual.{typeof<'T>.Name}" (fun a b -> if a <= b then 1uy else 0uy)
+    compareStage $"chunkLessEqual.{typeof<'T>.Name}" KernelBackend.LessEqual (fun (a:'T) b -> if a <= b then 1uy else 0uy)
 
-let private maskBinaryByte name op =
-    releaseBinaryChunk name (fun a b -> map2Chunk name op a b) (fun n -> 3UL * n)
+let private maskBinaryByte name logic op =
+    let stage f = releaseBinaryChunk name f (fun n -> 3UL * n)
+    let original a b = map2Chunk name op a b
+    let candidate (a:Chunk<byte>) b =
+        validateSameSize name a b
+        if KernelBackend.nonempty name a.ByteLength then KernelBackend.logic logic a b
+        else original a b
+    KernelBackend.chooseMap (stage original) (stage candidate)
 
 let maskAnd : Stage<Chunk<uint8> * Chunk<uint8>, Chunk<uint8>> =
-    maskBinaryByte "chunkMaskAnd" (fun a b -> a &&& b)
+    maskBinaryByte "chunkMaskAnd" KernelBackend.And (fun a b -> a &&& b)
 
 let maskOr : Stage<Chunk<uint8> * Chunk<uint8>, Chunk<uint8>> =
-    maskBinaryByte "chunkMaskOr" (fun a b -> a ||| b)
+    maskBinaryByte "chunkMaskOr" KernelBackend.Or (fun a b -> a ||| b)
 
 let maskXor : Stage<Chunk<uint8> * Chunk<uint8>, Chunk<uint8>> =
-    maskBinaryByte "chunkMaskXor" (fun a b -> a ^^^ b)
+    maskBinaryByte "chunkMaskXor" KernelBackend.Xor (fun a b -> a ^^^ b)
 
 let maskNot : Stage<Chunk<uint8>, Chunk<uint8>> =
-    map "chunkMaskNot" (fun value -> if value = binaryBackground then binaryForeground else binaryBackground)
+    let stage f = releaseUnaryChunk "chunkMaskNot" f (fun n -> 2UL * n)
+    let original c = Chunk.map (fun value -> if value = binaryBackground then binaryForeground else binaryBackground) c
+    let candidate (c:Chunk<byte>) =
+        if KernelBackend.nonempty "maskNot" c.ByteLength then KernelBackend.maskNot c
+        else original c
+    KernelBackend.chooseMap (stage original) (stage candidate)
 
 let mask<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outsideValue: 'T)
@@ -1954,17 +2022,17 @@ let mask<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :>
 let private projectionTransform (transformName: string) =
     match transformName.Trim().ToLowerInvariant().Replace("-", "").Replace("_", "").Replace(" ", "") with
     | ""
-    | "identity" -> id
+    | "identity" -> KernelBackend.Identity, id
     | "abs"
-    | "absolute" -> abs
+    | "absolute" -> KernelBackend.Abs, abs
     | "squared"
-    | "square" -> fun value -> value * value
+    | "square" -> KernelBackend.Squared, (fun value -> value * value)
     | "sqrtabs"
     | "sqrt"
-    | "squareroot" -> fun value -> Math.Sqrt(Math.Abs value)
+    | "squareroot" -> KernelBackend.SqrtAbs, (fun value -> Math.Sqrt(Math.Abs value))
     | "log1pabs"
     | "log"
-    | "logabs" -> fun value -> Math.Log(1.0 + Math.Abs value)
+    | "logabs" -> KernelBackend.LogAbs, (fun value -> Math.Log(1.0 + Math.Abs value))
     | _ ->
         invalidArg "transformName" $"Unknown projection transform '{transformName}'."
 
@@ -1977,7 +2045,8 @@ let inline private accumulateSumProjectionTyped (transform: float -> float) (pix
 let chunkSumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     transformName
     : Stage<Chunk<'T>, Chunk<float32>> =
-    let transform = projectionTransform transformName
+    let op,transform = projectionTransform transformName
+    let native = KernelBackend.select $"sumProjection {typeof<'T>.Name}" (typeof<'T> = typeof<float32>)
 
     let reducer (_debug: bool) (input: AsyncSeq<Chunk<'T>>) =
         async {
@@ -2005,7 +2074,9 @@ let chunkSumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: st
                                 | None -> return None
                                 | Some(_, _, values) ->
                                     let t = typeof<'T>
-                                    if t = typeof<uint8> then
+                                    if native && KernelBackend.nonempty "sumProjection" chunk.ByteLength then
+                                        KernelBackend.accumulateProjection op chunk values
+                                    elif t = typeof<uint8> then
                                         accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, uint8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
                                     elif t = typeof<int8> then
                                         accumulateSumProjectionTyped transform (MemoryMarshal.Cast<byte, int8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) values
@@ -2046,37 +2117,43 @@ let chunkSumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: st
     Stage.reduce $"chunkSumProjection {transformName}" reducer Streaming (fun n -> n * uint64 (chunkElementBytes<'T> + chunkElementBytes<float32>)) id
 
 let absFloat32 : Stage<Chunk<float32>, Chunk<float32>> =
-    float32UnaryStage "chunkAbsFloat32" abs (fun v -> Vector.Abs(v))
+    floatPass KernelBackend.Absolute "chunkAbsFloat32" abs (fun v -> Vector.Abs(v))
 
 let absFloat : Stage<Chunk<float>, Chunk<float>> =
     map "chunkAbsFloat" Math.Abs
 
 let sqrtFloat32 : Stage<Chunk<float32>, Chunk<float32>> =
-    float32UnaryStage "chunkSqrtFloat32" sqrt (fun v -> Vector.SquareRoot(v))
+    floatPass KernelBackend.Root "chunkSqrtFloat32" sqrt (fun v -> Vector.SquareRoot(v))
 
 let sqrtFloat : Stage<Chunk<float>, Chunk<float>> =
     map "chunkSqrtFloat" Math.Sqrt
 
 let logFloat32 : Stage<Chunk<float32>, Chunk<float32>> =
-    map "chunkLogFloat32" MathF.Log
+    pointwiseStage "chunkLogFloat32" (Chunk.map MathF.Log) (KernelBackend.pointwise KernelBackend.Logarithm)
+        (fun n -> 2UL * chunkMemoryNeed<float32> n)
 
 let logFloat : Stage<Chunk<float>, Chunk<float>> =
     map "chunkLogFloat" Math.Log
 
 let squareFloat32 : Stage<Chunk<float32>, Chunk<float32>> =
-    float32UnaryStage "chunkSquareFloat32" (fun x -> x * x) (fun (v: Vector<float32>) -> v * v)
+    floatPass KernelBackend.Square "chunkSquareFloat32" (fun x -> x * x) (fun (v: Vector<float32>) -> v * v)
 
 let shiftScaleFloat32 (shift: double) (scale: double) : Stage<Chunk<float32>, Chunk<float32>> =
     let shiftV = Vector<float32>(float32 shift)
     let scaleV = Vector<float32>(float32 scale)
-    float32UnaryStage $"chunkShiftScaleFloat32.{shift}.{scale}" (fun x -> (x + float32 shift) * float32 scale) (fun (v: Vector<float32>) -> (v + shiftV) * scaleV)
+    floatPass (KernelBackend.ShiftScale(float32 shift,float32 scale)) $"chunkShiftScaleFloat32.{shift}.{scale}" (fun x -> (x + float32 shift) * float32 scale) (fun (v: Vector<float32>) -> (v + shiftV) * scaleV)
 
 let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<float32>> =
     let lowerF = float32 lower
     let upperF = float32 upper
     let lowerV = Vector<float32>(lowerF)
     let upperV = Vector<float32>(upperF)
-    float32UnaryStage $"chunkClampFloat32.{lower}.{upper}" (fun x -> min upperF (max lowerF x)) (fun (v: Vector<float32>) -> Vector.Min(upperV, Vector.Max(lowerV, v)))
+    let name = $"chunkClampFloat32.{lower}.{upper}"
+    let scalar x = min upperF (max lowerF x)
+    let vector (v:Vector<float32>) = Vector.Min(upperV, Vector.Max(lowerV, v))
+    if lowerF <= upperF && Single.IsFinite lowerF && Single.IsFinite upperF then
+        floatPass (KernelBackend.Clamp(lowerF,upperF)) name scalar vector
+    else float32UnaryStage name scalar vector
 
 let intensityStretchFloat32 (windowMinimum: double) (windowMaximum: double) (outputMinimum: double) (outputMaximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
     if windowMaximum = windowMinimum then
@@ -2118,8 +2195,9 @@ let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 
     (threshold: double)
     : Stage<Chunk<'T>, Chunk<uint8>> =
     let compute =
-        if KernelBackend.select $"threshold {typeof<'T>.Name}" (typeof<'T> = typeof<uint16>) then
-            KernelBackend.threshold (uint16 (Math.Clamp(Math.Ceiling threshold, 0.0, float UInt16.MaxValue)))
+        if KernelBackend.select $"threshold {typeof<'T>.Name}" (typeof<'T> = typeof<uint16> || typeof<'T> = typeof<byte>) then
+            let limit = if typeof<'T> = typeof<byte> then 255. else float UInt16.MaxValue
+            KernelBackend.threshold (uint16 (Math.Clamp(Math.Ceiling threshold, 0.0, limit)))
         else
             ChunkKernel.thresholdToUInt8Chunk<'T> threshold
     let mapper _debug chunk =
@@ -2223,13 +2301,13 @@ let castFromFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struc
 
 let castChunk<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                           and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
-    let mapper _debug chunk =
-        try
-            ChunkKernel.castChunk<'S, 'T> chunk |> Chunk.withSameIndex chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkCast.{typeof<'S>.Name}.{typeof<'T>.Name}" mapper id id
+    let name = $"chunkCast.{typeof<'S>.Name}.{typeof<'T>.Name}"
+    let unsigned t = t = typeof<byte> || t = typeof<uint16>
+    let original c = ChunkKernel.castChunk<'S,'T> c |> Chunk.withSameIndex c
+    if (unsigned typeof<'S> && typeof<'T> = typeof<float32>) ||
+       (unsigned typeof<'T> && typeof<'S> = typeof<float32>) then
+        pointwiseStage name original (fun c -> KernelBackend.cast c |> Chunk.withSameIndex c) id
+    else releaseUnaryChunk name original id
 
 let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                          and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
@@ -2418,7 +2496,9 @@ let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
     let lowerF = float32 lower
     let upperF = float32 upper
     let thresholdFloat32 =
-        map "chunkThresholdRange.Float32" (fun value -> if value >= lowerF && value <= upperF then 1uy else 0uy)
+        pointwiseStage "chunkThresholdRange.Float32"
+            (Chunk.map (fun value -> if value >= lowerF && value <= upperF then 1uy else 0uy))
+            (KernelBackend.range lowerF upperF) (fun n -> 5UL * n)
 
     if typeof<'T> = typeof<float32> then
         unbox (box thresholdFloat32)
@@ -2547,7 +2627,17 @@ let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct a
             return toImageStats stats
         }
 
-    Stage.reduce $"chunkComputeStats.{typeof<'T>.Name}" reducer Streaming (fun _ -> 0UL) (fun _ -> 1UL)
+    let native _debug (input: AsyncSeq<Chunk<'T>>) =
+        async {
+            let update,finish = KernelBackend.statistics ()
+            for chunk in input do
+                try update chunk
+                finally Chunk.decRef chunk
+            return finish ()
+        }
+    let name = $"chunkComputeStats.{typeof<'T>.Name}"
+    let run = if KernelBackend.select name (typeof<'T> = typeof<float32>) then native else reducer
+    Stage.reduce name run Streaming (fun _ -> 0UL) (fun _ -> 1UL)
 
 let objectVolume xUnit yUnit zUnit : Stage<Chunk<uint8>, float> =
     if xUnit <= 0.0 then invalidArg "xUnit" "xUnit must be positive."

@@ -627,25 +627,29 @@ let binaryClosingZonohedralParallel radius windowSize : Stage<Chunk<uint8>, Chun
     Stage.compose (binaryDilateZonohedralParallel radius windowSize) (binaryErodeZonohedralParallel radius windowSize)
 
 let private binaryDifferenceStage name : Stage<Chunk<uint8> * Chunk<uint8>, Chunk<uint8>> =
+    let useRust = KernelBackend.select name true
     let mapper _debug ((a, b): Chunk<uint8> * Chunk<uint8>) =
         try
             if a.Size <> b.Size then
                 invalidArg "b" $"{name} expects paired chunks with identical sizes, got {a.Size} and {b.Size}."
 
-            let output = Chunk.create<uint8> a.Size
-            try
-                let aPixels = Chunk.span<uint8> a
-                let bPixels = Chunk.span<uint8> b
-                let outputPixels = Chunk.span<uint8> output
-                let mutable i = 0
-                while i < aPixels.Length do
-                    outputPixels[i] <- if aPixels[i] <> binaryBackground && bPixels[i] = binaryBackground then binaryForeground else binaryBackground
-                    i <- i + 1
-                output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
+            if useRust && KernelBackend.nonempty name a.ByteLength then
+                KernelBackend.logic KernelBackend.Difference a b
+            else
+                let output = Chunk.create<uint8> a.Size
+                try
+                    let aPixels = Chunk.span<uint8> a
+                    let bPixels = Chunk.span<uint8> b
+                    let outputPixels = Chunk.span<uint8> output
+                    let mutable i = 0
+                    while i < aPixels.Length do
+                        outputPixels[i] <- if aPixels[i] <> binaryBackground && bPixels[i] = binaryBackground then binaryForeground else binaryBackground
+                        i <- i + 1
+                    output
+                with
+                | _ ->
+                    Chunk.decRef output
+                    reraise()
         finally
             Chunk.decRef a
             Chunk.decRef b

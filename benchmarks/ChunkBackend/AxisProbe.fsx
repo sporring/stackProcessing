@@ -18,6 +18,7 @@ if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") <> "stack" then
     failwith "Run the reference stages with STACKPROCESSING_BACKEND=stack."
 
 let mutable failures = 0
+let fixedPlane = fsi.CommandLineArgs |> Array.contains "--fixed-plane"
 
 let probe w h d =
     let shape = uint64 w, uint64 h, 1UL
@@ -47,8 +48,13 @@ let probe w h d =
                             Plane(uint64 k, input[k].Bytes, input[k].ByteLength) |]
                     let actual = Chunk.span result
                     actual.Fill Single.NaN
-                    Native.ConvolvePlaneInto(uint64 d, uint64 h, uint64 w, uint64 z,
-                        ReadOnlySpan window, uint64 kz, uint64 ky, uint64 kx, ReadOnlySpan taps, actual)
+                    if fixedPlane then
+                        Native.ConvolvePlaneInto(uint64 d, uint64 h, uint64 w, uint64 z,
+                            ReadOnlySpan window, uint64 kz, uint64 ky, uint64 kx, ReadOnlySpan taps, actual)
+                    else
+                        let axis = if kx > 1 then Axis.X elif ky > 1 then Axis.Y else Axis.Z
+                        Native.ConvolveAxisPlaneInto(uint64 d, uint64 h, uint64 w, uint64 z,
+                            ReadOnlySpan window, axis, ReadOnlySpan taps, actual)
                     planes <- planes + 1
                     let reference = Chunk.span expected[z]
                     for i = 0 to reference.Length - 1 do

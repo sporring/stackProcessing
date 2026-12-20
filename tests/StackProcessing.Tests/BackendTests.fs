@@ -112,6 +112,102 @@ let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes 
 
 let suite =
     testList "Backend" [
+        testCase "byte logic uses active spans and bitwise operands" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let a = Chunk.create<byte> (257UL,1UL,1UL)
+                let b = Chunk.create<byte> a.Size
+                try
+                    for i = 0 to 256 do
+                        a.Bytes[i] <- byte i
+                        b.Bytes[i] <- byte (i * 13 + 19)
+                    let x,y = Array.copy a.Bytes, Array.copy b.Bytes
+                    let check expected (c:Chunk<byte>) =
+                        try
+                            Expect.equal (c.Size,c.ByteLength) (a.Size,257) "Active size"
+                            Expect.sequenceEqual ((Chunk.span c).ToArray()) (Array.init 257 expected) "Result"
+                        finally Chunk.decRef c
+                    let start = (Chunk.stats()).Created
+                    for stage,op in [maskAnd,(&&&); maskOr,(|||); maskXor,(^^^)] do
+                        AsyncSeq.singleton (Chunk.incRef a,Chunk.incRef b)
+                        |> apply stage |> AsyncSeq.iter (check (fun i -> op x[i] y[i])) |> Async.RunSynchronously
+                    AsyncSeq.singleton (Chunk.incRef a) |> apply maskNot
+                    |> AsyncSeq.iter (check (fun i -> if x[i]=0uy then 1uy else 0uy)) |> Async.RunSynchronously
+                    Expect.equal ((Chunk.stats()).Created-start) 4L "Only result chunks"
+                    Expect.sequenceEqual a.Bytes x "Left input and guard"
+                    Expect.sequenceEqual b.Bytes y "Right input and guard"
+                    checkCalls before 4L
+                finally
+                    Chunk.decRef a
+                    Chunk.decRef b)
+
+        testCase "compound morphology delegates the final byte difference" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let c = Chunk.create<byte> (5UL,3UL,1UL)
+                (Chunk.span c).Fill 1uy
+                AsyncSeq.singleton c |> apply (binaryContour false)
+                |> AsyncSeq.iter (fun dst ->
+                    try Expect.isTrue ((Chunk.span dst).ToArray() |> Array.forall ((=) 1uy)) "Zero exterior"
+                    finally Chunk.decRef dst)
+                |> Async.RunSynchronously
+                checkCalls before 1L)
+
+        testCase "three-component norms and projection use pooled planes" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let shape = 7UL,1UL,2UL
+                let make x =
+                    let c = Chunk.create<float32> shape
+                    (Chunk.span c).Fill x
+                    c
+                let x = make 3.f
+                let v: VectorChunk<float32> =
+                    { SpatialSize=shape; Components=[|x; make 4.f; Chunk.incRef x|] }
+                let basis: StackCore.VectorizedMatrix =
+                    { Rows=3u; Columns=3u; Values=[1.;2.;0.; 0.;0.;-1.; 3.;1.;2.] }
+                let check value (c:Chunk<float32>) =
+                    Expect.equal (c.Size,c.ByteLength) (shape,56) "Active size"
+                    Expect.sequenceEqual ((Chunk.span c).ToArray()) (Array.create 14 value) "Component values"
+                try
+                    let start = (Chunk.stats()).Created
+                    for stage,expected in [vectorMagnitudeFloat32,MathF.Sqrt 34.f; vectorMagnitudeSquaredFloat32,34.f] do
+                        AsyncSeq.singleton (Chunk.incRefVector v) |> apply stage
+                        |> AsyncSeq.iter (fun dst ->
+                            try check expected dst
+                            finally Chunk.decRef dst)
+                        |> Async.RunSynchronously
+                    AsyncSeq.singleton (Chunk.incRefVector v) |> apply (projectVectorBasis basis)
+                    |> AsyncSeq.iter (fun dst ->
+                        try Array.iter2 check [|11.f;-3.f;19.f|] dst.Components
+                        finally Chunk.decRefVector dst)
+                    |> Async.RunSynchronously
+                    Array.iter2 check [|3.f;4.f;3.f|] v.Components
+                    Expect.equal ((Chunk.stats()).Created-start) 5L "No intermediate image"
+                    checkCalls before 3L
+                finally Chunk.decRefVector v)
+
+        testCase "two components retain host semantics or fail closed" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let run () =
+                    let x = Chunk.create<float32> (1UL,1UL,1UL)
+                    (Chunk.span x)[0] <- 2.f
+                    let v: VectorChunk<float32> =
+                        { SpatialSize=x.Size; Components=[|x; Chunk.incRef x|] }
+                    AsyncSeq.singleton v |> apply vectorMagnitudeSquaredFloat32
+                    |> AsyncSeq.iter (fun dst ->
+                        try Expect.equal ((Chunk.span dst)[0]) 8.f "Two components"
+                        finally Chunk.decRef dst)
+                    |> Async.RunSynchronously
+                if required then
+                    try
+                        run ()
+                        failtest "Strict backend accepted two components"
+                    with e when (e.GetBaseException() :? NotSupportedException) -> ()
+                else run ()
+                checkCalls before 0L)
+
         testCase "threshold exact inclusive mask, active bytes and metadata" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
@@ -201,10 +297,7 @@ let suite =
         testCase "UInt16 wide Gaussian preserves the C++ axis rounding profile" <| fun _ ->
             let make w h =
                 gaussianFilterXYZ<uint16> 1. (Some (uint w)) 1. (Some (uint h)) 1. (Some 1u)
-            if required then
-                for w,h in [7,1;1,7;7,7] do
-                    Expect.throwsT<NotSupportedException> (fun () -> make w h |> ignore) "No silent partial dispatch"
-            else
+            balanced (fun () ->
                 // These X and singleton-width Y neighborhoods distinguish the
                 // optimized C++ reduction from a fused multiply-add at every tap.
                 let taps = StackConvolve.gaussianKernel 1. 3
@@ -212,24 +305,102 @@ let suite =
                                    1,7,[|41578;18487;40871;38259;12279;44097;27252|]] do
                     let data = Array.map uint16 values
                     let baseline =
-                        if w=7 then StackConvolve.convolveNativeXParallelCollect<uint16> taps 1
-                        else StackConvolve.convolveNativeYParallelCollect<uint16> taps 1
+                        if w=7 then ChunkCore.ChunkFunctions.convolveNativeX<uint16> taps
+                        else ChunkCore.ChunkFunctions.convolveNativeY<uint16> taps
                     let expected =
                         let c = Chunk.create<uint16> (uint64 w,uint64 h,1UL)
                         data.AsSpan().CopyTo(Chunk.span c)
-                        AsyncSeq.singleton c |> apply baseline
-                        |> AsyncSeq.map (fun output ->
+                        try
+                            let output = baseline c
                             try (Chunk.span output).ToArray()
-                            finally Chunk.decRef output)
-                        |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.exactlyOne
-                    let before = KernelBackend.snapshot()
-                    checkUInt16 (make w h) w h 1 3 1 data expected
-                    if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk" &&
-                       (KernelBackend.snapshot()).Unavailable = before.Unavailable then
-                        let after = KernelBackend.snapshot()
-                        Expect.equal (after.Unsupported-before.Unsupported) 1L "Reported mixed route"
-                        if after.Calls > before.Calls then
-                            Expect.equal (after.Calls-before.Calls) 2L "Only the wide axis uses C++"
+                            finally Chunk.decRef output
+                        finally Chunk.decRef c
+                    checkUInt16 (make w h) w h 1 3 1 data expected)
+
+        testCase "axis kernels include long Z support and sixth derivatives" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let taps = Array.init 63 (fun i -> float32 (i-31) / 64.f)
+                compareVolume (convolveZ taps) 7 3 5 true (reference (Array3D.init 1 1 63 (fun _ _ z -> taps[z])))
+                let diff = finiteDiffKernel1D 6u
+                compareVolume (finiteDiffX 6u) 13 1 5 true (reference (Array3D.init diff.Length 1 1 (fun x _ _ -> diff[x])))
+                checkCalls before 10L)
+
+        testCase "byte threshold, Float32 pointwise operations and casts" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let run stage (values:'T[]) (expected:'U[]) =
+                    let c = Chunk.create<'T> (3UL,1UL,2UL)
+                    values.AsSpan().CopyTo(Chunk.span c)
+                    AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun dst ->
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Active samples"
+                        finally Chunk.decRef dst) |> Async.RunSynchronously
+                let bytes = [|0uy;1uy;2uy;3uy;4uy;255uy|]
+                let x = Array.map float32 bytes
+                run (threshold 1.1) bytes [|0uy;0uy;1uy;1uy;1uy;1uy|]
+                run (cast<byte,float32>) bytes x
+                run (cast<float32,uint16>) [|-1.f;0.5f;1.5f;2.5f;70000.f;Single.NaN|] [|0us;0us;2us;2us;65535us;0us|]
+                run (scalarSub 2.) x (Array.map (fun v -> 2.f-v) x)
+                run (divScalar 2.) x (Array.map (fun v -> v/2.f) x)
+                run squareFloat32 x (Array.map (fun v -> v*v) x)
+                run (shiftScale -1. 2.) x (Array.map (fun v -> (v-1.f)*2.f) x)
+                run (thresholdRange 1. 3.) x [|0uy;1uy;1uy;1uy;0uy;0uy|]
+                checkCalls before 8L)
+
+        testCase "pair operations and comparison keep operand order" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let run stage (a:'T[]) (b:'T[]) expected =
+                    let make (xs:'T[]) =
+                        let c = Chunk.create<'T> (uint64 xs.Length,1UL,1UL)
+                        xs.AsSpan().CopyTo(Chunk.span c)
+                        c
+                    AsyncSeq.singleton (make a,make b) |> apply stage |> AsyncSeq.iter (fun dst ->
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Pair values"
+                        finally Chunk.decRef dst) |> Async.RunSynchronously
+                run subPair [|3.f;-2.f|] [|1.f;3.f|] [|2.f;-5.f|]
+                run minOfPair [|Single.NaN;4.f|] [|1.f;2.f|] [|1.f;2.f|]
+                run greaterEqual [|1us;3us|] [|1us;4us|] [|1uy;0uy|]
+                run less [|1uy;3uy|] [|1uy;4uy|] [|0uy;1uy|]
+                run notEqual [|Single.NaN;3.f|] [|Single.NaN;3.f|] [|1uy;0uy|]
+                checkCalls before 5L)
+
+        testCase "compound derivatives use the selected axes without extra smoothing" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let vector stage count =
+                    input 5 3 5 |> apply stage |> AsyncSeq.iter (fun v ->
+                        try Expect.equal (Chunk.vectorComponentCount v) count "Component count"
+                        finally Chunk.decRefVector v) |> Async.RunSynchronously
+                vector (gradientVector 1. 3u) 3u
+                vector (hessianUpper 0. 1) 6u
+                vector (structureTensor 0. 1 1. 1) 6u
+                for stage in [laplacian 0. (Some 3u); sobelMagnitude ()] do
+                    input 5 3 5 |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
+                // Gradient: 3 smoothing + 3 derivatives. Hessian: 3 pure + 2 + 4 + 4 mixed.
+                // Tensor: 3 derivatives + 6 XYZ passes. Sobel: 3 + 3 + 7.
+                checkCalls before (5L * (6L+13L+21L+3L+13L)))
+
+        testCase "ordered Float32 reductions reset between runs" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let one stage source =
+                    source |> apply stage |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.exactlyOne
+                let stats = computeStats<float32> ()
+                for _ in 1..2 do
+                    let result = one stats (input 1 1 3)
+                    Expect.equal (result.NumPixels,result.Mean,result.Var,result.Min,result.Max,result.Sum)
+                        (3UL,2.,1.,1.,3.,6.) "Sample variance"
+                    let vectors = input 1 1 2 |> AsyncSeq.map (fun c ->
+                        { SpatialSize=c.Size; Components=[|c; Chunk.incRef c; Chunk.incRef c|] } : VectorChunk<float32>)
+                    Expect.equal (one covarianceMatrix vectors).Values (List.replicate 9 0.25) "Population covariance"
+                    for op,expected in ["identity",3.f; "abs",3.f; "square",5.f; "sqrt",1.f+MathF.Sqrt 2.f; "log",float32 (Math.Log 6.)] do
+                        let dst = one (sumProjection op) (input 3 1 2)
+                        try
+                            for actual in (Chunk.span dst).ToArray() do
+                                Expect.isTrue (MathF.Abs(actual-expected) < 1e-6f) op
+                        finally Chunk.decRef dst
+                checkCalls before 36L)
 
         testCase "unsupported stages fallback or refuse before enumeration" <| fun _ ->
             let before = KernelBackend.snapshot()
@@ -237,16 +408,16 @@ let suite =
                 if required then Expect.throwsT<NotSupportedException> f "Strict rejection"
                 else f ()
             reject (fun () ->
-                let stage = threshold<byte> 5.
-                let c = Chunk.create<byte> (1UL,1UL,1UL)
-                c.Bytes[0] <- 5uy
+                let stage = threshold<int16> 5.
+                let c = Chunk.create<int16> (1UL,1UL,1UL)
+                (Chunk.span c)[0] <- 5s
                 AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun o ->
                     try Expect.equal o.Bytes[0] 1uy "Fallback"
                     finally Chunk.decRef o) |> Async.RunSynchronously)
             reject (fun () -> convolve<uint16> (Array3D.create 1 1 13 1.f) |> ignore)
             reject (fun () -> convolve<float32> (Array3D.create 1 1 13 1.f) |> ignore)
             reject (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
-            reject (fun () -> gaussianFilter<uint16> 1. (Some 13u) |> ignore)
+            reject (fun () -> gaussianFilter<uint16> 1. (Some 65u) |> ignore)
             reject (fun () -> convolve<int16> kernel |> ignore)
             reject (fun () -> gaussianFilter<byte> 1. None |> ignore)
             reject (fun () -> binaryDilate 3u |> ignore)
@@ -257,10 +428,15 @@ let suite =
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
                 let before = KernelBackend.snapshot()
-                let select () = convolve<float32> kernel |> ignore
-                if required then Expect.throwsT<PlatformNotSupportedException> select "Fail closed"
-                else select ()
-                Expect.equal ((KernelBackend.snapshot()).Unavailable-before.Unavailable) 1L "ABI unavailable"
+                let selections =
+                    [ (fun () -> convolve<float32> kernel |> ignore)
+                      (fun () -> maskOr.Build() |> ignore)
+                      (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
+                for select in selections do
+                    if required then Expect.throwsT<PlatformNotSupportedException> select "Fail closed"
+                    else select ()
+                Expect.equal ((KernelBackend.snapshot()).Unavailable-before.Unavailable)
+                    (int64 selections.Length) "ABI unavailable"
 
         if required && not missing then
             testCase "borrowed buffers reach native alias checks and leave guard bytes intact" <| fun _ ->

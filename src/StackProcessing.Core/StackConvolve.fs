@@ -582,7 +582,17 @@ let private convolveNativeFixedKernelSlices<'T when 'T: equality and 'T: (new: u
 
 // The Rust UInt16 kernel fuses each multiply-add. The C++ compiler may not:
 // 7 * float32(1/7) - 0.5 rounds to 1 when fused, otherwise to 0.
-let private uint16Contraction = lazy (
+let private verifiedAxisTarget =
+    OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture = Architecture.Arm64
+
+let private hasReferenceLibrary = lazy (
+    let mutable handle = 0n
+    let found = NativeLibrary.TryLoad(ChunkKernel.LowLevelNative.LibraryPath, typeof<Chunk<uint16>>.Assembly,
+                                      Nullable DllImportSearchPath.AssemblyDirectory, &handle)
+    if found then NativeLibrary.Free handle
+    found)
+
+let private checkContraction () =
     let taps = [|-0.5f; 1.f/7.f; 0.f|]
     let plan = createKernelPlan (Array3D.init 3 1 1 (fun x _ _ -> taps[x]))
     let planes = Array.init 3 (fun _ -> Chunk.create<uint16> (3UL,3UL,1UL))
@@ -602,7 +612,11 @@ let private uint16Contraction = lazy (
         check (ChunkKernel.convolveNativeY taps planes[1]) &&
         check (ChunkKernel.convolveNativeZ taps planes)
     finally
-        Array.iter Chunk.decRef planes)
+        Array.iter Chunk.decRef planes
+
+// Without lowlevel, use only a previously verified target profile.
+let private uint16Contraction = lazy (
+    if hasReferenceLibrary.Value then checkContraction () else verifiedAxisTarget)
 
 let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (kernel: float32[,,])
@@ -762,6 +776,46 @@ type ConvolveAxis =
     | Y
     | Z
 
+let gaussianKernel sigma radius =
+    if sigma <= 0.0 then
+        invalidArg "sigma" $"Chunk Gaussian filter expects positive sigma, got {sigma}."
+    if radius < 0 then
+        invalidArg "radius" $"Chunk Gaussian filter expects a non-negative radius, got {radius}."
+    let kernel =
+        Array.init (2 * radius + 1) (fun i ->
+            let x = float (i - radius)
+            float32 (Math.Exp(-(x * x) / (2.0 * sigma * sigma))))
+    let sum = kernel |> Array.sum
+    kernel |> Array.map (fun value -> value / sum)
+
+type private AxisRoute = Original | FixedPlane | Dedicated
+
+let private mixedAxisRounding = lazy (
+    let taps = gaussianKernel 1. 3
+    let check w h values expected run =
+        let src = Chunk.create<uint16> (w,h,1UL)
+        try
+            (Array.map uint16 values).AsSpan().CopyTo(Chunk.span src)
+            let dst = run taps src
+            try (Chunk.span dst)[3] = expected
+            finally Chunk.decRef dst
+        finally Chunk.decRef src
+    verifiedAxisTarget && (not hasReferenceLibrary.Value ||
+        (uint16Contraction.Value &&
+         check 7UL 1UL [|12070;64950;5757;24685;29366;62365;49555|] 25500us ChunkKernel.convolveNativeX &&
+         check 1UL 7UL [|41578;18487;40871;38259;12279;44097;27252|] 31817us ChunkKernel.convolveNativeY)))
+
+let internal floatAxes name supported : ChunkKernel.FloatAxes =
+    if KernelBackend.selectAxis<float32> name supported mixedAxisRounding then
+        let single axis taps src =
+            KernelBackend.axisPass axis taps [|src|] |> Chunk.withSameIndex src
+        { X = single KernelBackend.AlongX
+          Y = single KernelBackend.AlongY
+          Z = fun taps items ->
+              KernelBackend.axisPass KernelBackend.AlongZ taps items
+              |> Chunk.withSameIndex items[items.Length/2] }
+    else ChunkKernel.nativeAxes
+
 let private validateAxisKernel (kernel: float32[]) =
     if isNull kernel then
         nullArg "kernel"
@@ -789,7 +843,7 @@ let private convolveNativeAxisChunk<'T when 'T: equality and 'T: (new: unit -> '
         ChunkKernel.convolveNativeZ<'T> kernel items
 
 let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    useChunkProcessing
+    route
     axis
     (kernel: float32[])
     workers
@@ -829,18 +883,20 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
             |> List.iter Chunk.decRef
 
     let compute =
-        if useChunkProcessing then
-            let kx,ky,kz =
+        if route <> Original then
+            let run =
                 match axis with
-                | X -> kernel.Length,1,1
-                | Y -> 1,kernel.Length,1
-                | Z -> 1,1,kernel.Length
+                | X when route = FixedPlane -> KernelBackend.convolve kernel.Length 1 1 kernel
+                | Y when route = FixedPlane -> KernelBackend.convolve 1 kernel.Length 1 kernel
+                | Z when route = FixedPlane -> KernelBackend.convolve 1 1 kernel.Length kernel
+                | X -> KernelBackend.axisPass KernelBackend.AlongX kernel
+                | Y -> KernelBackend.axisPass KernelBackend.AlongY kernel
+                | Z -> KernelBackend.axisPass KernelBackend.AlongZ kernel
             fun (items: Chunk<'T>[]) ->
                 let width,height,_ = items[0].Size
                 for item in items do
-                    validateTypedSliceChunk "Gaussian" (int width) (int height) item
-                KernelBackend.convolve kx ky kz kernel items
-                |> Chunk.withSameIndex items[kz/2]
+                    validateTypedSliceChunk "axis convolution" (int width) (int height) item
+                run items |> Chunk.withSameIndex items[padding]
         else
             convolveNativeAxisChunk<'T> axis kernel
 
@@ -890,7 +946,12 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
             id
 
 let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers =
-    convolveAxisStage<'T> false axis kernel workers
+    validateAxisKernel kernel |> ignore
+    let eligible = kernel.Length <= 63 && Array.forall Single.IsFinite kernel
+    let route =
+        if KernelBackend.selectAxis<'T> $"convolve{axis} {typeof<'T>.Name}" eligible mixedAxisRounding
+        then Dedicated else Original
+    convolveAxisStage<'T> route axis kernel workers
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers
@@ -930,18 +991,6 @@ let boxKernel radius =
     let weight = 1.0f / float32 length
     Array.create length weight
 
-let gaussianKernel sigma radius =
-    if sigma <= 0.0 then
-        invalidArg "sigma" $"Chunk Gaussian filter expects positive sigma, got {sigma}."
-    if radius < 0 then
-        invalidArg "radius" $"Chunk Gaussian filter expects a non-negative radius, got {radius}."
-    let kernel =
-        Array.init (2 * radius + 1) (fun i ->
-            let x = float (i - radius)
-            float32 (Math.Exp(-(x * x) / (2.0 * sigma * sigma))))
-    let sum = kernel |> Array.sum
-    kernel |> Array.map (fun value -> value / sum)
-
 let defaultGaussianRadius sigma =
     if sigma <= 0.0 then
         invalidArg "sigma" $"Chunk Gaussian filter expects positive sigma, got {sigma}."
@@ -976,19 +1025,18 @@ let gaussianFilterNativeParallelCollectXYZ<'T when 'T: equality and 'T: (new: un
     let xKernel = gaussianKernel sigmaX radiusX
     let yKernel = gaussianKernel sigmaY radiusY
     let zKernel = gaussianKernel sigmaZ radiusZ
-    if KernelBackend.selectConvolution<'T> $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
-        (zKernel.Length <= 11 && [xKernel;yKernel;zKernel] |> List.forall (Array.forall Single.IsFinite))
-        uint16Contraction then
-        // Wide C++ X/Y reductions can round vector products separately from
-        // the sum. The v1 UInt16 binding always fuses, including at half ties.
-        let useX = typeof<'T> <> typeof<uint16> || xKernel.Length <= 3
-        let useY = typeof<'T> <> typeof<uint16> || yKernel.Length <= 3
-        if not (useX && useY) then KernelBackend.reportPartialGaussian ()
-        convolveAxisStage<'T> useX X xKernel workers
-        --> convolveAxisStage<'T> useY Y yKernel workers
-        --> convolveAxisStage<'T> true Z zKernel workers
-    else
-        separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel workers
+    let name = $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
+    let kernels = [xKernel;yKernel;zKernel]
+    let finite = kernels |> List.forall (Array.forall Single.IsFinite)
+    let route =
+        if typeof<'T> = typeof<float32> && zKernel.Length <= 11 then
+            if KernelBackend.select name finite then FixedPlane else Original
+        elif KernelBackend.selectAxis<'T> name
+                (finite && kernels |> List.forall (fun k -> k.Length <= 63)) mixedAxisRounding then Dedicated
+        else Original
+    convolveAxisStage<'T> route X xKernel workers
+    --> convolveAxisStage<'T> route Y yKernel workers
+    --> convolveAxisStage<'T> route Z zKernel workers
 
 let gaussianFilterNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigma

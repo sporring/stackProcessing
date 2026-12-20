@@ -3190,7 +3190,14 @@ module ChunkFunctions =
                 invalidArg name $"Native vector-component convolution expects matching vector slice sizes and component counts, got {window[i].SpatialSize} with {vectorComponentCount window[i]} components at index {i}."
         width, height, components
 
-    let private convolveVectorComponentsNativeAxisFloat32
+    type internal FloatAxes =
+        { X: float32[] -> Chunk<float32> -> Chunk<float32>
+          Y: float32[] -> Chunk<float32> -> Chunk<float32>
+          Z: float32[] -> Chunk<float32>[] -> Chunk<float32> }
+
+    let internal nativeAxes = { X=convolveNativeX; Y=convolveNativeY; Z=convolveNativeZ }
+
+    let internal convolveVectorComponentsWith (axes: FloatAxes)
         axis
         (kernel: float32[])
         outputStart
@@ -3216,17 +3223,19 @@ module ChunkFunctions =
                 if window.Length <> 1 || outputStart <> 0 || outputCount <> 1 then
                     invalidArg "window" "Vector component X convolution expects one input slice and one output slice."
                 for c in 0 .. components - 1 do
-                    componentOutputs[0][c] <- convolveNativeX<float32> kernel window[0].Components[c]
+                    componentOutputs[0][c] <- axes.X kernel window[0].Components[c]
             | 1 ->
                 if window.Length <> 1 || outputStart <> 0 || outputCount <> 1 then
                     invalidArg "window" "Vector component Y convolution expects one input slice and one output slice."
                 for c in 0 .. components - 1 do
-                    componentOutputs[0][c] <- convolveNativeY<float32> kernel window[0].Components[c]
+                    componentOutputs[0][c] <- axes.Y kernel window[0].Components[c]
             | 2 ->
                 for c in 0 .. components - 1 do
                     let componentWindow = Array.init window.Length (fun i -> window[i].Components[c])
-                    let outputs = convolveNativeAxis<float32> NativeZ kernel outputStart outputCount componentWindow
-                    outputs |> List.iteri (fun i chunk -> componentOutputs[i][c] <- chunk)
+                    if outputStart <> kernel.Length/2 || outputCount <> 1 then
+                        invalidArg "outputStart" "Expected one centered vector slice."
+                    let result = axes.Z kernel componentWindow
+                    componentOutputs[0][c] <- { result with Index=None; SourceDepth=None }
             | _ ->
                 invalidArg "axis" $"Native vector-component convolution axis must be 0, 1, or 2, got {axis}."
 
@@ -3244,6 +3253,8 @@ module ChunkFunctions =
                     if not (isNull (box chunk)) then
                         decRef chunk))
             reraise()
+
+    let private convolveVectorComponentsNativeAxisFloat32 = convolveVectorComponentsWith nativeAxes
 
     let convolveVectorComponentsNativeXFloat32 (kernel: float32[]) (vector: VectorChunk<float32>) =
         match convolveVectorComponentsNativeAxisFloat32 0 kernel 0 1 [| vector |] with
@@ -3375,133 +3386,111 @@ module ChunkFunctions =
             decRef output
             reraise()
 
-    let private firstDerivativeX (chunk: Chunk<float32>) =
-        convolveNativeX<float32> (finiteDiffKernel1D 1u) chunk
-
-    let private firstDerivativeY (chunk: Chunk<float32>) =
-        convolveNativeY<float32> (finiteDiffKernel1D 1u) chunk
-
-    let private firstDerivativeZ (window: Chunk<float32>[]) =
-        convolveNativeZ<float32> (finiteDiffKernel1D 1u) window
-
-    let private secondDerivativeX (chunk: Chunk<float32>) =
-        convolveNativeX<float32> (finiteDiffKernel1D 2u) chunk
-
-    let private secondDerivativeY (chunk: Chunk<float32>) =
-        convolveNativeY<float32> (finiteDiffKernel1D 2u) chunk
-
-    let private secondDerivativeZ (window: Chunk<float32>[]) =
-        convolveNativeZ<float32> (finiteDiffKernel1D 2u) window
-
-    let private crossDerivativeXY (center: Chunk<float32>) =
-        let dx = firstDerivativeX center
+    // Track partial results too: a later axis call may fail after earlier rentals.
+    let private collectPlanes n (make:int -> Chunk<float32>) =
+        let planes = Array.zeroCreate<Chunk<float32>> n
+        let mutable made = 0
         try
-            firstDerivativeY dx
-        finally
-            decRef dx
+            while made < n do
+                planes[made] <- make made
+                made <- made + 1
+            planes
+        with _ ->
+            for i = 0 to made-1 do decRef planes[i]
+            reraise()
 
-    let private crossDerivativeXZ (window: Chunk<float32>[]) =
-        let dxWindow = window |> Array.map firstDerivativeX
-        try
-            firstDerivativeZ dxWindow
-        finally
-            dxWindow |> Array.iter decRef
+    let private mixedZ (axes:FloatAxes) taps pass (window:Chunk<float32>[]) =
+        let planes = collectPlanes window.Length (fun i -> pass taps window[i])
+        try axes.Z taps planes
+        finally Array.iter decRef planes
 
-    let private crossDerivativeYZ (window: Chunk<float32>[]) =
-        let dyWindow = window |> Array.map firstDerivativeY
-        try
-            firstDerivativeZ dyWindow
-        finally
-            dyWindow |> Array.iter decRef
-
-    let gradientVectorFromSmoothedNative (window: Chunk<float32>[]) =
+    let internal gradientWith (axes:FloatAxes) (window:Chunk<float32>[]) =
         let center = validateDerivativeWindow "gradientVectorFromSmoothedNative" window
-        let dx = firstDerivativeX center
-        let dy = firstDerivativeY center
-        let dz = firstDerivativeZ window
-        try
-            toVectorImage [ dx; dy; dz ]
-        finally
-            decRef dx
-            decRef dy
-            decRef dz
+        let taps = finiteDiffKernel1D 1u
+        let outputs = collectPlanes 3 (function
+            | 0 -> axes.X taps center
+            | 1 -> axes.Y taps center
+            | _ -> axes.Z taps window)
+        { SpatialSize=center.Size; Components=outputs }
 
-    let hessianUpperFromSmoothedNative (window: Chunk<float32>[]) =
+    let internal hessianWith (axes:FloatAxes) (window:Chunk<float32>[]) =
         let center = validateDerivativeWindow "hessianUpperFromSmoothedNative" window
-        let dxx = secondDerivativeX center
-        let dxy = crossDerivativeXY center
-        let dxz = crossDerivativeXZ window
-        let dyy = secondDerivativeY center
-        let dyz = crossDerivativeYZ window
-        let dzz = secondDerivativeZ window
-        try
-            toVectorImage [ dxx; dxy; dxz; dyy; dyz; dzz ]
-        finally
-            decRef dxx
-            decRef dxy
-            decRef dxz
-            decRef dyy
-            decRef dyz
-            decRef dzz
+        let first = finiteDiffKernel1D 1u
+        let second = finiteDiffKernel1D 2u
+        let outputs = collectPlanes 6 (function
+            | 0 -> axes.X second center
+            | 1 ->
+                let dx = axes.X first center
+                try axes.Y first dx
+                finally decRef dx
+            | 2 -> mixedZ axes first axes.X window
+            | 3 -> axes.Y second center
+            | 4 -> mixedZ axes first axes.Y window
+            | _ -> axes.Z second window)
+        { SpatialSize=center.Size; Components=outputs }
 
-    let laplacianFromSmoothedNative (window: Chunk<float32>[]) =
+    let internal laplacianWith (axes:FloatAxes) (window:Chunk<float32>[]) =
         let center = validateDerivativeWindow "laplacianFromSmoothedNative" window
-        let dxx = secondDerivativeX center
-        let dyy = secondDerivativeY center
-        let dzz = secondDerivativeZ window
-        try
-            sumFloat32Chunks3 "laplacianFromSmoothedNative" dxx dyy dzz
-        finally
-            decRef dxx
-            decRef dyy
-            decRef dzz
+        let taps = finiteDiffKernel1D 2u
+        let d = collectPlanes 3 (function
+            | 0 -> axes.X taps center
+            | 1 -> axes.Y taps center
+            | _ -> axes.Z taps window)
+        try sumFloat32Chunks3 "laplacianFromSmoothedNative" d[0] d[1] d[2]
+        finally Array.iter decRef d
+
+    let gradientVectorFromSmoothedNative window = gradientWith nativeAxes window
+    let hessianUpperFromSmoothedNative window = hessianWith nativeAxes window
+    let laplacianFromSmoothedNative window = laplacianWith nativeAxes window
 
     let private sobelDerivative = [| -1.0f; 0.0f; 1.0f |]
     let private sobelSmooth = [| 0.25f; 0.5f; 0.25f |]
 
-    let private sobelX (window: Chunk<float32>[]) =
-        let zSmooth = convolveNativeZ<float32> sobelSmooth window
+    let private sobelX (axes:FloatAxes) (window: Chunk<float32>[]) =
+        let zSmooth = axes.Z sobelSmooth window
         try
-            let ySmooth = convolveNativeY<float32> sobelSmooth zSmooth
+            let ySmooth = axes.Y sobelSmooth zSmooth
             try
-                convolveNativeX<float32> sobelDerivative ySmooth
+                axes.X sobelDerivative ySmooth
             finally
                 decRef ySmooth
         finally
             decRef zSmooth
 
-    let private sobelY (window: Chunk<float32>[]) =
-        let zSmooth = convolveNativeZ<float32> sobelSmooth window
+    let private sobelY (axes:FloatAxes) (window: Chunk<float32>[]) =
+        let zSmooth = axes.Z sobelSmooth window
         try
-            let xSmooth = convolveNativeX<float32> sobelSmooth zSmooth
+            let xSmooth = axes.X sobelSmooth zSmooth
             try
-                convolveNativeY<float32> sobelDerivative xSmooth
+                axes.Y sobelDerivative xSmooth
             finally
                 decRef xSmooth
         finally
             decRef zSmooth
 
-    let private sobelZ (window: Chunk<float32>[]) =
+    let private sobelZ (axes:FloatAxes) (window: Chunk<float32>[]) =
         let xySmooth =
-            window
-            |> Array.map (fun slice ->
-                let xSmooth = convolveNativeX<float32> sobelSmooth slice
+            collectPlanes window.Length (fun i ->
+                let slice = window[i]
+                let xSmooth = axes.X sobelSmooth slice
                 try
-                    convolveNativeY<float32> sobelSmooth xSmooth
+                    axes.Y sobelSmooth xSmooth
                 finally
                     decRef xSmooth)
         try
-            convolveNativeZ<float32> sobelDerivative xySmooth
+            axes.Z sobelDerivative xySmooth
         finally
             xySmooth |> Array.iter decRef
 
-    let sobelMagnitudeFromNativeFloat32 (window: Chunk<float32>[]) =
+    let internal sobelWith (axes:FloatAxes) (window: Chunk<float32>[]) =
         validateDerivativeWindow "sobelMagnitudeFromNativeFloat32" window |> ignore
-        let dx = sobelX window
-        let dy = sobelY window
-        let dz = sobelZ window
-        let output = create<float32> dx.Size
+        let d = collectPlanes 3 (function
+            | 0 -> sobelX axes window
+            | 1 -> sobelY axes window
+            | _ -> sobelZ axes window)
         try
+            let dx,dy,dz = d[0],d[1],d[2]
+            let output = create<float32> dx.Size
             try
                 validateSameSize "sobelMagnitudeFromNativeFloat32" dx dy
                 validateSameSize "sobelMagnitudeFromNativeFloat32" dx dz
@@ -3519,9 +3508,9 @@ module ChunkFunctions =
                 decRef output
                 reraise()
         finally
-            decRef dx
-            decRef dy
-            decRef dz
+            Array.iter decRef d
+
+    let sobelMagnitudeFromNativeFloat32 window = sobelWith nativeAxes window
 
     let addCountsInto (target: uint64[]) (source: uint64[]) =
         if target.Length <> source.Length then

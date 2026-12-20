@@ -1,8 +1,25 @@
 # How much computation can move to ChunkProcessing?
 
-Audit: StackProcessing `05a9e98d`, ChunkProcessing `6b3bec8`, both clean at
-inspection. This is a migration assessment, **not** an expansion of the
-[enabled dispatch paths](CHUNKPROCESSING.md). The [binding requests](CHUNKPROCESSING_REQUIREMENTS.md)
+**Current status:** see [routed operations](CHUNKPROCESSING.md#what-is-wired-up).
+The updated working tree adds dedicated axes, pointwise operations and
+ordered reductions. Dense histogram accumulation still needs an additive
+binding. The counts and fixed-plane failures below describe earlier snapshots.
+Run AxisProbe with `--fixed-plane` for that comparison; its default now
+checks the dedicated axis binding. TIFF and FFTW are out of scope.
+
+Earlier update for ChunkProcessing `78d0449`: the four mask operations, the final
+difference of eight compound morphology stages, both Float32 norms on three
+components and basis projection now have [dispatch paths](CHUNKPROCESSING.md).
+The line passes are still on the host. This moves four names from Rust-only
+to routed and eight from partial binding coverage to complete binding
+coverage with partial routing. The original 77-name snapshot below therefore
+becomes **8 routed, 23 with routing work, 8 with only substeps available,
+33 Rust-only and 5 gaps**. The three vector names are outside that block.
+The fixed-plane probe still fails on the same samples; the dedicated
+axis binding resolves them without changing fixed-plane arithmetic.
+
+Original audit: StackProcessing `05a9e98d`, ChunkProcessing `6b3bec8`, both clean at
+inspection. The [binding requests](CHUNKPROCESSING_REQUIREMENTS.md)
 are for the separate ChunkProcessing repository.
 
 **Recommendation:** give Rust the numerical definition of a pass, not the

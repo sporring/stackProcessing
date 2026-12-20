@@ -13,6 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="StackProcessing.Core" />
     <Compile Include="Chunk.fs" />
     <Compile Include="ChunkFunctions.fs" />
   </ItemGroup>

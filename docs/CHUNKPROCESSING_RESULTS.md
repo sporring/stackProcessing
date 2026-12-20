@@ -1,5 +1,29 @@
 # ChunkProcessing experiments
 
+## Dedicated axis binding, macOS arm64
+
+[Raw measurements](../benchmarks/ChunkBackend/results/axis-uint16.csv).
+Same UInt16 fixture as below, Release, tiered compilation disabled, three
+initial runs then seven steady trials. All 16 pairs matched byte for byte
+and all rentals were returned. Strict mode made 99 Rust calls per Gaussian
+trial (33 planes on each axis), including the 13-tap case. Separately,
+AxisProbe matched C++ exactly on all 504 Float32 derivative planes for
+orders 1-6 across X, Y and Z with one and three workers.
+
+| UInt16 Gaussian | Taps | Workers | Stack ms | Strict ms | Speedup | Peak live chunk bytes, both |
+|---|---:|---:|---:|---:|---:|---:|
+| Memory | 7 | 1 | 42.514 | 4.536 | 9.37x | 687488 |
+| Memory | 7 | 3 | 42.022 | 4.240 | 9.91x | 754560 |
+| Memory | 13 | 1 | 47.923 | 5.856 | 8.18x | 788096 |
+| TIFF | 7 | 3 | 99.744 | 52.067 | 1.92x | 201216 |
+| Zarr | 7 | 3 | 313.985 | 306.618 | 1.02x | 201216 |
+
+These are whole-pipeline medians, including host and native library lookup
+overhead, not isolated kernel timings. Zarr shows little benefit here.
+Peak live bytes were equal except for the three-worker 3-tap memory test
+(one additional 16768-byte plane in strict mode). The mixed Gaussian
+route below is historical. No zero-sigma optimization was measured.
+
 ## UInt16 extension, 20 December 2026
 
 [Raw results](../benchmarks/ChunkBackend/results/uint16.csv), using the
