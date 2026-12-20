@@ -15,11 +15,11 @@ direct users of the old stage module must requalify and rebuild.
 - Keep layout and metadata, arbitrary callbacks, sparse keys, 64-bit integer
   paths and FFTW on the host. The direct in-type threshold is **not** the
   DSL byte-mask threshold. Do not remove the former as a duplicate.
-- Next: [ordered equalization and noise](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings).
-  Account for the sparse representation returned by the dense image stage,
-  per-enumeration rank state, and random-stream reproducibility.
-  See [current routing](CHUNKPROCESSING.md#what-is-wired-up) and
-  [measurements](CHUNKPROCESSING_RESULTS.md#typed-span-stages).
+- [Ordered equalization and noise](CHUNKPROCESSING.md#ordered-replay-and-noise)
+  now use Rust for the eight bound types. The host still applies short
+  dense 16-bit spans using the Rust-prepared state pending a
+  [prepared binding](CHUNKPROCESSING_REQUIREMENTS.md#ordered-equalization).
+  See [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
 - The sibling now references compiled assemblies. Its frozen UInt16 fixture
   passed against this build. Its stencil benchmark calls `addDenseChunkInto`,
   which now also uses Rust. Use a separate older build for historical baselines.

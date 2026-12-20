@@ -45,6 +45,145 @@ let isScalar<'T> =
     t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16> ||
     t = typeof<uint32> || t = typeof<int32> || t = typeof<float32> || t = typeof<double>
 
+type Noise =
+    | Normal of mean:double * stddev:double
+    | Poisson of lambda:double
+    | SaltPepper of probability:double * pepper:double * salt:double
+
+let noise op (seed:uint64) (first:uint64) (src:Chunk<'T>) : Chunk<'T> =
+    compute src.Size (fun dst ->
+        if typeof<'T> = typeof<byte> then
+            let x = samples<byte> src.Bytes src.ByteLength
+            let y = dst.Bytes.AsSpan(0,dst.ByteLength)
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<sbyte> then
+            let x = samples<sbyte> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,sbyte>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<uint16> then
+            let x = samples<uint16> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<int16> then
+            let x = samples<int16> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,int16>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<uint32> then
+            let x = samples<uint32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,uint32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<int32> then
+            let x = samples<int32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,int32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<float32> then
+            let x = samples<float32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,float32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        elif typeof<'T> = typeof<double> then
+            let x = samples<double> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,double>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Normal(mean,stddev) -> Native.AddNormalInto(x,mean,stddev,seed,first,y)
+            | Poisson lambda -> Native.AddPoissonInto(x,lambda,seed,first,y)
+            | SaltPepper(p,pepper,salt) -> Native.SaltAndPepperInto(x,p,pepper,salt,seed,first,y)
+        else invalidArg "src" "Unsupported noise input.")
+
+type Replay<'T> =
+    | Dense
+    | Keys of 'T[]
+    | Bins of double[]
+
+let prepareReplay (counts:uint64[]) =
+    let prefix = Array.zeroCreate<uint64> (counts.Length + 1)
+    let rank = Array.zeroCreate<uint64> counts.Length
+    invoke (fun () -> Native.PrepareEqualization(ReadOnlySpan<uint64>(counts),prefix.AsSpan(),rank.AsSpan()))
+    prefix,rank
+
+let replay (op:Replay<'T>) (counts:uint64[]) (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) : Chunk<'T> =
+    compute src.Size (fun dst ->
+        let c = ReadOnlySpan<uint64>(counts)
+        let p = ReadOnlySpan<uint64>(prefix)
+        let r = rank.AsSpan()
+        if typeof<'T> = typeof<byte> then
+            let x = samples<byte> src.Bytes src.ByteLength
+            let y = dst.Bytes.AsSpan(0,dst.ByteLength)
+            match op with
+            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<byte>(unbox<byte[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<sbyte> then
+            let x = samples<sbyte> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,sbyte>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<sbyte>(unbox<sbyte[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<uint16> then
+            let x = samples<uint16> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<uint16>(unbox<uint16[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<int16> then
+            let x = samples<int16> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,int16>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<int16>(unbox<int16[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<uint32> then
+            let x = samples<uint32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,uint32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<uint32>(unbox<uint32[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<int32> then
+            let x = samples<int32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,int32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<int32>(unbox<int32[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<float32> then
+            let x = samples<float32> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,float32>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<float32>(unbox<float32[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif typeof<'T> = typeof<double> then
+            let x = samples<double> src.Bytes src.ByteLength
+            let y = MemoryMarshal.Cast<byte,double>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            match op with
+            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
+            | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<double>(unbox<double[]> (box keys)),c,p,r,y)
+            | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        else invalidArg "src" "Unsupported equalization input.")
+
 let statisticsOf (src:Chunk<'T>) =
     invoke (fun () ->
         if typeof<'T> = typeof<byte> then Native.StatisticsOf(samples<byte> src.Bytes src.ByteLength)

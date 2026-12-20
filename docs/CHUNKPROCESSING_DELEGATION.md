@@ -22,8 +22,10 @@ See the [ChunkFunctions caller audit](CHUNKFUNCTIONS_AUDIT.md) and
 module. The direct chunk API remains `ChunkCore.ChunkFunctions`.
 [Typed scalar operations](CHUNKPROCESSING.md#typed-spans-and-stage-names)
 now share native calls for direct chunks, reader casts and vector components.
-The next numerical candidates are ordered equalization and noise, not the
-pool, scheduling or FFTW.
+[Equalization and noise](CHUNKPROCESSING.md#ordered-replay-and-noise)
+also use Rust. The host tracks ordered ranks and logical sample offsets.
+Small dense 16-bit spans use the prepared prefix on the host until the
+binding can avoid rechecking the full domain per call.
 
 Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
 [StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)

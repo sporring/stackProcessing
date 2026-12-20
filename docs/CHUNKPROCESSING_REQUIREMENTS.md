@@ -39,8 +39,11 @@ requests for these routes. The eight types are signed/unsigned 8-, 16- and
 the host until precision and saturation around 2^53 and the limits are
 specified. Reversed stretch input is invalid; inverted output is supported.
 
-Next requests, in order: **ordered equalization**, then **noise**. T denotes
-concrete .NET overloads. The shared ownership and error rules above apply.
+**Delivered and integrated**: ordered equalization and noise (`Replay.g.cs`).
+All five priorities are now connected. See the [host contract](CHUNKPROCESSING.md#ordered-replay-and-noise)
+and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
+The signatures below describe the delivered overloads for T. Only the
+prepared dense optimization is a new request.
 
 ### Ordered equalization
 
@@ -57,26 +60,34 @@ void EqualizeBinsInto(ReadOnlySpan<T> src, ReadOnlySpan<double> leftEdges,
     Span<ulong> rank, Span<T> dst);
 ```
 
-Use caller-owned state, no retained pointers or per-call model allocation.
-Prefix has B+1 entries including zero and checked total; rank has B entries
-reset to zero per enumeration. Reject zero total. Rust `reductions::Equalizer`
-already cycles unsigned dense ranks but owns its vectors and has no .NET
-binding. Support signed and unsigned 8/16-bit dense domains with a minimum
-offset. Keys and bins should handle the eight scalar types, starting with
-byte and ushort keys: even `imageHistogramDense` returns a sparse map.
-Do not infer a full domain from missing keys.
+Dense supports signed and unsigned 8/16-bit domains. Keys and bins
+support all eight types. StackProcessing owns the first sweep, ordered
+replay and per-enumeration state. For historical comparisons use host
+`b9f7a42b`: the current direct mapper factories also call Rust.
 
-Keep stream order, including across chunk boundaries. For a populated bin
-use (prefix + rank + 0.5) / total and advance rank modulo the sampled count;
-for zero count use prefix / total. Map to the type domain for dense, or
-first/last key or left edge otherwise. Missing finite keys interpolate
-between adjacent bin midpoint values and clamp at endpoints, without
-advancing ranks. Bins follow the left-edge convention above. Preserve
-nonfinite unmatched samples. Test repeated intensities beyond sampled
-counts, missing keys, singleton keys, zero bins, signed offsets, one vs
-many chunks and two independent runs. Require exact integer fixtures.
-No concurrent calls sharing mutable ranks. Keep sparse dictionary building
-in F#; a dynamically growing dictionary is not a flat destination.
+**Follow-up: avoid repeated full-domain validation for small dense spans.**
+Keep the existing fully checked API. Consider a separate overload for
+models built by PrepareEqualization:
+
+```csharp
+void EqualizePreparedDenseInto(ReadOnlySpan<T> src,
+    ReadOnlySpan<ulong> prefix, Span<ulong> rank, Span<T> dst);
+```
+
+Check shapes, disjointness, initial zero and positive total on each call.
+Derive each count from adjacent prefixes. Validate accessed bounds and
+rank before use, including empty bins; do not assume other bins have
+been checked by this call. Document that callers must preserve the prepared
+prefix and discard partial output/state on error. Keep signed offsets,
+rank wrap, overflow safety and rounding identical to EqualizeDenseInto.
+No retained pointers, allocations or concatenated chunks. Target O(samples)
+application after O(bins) preparation.
+
+Compare full and prepared outputs and ranks for both 16-bit types at
+257, 8,192, 65,536 and 262,144 samples. Mix calls sharing the same ranks;
+cover zero counts, ties, extreme counts, malformed shapes and corrupt
+accessed entries. Benchmark small spans against the host shortcut before
+removing it.
 
 ### Noise
 
@@ -90,23 +101,12 @@ void SaltAndPepperInto(ReadOnlySpan<T> src, double probability,
                        ulong firstSample, Span<T> dst);
 ```
 
-New algorithms. Start with byte, ushort, Float32 and Float64. Add signed
-8/16/32-bit cases; UInt32 normal/Poisson are also useful. Keep default
-pepper/salt selection on the host. Normal and Poisson **add** draws;
-Poisson lambda is not an intensity multiplier. Historical Poisson uses
-a rounded nonnegative normal approximation at lambda >= 30. Specify any
-change explicitly. Nonpositive stddev, lambda or probability copies the
-input. Clamp probability to one; replacements are equiprobable. Preserve
-unchanged sample bits and saturate integer stores. Define nonfinite
-parameter validation and large-lambda limits before integration.
-
-Proposed reproducibility contract, not historical `Random.Shared` parity:
-choose one seed per run on the host. Key draws by seed and logical sample
-index (including a per-sample draw counter) so scheduling and variable
-draw counts cannot change results. Flat ranges use `firstSample`; noncontiguous
-tiles need global row origins/strides before enabling that layout. Test
-split invariance, zero noise, probability one, custom values, statistical
-moments and runtime at large lambda. No image-sized random buffers.
+All eight types are connected. StackProcessing selects defaults, a seed
+per enumeration and cumulative logical offsets. Poisson adds counts up to
+a supported mean of 2^40; the historical normal approximation is not the
+reference. Flat ranges are sufficient for ordered contiguous streams.
+A noncontiguous tile scheduler would need explicit logical row offsets
+before claiming equivalence under reordering. No new noise binding needed now.
 
 ### Not requested now
 

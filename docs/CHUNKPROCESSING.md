@@ -1,5 +1,8 @@
 # ChunkProcessing integration contract
 
+The current build needs both `TypedSpans.g.cs` and `Replay.g.cs` with a
+matching native library. See [ordered replay and noise](#ordered-replay-and-noise).
+
 ## Typed spans and stage names
 
 Target: StackProcessing `37b8a8a7` with the ChunkProcessing typed-span
@@ -45,7 +48,48 @@ Check dispatch deltas, tails and metadata, multi-chunk reuse, pool balance,
 failure cleanup and the existing large-offset regression. Compare against
 independent fixtures, not a second invocation of the same kernel.
 
-## Equalization dispatch
+## Ordered replay and noise
+
+Baseline: StackProcessing `b9f7a42b`, ChunkProcessing working tree based
+on `4df8344`, including `Replay.g.cs`. Rebuild both binaries together.
+All eight scalar types above use one borrowed active span per nonempty
+chunk and one owned result with the input size, index and source depth.
+No halo, concatenation, nested workers, extra image or per-sample interop.
+
+* Equalization: preserve the first sweep and model selection below.
+  `Native.PrepareEqualization(counts, prefix, rank)` checks the total and
+  initializes B+1 prefixes and B ranks. Use independent ranks on each
+  enumeration, even after cancellation. Apply `EqualizeDenseInto` (8/16-bit
+  integers only), `EqualizeKeysInto` or `EqualizeBinsInto` in stream order.
+  Budget 24B+8 bytes plus typed keys or double edges, excluding input
+  maps. Never merge independently rented chunks to amortize validation.
+  Float64 FMA and final nearest-even saturation supersede dense Float32
+  intermediate rounding. Missing keys interpolate without consuming ranks.
+  Test exact fixtures, signed offsets, zero counts, wrapping and nonfinite
+  samples. Keep Int64/UInt64 sparse and binned host paths.
+  Exception for explicit dense 16-bit models: the checked Rust call
+  validates 65,536 entries per span, even at 257 pixels. For spans below
+  8,192 samples, index the Rust-prepared prefix directly on the host;
+  derive each count from adjacent prefixes. Require bit-exact equality
+  across mixed-size spans, including rank wrap and final rounding. This
+  is a size rule, not a selectable backend or a retry on failure.
+* Noise: `addNormalNoiseWithSeed seed mean stddev`,
+  `addPoissonNoiseWithSeed seed lambda` and
+  `addSaltAndPepperNoiseWithSeed seed probability pepper salt` accept a
+  UInt64 seed. Existing stages choose a fresh seed per enumeration.
+  Call `Native.AddNormalInto`, `AddPoissonInto` or `SaltAndPepperInto`
+  with that seed and checked cumulative active sample offset (X fastest).
+  Inputs are contiguous in logical stream order, not arbitrary located
+  tiles. Repartitioning must preserve bits on the same build. No guarantee
+  for transcendental math across platforms. Reject nonfinite parameters
+  and lambda above 2^40 before reading. Nonpositive strength copies bits
+  into a separate owner. Default replacements are the type extrema.
+  Poisson adds counts, not intensity-scaled shot noise. Philox and exact
+  Poisson sampling replace Random.Shared draws and the approximation at
+  lambda >= 30. Existing unseeded Int64/UInt64 normal and Poisson stay on
+  the host; seeded calls require a supported type.
+
+### Equalization dispatch
 
 `imageHistogramLeftEdges` and `imageHistogramFixedBins` emit
 `Histogram<float>` with `Some(FixedEdges(first,last,bins))` regardless of
@@ -288,6 +332,8 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | Pointwise arithmetic, comparisons and ranges | Compatible typed spans (see KernelBackend) | One per operation per chunk |
 | cast, vectorCast, scalar intensityStretch | Eight scalar types above | One per nonempty component or scalar chunk; zero for same-type copy |
 | computeStats, sumProjection, imageHistogramLeftEdges/FixedBins | Eight scalar types | One per chunk plus ordered statistics merges |
+| histogramEqualization | Eight types for keys and left edges, 8/16-bit integers for dense | One preparation per enumeration and one call per chunk except [short dense spans](#ordered-replay-and-noise) |
+| addNormalNoise, addPoissonNoise, addSaltAndPepperNoise and WithSeed variants | Eight scalar types | One per active nonempty chunk; no-op copies on host |
 | Three-component covariance | Float32 inputs | Ordered accumulation plus finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
 | binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Final difference only, nonempty byte chunks | One per output; line passes still use StackProcessing |
@@ -333,6 +379,7 @@ dotnet build tests/StackProcessing.Tests -c Release
 dotnet tests/StackProcessing.Tests/bin/Release/net10.0/StackProcessing.Tests.dll --sequenced
 dotnet fsi --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/AxisProbe.fsx
 DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/TypedSpans.fsx
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/Replay.fsx
 dotnet build benchmarks/ChunkBackend -c Release
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py benchmarks/ChunkBackend/bin/Release/net10.0/ChunkBackend.dll tmp/migration.csv --migration
 ```

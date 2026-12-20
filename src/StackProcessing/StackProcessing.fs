@@ -827,6 +827,12 @@ let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     StackChunk.addSaltAndPepperNoise<'T> probability pepper salt
 let addPoissonNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> lambda =
     StackChunk.addPoissonNoise<'T> lambda
+let addNormalNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed mean stddev =
+    StackChunk.addNormalNoiseWithSeed<'T> seed mean stddev
+let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed lambda =
+    StackChunk.addPoissonNoiseWithSeed<'T> seed lambda
+let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
+    StackChunk.addSaltAndPepperNoiseWithSeed<'T> seed probability pepper salt
 let binaryDilate = StackChunk.binaryDilateZonohedral
 let binaryErode = StackChunk.binaryErodeZonohedral
 let binaryOpening = StackChunk.binaryOpeningZonohedral

@@ -117,6 +117,234 @@ let private plane (values:'T[]) =
 
 let suite =
     testList "Backend" [
+        testCase "replay: nonfinite pixels and native failure cleanup" <| fun _ ->
+            balanced (fun () ->
+                let payload = BitConverter.UInt64BitsToDouble 0x7ff8000000000032UL
+                let h = StackCore.Histogram.withFixedEdges 0. 10. 2u (Map.ofList [0.,2UL;10.,2UL])
+                let dst = AsyncSeq.singleton (plane [|0.;payload;infinity;0.|]) |> one (histogramEqualization h)
+                try
+                    let actual = (Chunk.span dst).ToArray() |> Array.map BitConverter.DoubleToUInt64Bits
+                    Expect.sequenceEqual actual (Array.map BitConverter.DoubleToUInt64Bits [|1.25;payload;infinity;3.75|]) "Ranks skip nonfinite values"
+                finally Chunk.decRef dst
+                let src = plane [|1us;2us|]
+                try
+                    let errors = (KernelBackend.snapshot()).Errors
+                    Expect.throwsT<OverflowException> (fun () ->
+                        ChunkCore.NativeKernels.noise (ChunkCore.NativeKernels.Poisson 1.) 1UL UInt64.MaxValue src
+                        |> Chunk.decRef) "Last index overflow"
+                    Expect.equal (KernelBackend.snapshot()).Errors (errors + 1L) "No retry"
+                    Expect.sequenceEqual ((Chunk.span src).ToArray()) [|1us;2us|] "Input unchanged"
+                finally Chunk.decRef src)
+
+        testCase "replay: independent noise workers use logical offsets above 32 bits" <| fun _ ->
+            balanced (fun () ->
+                let first = 0xffffffffUL - 7UL
+                let draw start length =
+                    let c = plane (Array.create length 0.)
+                    try
+                        let output = ChunkCore.NativeKernels.noise (ChunkCore.NativeKernels.Poisson 10000.) 87UL start c
+                        try (Chunk.span output).ToArray()
+                        finally Chunk.decRef output
+                    finally Chunk.decRef c
+                let expected = draw first 105
+                for workers in [1;3;6] do
+                    let actual = Array.zeroCreate<double> 105
+                    let options = System.Threading.Tasks.ParallelOptions(MaxDegreeOfParallelism=workers)
+                    System.Threading.Tasks.Parallel.For(0,7,options,fun worker ->
+                        let i = (6-worker)*15
+                        (draw (first + uint64 i) 15).CopyTo(actual,i)) |> ignore
+                    Expect.sequenceEqual actual expected "Reverse scheduling")
+
+        testCase "replay: dense 16-bit short spans share the Rust rank cursor and rounding" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:int -> 'T) dense =
+                    let values = Array.init 33003 (fun i -> convert ((i * 219) % 65536))
+                    let stage : Stage<Chunk<'T>,Chunk<'T>> = histogramEqualization dense
+                    let run parts =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let output =
+                            parts |> AsyncSeq.ofSeq |> AsyncSeq.map plane |> apply stage
+                            |> AsyncSeq.map (fun c ->
+                                try (Chunk.span c).ToArray()
+                                finally Chunk.decRef c)
+                            |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
+                        output, (KernelBackend.snapshot()).Calls - before
+                    let whole,calls = run [values]
+                    Expect.equal calls 2L "Prepare and native dense"
+                    let split,calls = run [values[..256];values[257..32768];values[32769..]]
+                    Expect.sequenceEqual split whole "Host tails and native body agree"
+                    Expect.equal calls 2L "Avoid full table validation on short tails"
+                let counts = Array.init 65536 (fun i -> uint64 (i % 7))
+                check uint16 (ChunkCore.ChunkFunctions.UInt16Counts counts)
+                check (fun i -> int16 (i-32768)) (ChunkCore.ChunkFunctions.Int16Counts counts)
+                let ties = Array.zeroCreate<uint64> 65536
+                ties[0] <- 100000000UL
+                ties[1] <- 99999999UL
+                let stage = histogramEqualization (ChunkCore.ChunkFunctions.UInt16Counts ties)
+                let dst = AsyncSeq.singleton (plane [|1us|]) |> one stage
+                try Expect.equal (Chunk.span dst).[0] 32768us "Float64 final rounding"
+                finally Chunk.decRef dst
+                // 32766.500263575 rounds up, but narrowing to Float32 first gives 32766.5.
+                ties[0] <- 49998474UL
+                ties[1] <- 50001526UL
+                let rounded = histogramEqualization (ChunkCore.ChunkFunctions.UInt16Counts ties)
+                let dst = AsyncSeq.singleton (plane [|1us|]) |> one rounded
+                try Expect.equal (Chunk.span dst).[0] 32767us "No intermediate Float32"
+                finally Chunk.decRef dst)
+
+        testCase "replay: seeded thick chunks, no-op bits, default seed and cancellation" <| fun _ ->
+            balanced (fun () ->
+                let stage = addNormalNoiseWithSeed<float32> UInt64.MaxValue 1. 2.
+                let create depth =
+                    let c = Chunk.create<float32> (7UL,5UL,depth)
+                    (Chunk.span c).Clear()
+                    c
+                let run stage depths =
+                    depths |> AsyncSeq.ofSeq |> AsyncSeq.map create |> apply stage
+                    |> AsyncSeq.map (fun c ->
+                        try (Chunk.span c).ToArray()
+                        finally Chunk.decRef c)
+                    |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
+                let expected = run stage [7UL]
+                let stopped = asyncSeq { yield create 1UL
+                                         raise (OperationCanceledException()) }
+                Expect.throws (fun () -> stopped |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously) "Cancel"
+                Expect.sequenceEqual (run stage [2UL;4UL;1UL]) expected "Restart at zero"
+                let random = addNormalNoise 0. 1.
+                Expect.notEqual (run random [1UL]) (run random [1UL]) "Fresh default seed"
+                let bits = [|0x80000000u;0x7fc00123u|]
+                let input = plane (Array.map BitConverter.UInt32BitsToSingle bits)
+                let dst = AsyncSeq.singleton (Chunk.incRef input) |> one (addNormalNoiseWithSeed 1UL 100. 0.)
+                try
+                    Expect.isFalse (obj.ReferenceEquals(input.Bytes,dst.Bytes)) "Independent no-op result"
+                    Expect.equal (Array.map BitConverter.SingleToUInt32Bits ((Chunk.span dst).ToArray())) bits "NaN payload and negative zero"
+                finally
+                    Chunk.decRef dst
+                    Chunk.decRef input)
+
+        testCase "replay: seeded noise witnesses on all eight types and uneven spans" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:int -> 'T) =
+                    let checkStage (stage:Stage<Chunk<'T>,Chunk<'T>>) expected =
+                        let run lengths =
+                            let src = lengths |> List.map (fun n ->
+                                plane (Array.create n (convert 10)) |> Chunk.withIndex (0,0,9) |> Chunk.withSourceDepth 32u)
+                            let before = (KernelBackend.snapshot()).Calls
+                            let rentals = (Chunk.stats()).Created
+                            let results = src |> AsyncSeq.ofSeq |> apply stage |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                            try
+                                checkCalls before (int64 lengths.Length)
+                                Expect.equal ((Chunk.stats()).Created-rentals) (int64 lengths.Length) "No draw buffer"
+                                for c in results do Expect.equal (c.Index,c.SourceDepth) (Some(0,0,9),Some 32u) "Keep metadata"
+                                results |> Array.collect (fun c -> (Chunk.span c).ToArray())
+                            finally Array.iter Chunk.decRef results
+                        let whole = run [10]
+                        Expect.sequenceEqual (run [3;1;6]) whole "Offset and seed independent of split"
+                        Expect.sequenceEqual (Array.map (fun v -> Convert.ToInt32(box v)) whole) expected "Seed zero"
+                    checkStage (addNormalNoiseWithSeed<'T> 0UL 0. 3.) [|16;9;13;11;4;7;12;13;7;9|]
+                    checkStage (addPoissonNoiseWithSeed<'T> 0UL 2.) [|16;14;11;10;11;11;14;11;12;14|]
+                    checkStage (addSaltAndPepperNoiseWithSeed<'T> 0UL 0.5 (Some 2.) (Some 24.)) [|24;10;2;10;10;24;10;10;24;10|]
+                check byte
+                check sbyte
+                check uint16
+                check int16
+                check uint32
+                check int32
+                check float32
+                check double)
+
+        testCase "replay: Poisson at the previous Gaussian cutoff and default replacement levels" <| fun _ ->
+            balanced (fun () ->
+                let result = AsyncSeq.singleton (plane (Array.zeroCreate<double> 120000)) |> one (addPoissonNoiseWithSeed 19UL 30.)
+                try
+                    let values = (Chunk.span result).ToArray()
+                    let mean = Array.average values
+                    let moment k = values |> Array.averageBy (fun x -> pown (x - mean) k)
+                    Expect.isTrue (Math.Abs(mean-30.) < 0.1 && Math.Abs(moment 2-30.) < 1.2) "Poisson moments"
+                    Expect.isTrue (Math.Abs(moment 3-30.) < 9.) "Poisson skew, not rounded Gaussian"
+                finally Chunk.decRef result
+                let untouched = [|0UL; UInt64.MaxValue|]
+                let copied = AsyncSeq.singleton (plane untouched) |> one (addSaltAndPepperNoise 0. None None)
+                try Expect.sequenceEqual ((Chunk.span copied).ToArray()) untouched "Disabled noise needs no replacement levels"
+                finally Chunk.decRef copied
+                let result = AsyncSeq.singleton (plane (Array.create 128 10u)) |> one (addSaltAndPepperNoise 1. None None)
+                try Expect.equal (Set.ofArray ((Chunk.span result).ToArray())) (set [0u;UInt32.MaxValue]) "UInt32 defaults"
+                finally Chunk.decRef result)
+
+        testCase "replay: exact and binned ranks reset for each enumeration, even after stopping" <| fun _ ->
+            balanced (fun () ->
+                let counts = Map.ofList [0.,2UL;10.,2UL]
+                let check model expected =
+                    let stage : Stage<Chunk<double>,Chunk<double>> = histogramEqualization model
+                    let stream =
+                        asyncSeq {
+                            yield plane [|0.|]
+                            yield plane [|5.;0.|]
+                        } |> apply stage
+                    let read sequence =
+                        sequence |> AsyncSeq.map (fun c ->
+                            try (Chunk.span c).ToArray()
+                            finally Chunk.decRef c)
+                        |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
+                    Expect.sequenceEqual (read (stream |> AsyncSeq.take 1)) [|1.25|] "Partial period"
+                    for _ in 1..2 do Expect.sequenceEqual (read stream) expected "Independent replay"
+                check (StackCore.Histogram.ofMap counts) [|1.25;5.;3.75|]
+                check (StackCore.Histogram.withFixedEdges 0. 10. 2u counts) [|1.25;3.75;1.25|])
+
+        testCase "replay: sparse and binned dispatch on all eight types with one indexed destination" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:int -> 'T) =
+                    let c = plane [|convert 0;convert 5;convert 0|] |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 7u
+                    let saved = Array.copy c.Bytes
+                    let checkModel model expected =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let created = (Chunk.stats()).Created
+                        let dst = AsyncSeq.singleton (Chunk.incRef c) |> one (histogramEqualization model)
+                        try
+                            checkCalls before 2L
+                            Expect.equal (dst.Size,dst.Index,dst.SourceDepth) (c.Size,c.Index,c.SourceDepth) "Metadata"
+                            Expect.equal ((Chunk.stats()).Created-created) 1L "No temporary image"
+                            let actual = (Chunk.span dst).ToArray() |> Array.map (fun v -> Convert.ToDouble(box v))
+                            Expect.sequenceEqual actual expected "Rank mapping"
+                            Expect.sequenceEqual c.Bytes saved "Source and rental tail"
+                        finally Chunk.decRef dst
+                    try
+                        let floats = typeof<'T> = typeof<float32> || typeof<'T> = typeof<double>
+                        checkModel (Map.ofList [convert 0,2UL;convert 10,2UL])
+                            (if floats then [|1.25;5.;3.75|] else [|1.;5.;4.|])
+                        checkModel (StackCore.Histogram.withFixedEdges 0. 10. 2u (Map.ofList [0.,2UL;10.,2UL]))
+                            (if floats then [|1.25;3.75;1.25|] else [|1.;4.;1.|])
+                    finally Chunk.decRef c
+                check byte
+                check sbyte
+                check uint16
+                check int16
+                check uint32
+                check int32
+                check float32
+                check double)
+
+        testCase "replay: signed dense offsets, rank cycling and checked prefix" <| fun _ ->
+            balanced (fun () ->
+                let counts = Array.zeroCreate<uint64> 256
+                counts[0] <- 2UL
+                counts[255] <- 2UL
+                let before = (KernelBackend.snapshot()).Calls
+                let stage = histogramEqualization (ChunkCore.ChunkFunctions.Int8Counts counts)
+                let dst = AsyncSeq.singleton (plane [|-128y;-128y;0y;127y;127y;-128y|]) |> one stage
+                try
+                    Expect.sequenceEqual ((Chunk.span dst).ToArray()) [|-96y;-32y;0y;31y;95y;-96y|] "Signed domain"
+                    checkCalls before 2L
+                finally Chunk.decRef dst
+                Expect.throwsT<OverflowException> (fun () ->
+                    ChunkCore.ChunkFunctions.histogramEqualizationSparseMapper<byte> (Map.ofList [0uy,UInt64.MaxValue;1uy,1UL])
+                    |> ignore) "Checked prefix")
+
+        testCase "replay: noise parameters validated before streaming" <| fun _ ->
+            Expect.throwsT<ArgumentException> (fun () -> addNormalNoise<byte> nan 0. |> ignore) "Nonfinite no-op"
+            Expect.throwsT<ArgumentException> (fun () -> addSaltAndPepperNoise<double> 0. (Some infinity) None |> ignore) "Levels"
+            Expect.throwsT<ArgumentException> (fun () -> addPoissonNoise<float32> 1099511627777. |> ignore) "Lambda bound"
+
         testCase "typed spans: direct dense counts share the accumulating kernel" <| fun _ ->
             balanced (fun () ->
                 let src = plane [|Int16.MinValue; -1s; -1s; Int16.MaxValue|]
@@ -1024,6 +1252,10 @@ let suite =
                       (fun () -> signedDistanceBand 2u 3u |> ignore) ]
                 let selections =
                     [ (fun () -> threshold<int16> -1.5 |> ignore)
+                      (fun () -> histogramEqualization<uint16,_> (Map.ofList [0us,1UL]) |> ignore)
+                      (fun () -> addNormalNoise<float32> 0. 1. |> ignore)
+                      (fun () -> addPoissonNoiseWithSeed<byte> 42UL 3. |> ignore)
+                      (fun () -> addSaltAndPepperNoise<double> 0.5 None None |> ignore)
                       (fun () -> imageHistogramDense<byte> () |> ignore)
                       (fun () -> imageHistogramLeftEdges<int32> [0.;1.] |> ignore)
                       (fun () -> computeStats<double> () |> ignore)

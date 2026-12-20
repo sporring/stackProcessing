@@ -1109,42 +1109,6 @@ module ChunkFunctions =
                     i <- i + 1
                 statsFromMoments count mean m2 minimum maximum sum
 
-    let inline private clampRoundToByte (value: float32) =
-        if Single.IsNaN value || value <= 0.0f then
-            0uy
-        elif value >= 255.0f then
-            255uy
-        else
-            uint8 (MathF.Round value)
-
-    let inline private clampRoundToSByte (value: float32) =
-        if Single.IsNaN value then
-            0y
-        elif value <= float32 SByte.MinValue then
-            SByte.MinValue
-        elif value >= float32 SByte.MaxValue then
-            SByte.MaxValue
-        else
-            int8 (MathF.Round value)
-
-    let inline private clampRoundToUInt16 (value: float32) =
-        if Single.IsNaN value || value <= 0.0f then
-            0us
-        elif value >= 65535.0f then
-            65535us
-        else
-            uint16 (MathF.Round value)
-
-    let inline private clampRoundToInt16 (value: float32) =
-        if Single.IsNaN value then
-            0s
-        elif value <= float32 Int16.MinValue then
-            Int16.MinValue
-        elif value >= float32 Int16.MaxValue then
-            Int16.MaxValue
-        else
-            int16 (MathF.Round value)
-
     let inline private clampRoundDoubleToSByte (value: double) =
         if Double.IsNaN value then
             0y
@@ -1450,13 +1414,6 @@ module ChunkFunctions =
     let castFloat32ToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<float32>) =
         castChunk<float32,'T> chunk
 
-    let private copyTypedValue<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (input: Chunk<'T>)
-        (output: Chunk<'T>)
-        index
-        =
-        writeNumericValue output index (readRealAsDouble input index)
-
     let private defaultSaltAndPepperValues<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
         let t = typeof<'T>
         if t = typeof<float32> then double -Single.MaxValue, double Single.MaxValue
@@ -1466,80 +1423,74 @@ module ChunkFunctions =
         elif t = typeof<uint16> then 0.0, 65535.0
         elif t = typeof<int16> then double Int16.MinValue, double Int16.MaxValue
         elif t = typeof<int32> then double Int32.MinValue, double Int32.MaxValue
-        else
-            invalidArg "T" $"ChunkFunctions salt-and-pepper noise supports Int8, UInt8, Int16, UInt16, Int32, Float32, and Float64 chunks, got {t.Name}."
+        elif t = typeof<uint32> then 0.0, double UInt32.MaxValue
+        else invalidArg "T" $"Unsupported salt-and-pepper sample type {t.Name}."
+
+    let internal saltPepper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =
+        let low, high = if probability <= 0. then 0., 0. else defaultSaltAndPepperValues<'T>
+        NativeKernels.SaltPepper(probability, defaultArg pepper low, defaultArg salt high)
+
+    let internal validateNoise op =
+        let finite name value =
+            if not (Double.IsFinite value) then invalidArg name "Noise parameters must be finite."
+        match op with
+        | NativeKernels.Normal(mean, stddev) ->
+            finite "mean" mean
+            finite "stddev" stddev
+        | NativeKernels.Poisson lambda ->
+            finite "lambda" lambda
+            if lambda > 1099511627776. then invalidArg "lambda" "Poisson lambda must not exceed 2^40."
+        | NativeKernels.SaltPepper(probability, pepper, salt) ->
+            finite "probability" probability
+            finite "pepper" pepper
+            finite "salt" salt
+
+    // Only the two unbound 64-bit integer types still use the host sampler.
+    let private noise64 op (chunk: Chunk<'T>) =
+        let rng = Random.Shared
+        let draw =
+            match op with
+            | NativeKernels.Normal(mean, stddev) -> fun () -> nextGaussian rng mean stddev
+            | NativeKernels.Poisson lambda -> fun () -> nextPoisson rng lambda
+            | _ -> invalidArg "op" "Unsupported Int64/UInt64 noise operation."
+        let output = Chunk.create<'T> chunk.Size
+        try
+            for i = 0 to chunk.ByteLength / 8 - 1 do
+                writeNumericValue output i (readRealAsDouble chunk i + draw ())
+            output
+        with _ ->
+            Chunk.decRef output
+            reraise()
+
+    let internal noiseAt op seed first (chunk: Chunk<'T>) =
+        let result =
+            match op with
+            | _ when chunk.ByteLength = 0 -> copyChunk chunk
+            | NativeKernels.Normal(_, strength)
+            | NativeKernels.Poisson strength
+            | NativeKernels.SaltPepper(strength, _, _) when strength <= 0. -> copyChunk chunk
+            | _ when NativeKernels.isScalar<'T> -> NativeKernels.noise op seed first chunk
+            | _ when typeof<'T> = typeof<int64> || typeof<'T> = typeof<uint64> -> noise64 op chunk
+            | _ -> invalidArg "T" $"Unsupported noise sample type {typeof<'T>.Name}."
+        Chunk.withSameIndex chunk result
+
+    let internal noiseSeed () = uint64 (Random.Shared.NextInt64())
+
+    let private noiseChunk op chunk =
+        validateNoise op
+        noiseAt op (noiseSeed ()) 0UL chunk
 
     let addNormalNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        mean
-        stddev
-        (chunk: Chunk<'T>)
-        =
-        if stddev <= 0.0 then
-            copyChunk chunk
-        else
-            let output = Chunk.create<'T> chunk.Size
-            try
-                let rng = Random.Shared
-                let count = chunk.ByteLength / Marshal.SizeOf<'T>()
-                for i in 0 .. count - 1 do
-                    let value = readRealAsDouble chunk i + nextGaussian rng mean stddev
-                    writeNumericValue output i value
-                output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
+        mean stddev (chunk: Chunk<'T>) =
+        noiseChunk (NativeKernels.Normal(mean, stddev)) chunk
 
     let addSaltAndPepperNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        probability
-        pepper
-        salt
-        (chunk: Chunk<'T>)
-        =
-        if probability <= 0.0 then
-            copyChunk chunk
-        else
-            let probability = min 1.0 probability
-            let defaultPepper, defaultSalt = defaultSaltAndPepperValues<'T>
-            let pepper = pepper |> Option.defaultValue defaultPepper
-            let salt = salt |> Option.defaultValue defaultSalt
-            let output = Chunk.create<'T> chunk.Size
-            try
-                let rng = Random.Shared
-                let count = chunk.ByteLength / Marshal.SizeOf<'T>()
-                for i in 0 .. count - 1 do
-                    let sample = rng.NextDouble()
-                    if sample < probability then
-                        let value = if rng.NextDouble() < 0.5 then pepper else salt
-                        writeNumericValue output i value
-                    else
-                        copyTypedValue chunk output i
-                output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
+        probability pepper salt (chunk: Chunk<'T>) =
+        noiseChunk (saltPepper<'T> probability pepper salt) chunk
 
     let addPoissonNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        lambda
-        (chunk: Chunk<'T>)
-        =
-        if lambda <= 0.0 then
-            copyChunk chunk
-        else
-            let output = Chunk.create<'T> chunk.Size
-            try
-                let rng = Random.Shared
-                let count = chunk.ByteLength / Marshal.SizeOf<'T>()
-                for i in 0 .. count - 1 do
-                    let value = readRealAsDouble chunk i
-                    let noisy = value + nextPoisson rng lambda
-                    writeNumericValue output i noisy
-                output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
+        lambda (chunk: Chunk<'T>) =
+        noiseChunk (NativeKernels.Poisson lambda) chunk
 
     let resample2DNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         interpolation
@@ -2100,33 +2051,56 @@ module ChunkFunctions =
         =
         histogramLeftEdgesBytes<'T> leftEdges chunk.Bytes chunk.ByteLength
 
-    let private denseDomain = function
-        | UInt8Counts counts -> counts, 0.0, 255.0
-        | Int8Counts counts -> counts, float SByte.MinValue, float SByte.MaxValue
-        | UInt16Counts counts -> counts, 0.0, float UInt16.MaxValue
-        | Int16Counts counts -> counts, float Int16.MinValue, float Int16.MaxValue
+    let internal denseCounts<'T> dense =
+        match dense with
+        | UInt8Counts c when typeof<'T> = typeof<byte> && c.Length = 256 -> c
+        | Int8Counts c when typeof<'T> = typeof<sbyte> && c.Length = 256 -> c
+        | UInt16Counts c when typeof<'T> = typeof<uint16> && c.Length = 65536 -> c
+        | Int16Counts c when typeof<'T> = typeof<int16> && c.Length = 65536 -> c
+        | _ -> invalidArg "dense" $"Expected a full dense histogram for {typeof<'T>.Name}."
 
+    // Avoid validating 65,536 bins per short plane. Use the checked prefix
+    // and exactly the same rank representation as EqualizeDenseInto.
+    let private shortDense16 (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) =
+        let dst = Chunk.create<'T> src.Size
+        try
+            let x = MemoryMarshal.Cast<byte,uint16>(src.Bytes.AsSpan(0,src.ByteLength))
+            let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
+            let sign = if typeof<'T> = typeof<int16> then 32768 else 0
+            let low = float -sign
+            let scale = 65535. / float prefix[65536]
+            for i = 0 to x.Length - 1 do
+                let bin = int x[i] ^^^ sign
+                let first = prefix[bin]
+                let count = prefix[bin+1] - first
+                let mass =
+                    if count = 0UL then float first
+                    else
+                        let r = rank[bin]
+                        rank[bin] <- if r+1UL = count then 0UL else r+1UL
+                        float (first+r) + 0.5
+                y[i] <- uint16 (int (Math.Round(Math.FusedMultiplyAdd(mass, scale, low))))
+            dst
+        with _ ->
+            Chunk.decRef dst
+            reraise()
+
+    let private replayMapper (model: NativeKernels.Replay<'T>) counts =
+        let prefix, rank = NativeKernels.prepareReplay counts
+        fun (chunk: Chunk<'T>) ->
+            match model with
+            | _ when chunk.ByteLength = 0 -> Chunk.create<'T> chunk.Size
+            | NativeKernels.Dense when counts.Length = 65536 && chunk.ByteLength < 8192 * 2 ->
+                shortDense16 prefix rank chunk
+            | _ -> NativeKernels.replay model counts prefix rank chunk
+            |> Chunk.withSameIndex chunk
+
+    // Sparse and left-edge helpers below retain the unbound Int64/UInt64 paths.
     let private totalCounts (counts: uint64[]) =
         counts |> Array.fold (fun acc count -> acc + count) 0UL
 
     type private ExactEqualizationModel<'T when 'T: comparison> =
         ('T * uint64)[] * Dictionary<'T, int> * uint64[] * uint64[] * float[] * float[] * float * float
-
-    let private denseEqualizationModel dense =
-        let counts, outputMinimum, outputMaximum = denseDomain dense
-        let total = totalCounts counts
-        if total = 0UL then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let scale = (outputMaximum - outputMinimum) / float total
-        let cdfBefore = Array.zeroCreate<uint64> counts.Length
-        let cdfEnd = Array.zeroCreate<float> counts.Length
-        let mutable cumulative = 0UL
-        for i in 0 .. counts.Length - 1 do
-            cdfBefore[i] <- cumulative
-            cumulative <- cumulative + counts[i]
-            cdfEnd[i] <- outputMinimum + float cumulative * scale
-        counts, cdfBefore, cdfEnd, Array.zeroCreate<uint64> counts.Length, outputMinimum, scale
 
     let private exactEqualizationModel<'T when 'T: comparison> (counts: Map<'T, uint64>) : ExactEqualizationModel<'T> =
         if counts.IsEmpty then
@@ -2201,36 +2175,6 @@ module ChunkFunctions =
             let subRank = float (rank % count) + 0.5
             outputMinimum + (float cdfBefore[bin] + subRank) * scale
 
-    let inline private equalizeDenseUInt8 model (inputPixels: Span<uint8>) (outputPixels: Span<uint8>) =
-        let counts, cdfBefore, cdfEnd, seen, outputMinimum, scale = model
-        let mutable i = 0
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToByte (float32 (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale (int inputPixels[i])))
-            i <- i + 1
-
-    let inline private equalizeDenseInt8 model (inputPixels: Span<int8>) (outputPixels: Span<int8>) =
-        let counts, cdfBefore, cdfEnd, seen, outputMinimum, scale = model
-        let offset = -int SByte.MinValue
-        let mutable i = 0
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToSByte (float32 (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale (int inputPixels[i] + offset)))
-            i <- i + 1
-
-    let inline private equalizeDenseUInt16 model (inputPixels: Span<uint16>) (outputPixels: Span<uint16>) =
-        let counts, cdfBefore, cdfEnd, seen, outputMinimum, scale = model
-        let mutable i = 0
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToUInt16 (float32 (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale (int inputPixels[i])))
-            i <- i + 1
-
-    let inline private equalizeDenseInt16 model (inputPixels: Span<int16>) (outputPixels: Span<int16>) =
-        let counts, cdfBefore, cdfEnd, seen, outputMinimum, scale = model
-        let offset = -int Int16.MinValue
-        let mutable i = 0
-        while i < inputPixels.Length do
-            outputPixels[i] <- clampRoundToInt16 (float32 (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale (int inputPixels[i] + offset)))
-            i <- i + 1
-
     let inline private equalizeLeftEdgesTyped
         (edges: float[])
         (counts: uint64[])
@@ -2303,34 +2247,10 @@ module ChunkFunctions =
                 let t = (value - leftKey) / (rightKey - leftKey)
                 representativeValues[lo] + t * (representativeValues[hi] - representativeValues[lo])
 
-    let private histogramEqualizationDenseWithModel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        model
-        (chunk: Chunk<'T>)
-        =
-        let output = create<'T> chunk.Size
-        try
-            let t = typeof<'T>
-            if t = typeof<uint8> then
-                equalizeDenseUInt8 model (MemoryMarshal.Cast<byte, uint8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint8>(output.Bytes.AsSpan(0, output.ByteLength)))
-            elif t = typeof<int8> then
-                equalizeDenseInt8 model (MemoryMarshal.Cast<byte, int8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int8>(output.Bytes.AsSpan(0, output.ByteLength)))
-            elif t = typeof<uint16> then
-                equalizeDenseUInt16 model (MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint16>(output.Bytes.AsSpan(0, output.ByteLength)))
-            elif t = typeof<int16> then
-                equalizeDenseInt16 model (MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int16>(output.Bytes.AsSpan(0, output.ByteLength)))
-            else
-                invalidArg "T" $"Dense histogram equalization supports UInt8, Int8, UInt16, and Int16 chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
-
     let histogramEqualizationDenseMapper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         dense
         =
-        let model = denseEqualizationModel dense
-        histogramEqualizationDenseWithModel<'T> model
+        replayMapper (NativeKernels.Dense : NativeKernels.Replay<'T>) (denseCounts<'T> dense)
 
     let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         dense
@@ -2371,10 +2291,19 @@ module ChunkFunctions =
             reraise()
 
     let histogramEqualizationSparseMapper<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        counts
+        (counts: Map<'T,uint64>)
         =
-        let model = exactEqualizationModel counts
-        histogramEqualizationSparseWithModel<'T> model
+        if NativeKernels.isScalar<'T> then
+            let keys = Array.zeroCreate<'T> counts.Count
+            let masses = Array.zeroCreate<uint64> counts.Count
+            let mutable i = 0
+            for KeyValue(key, count) in counts do
+                keys[i] <- key
+                masses[i] <- count
+                i <- i + 1
+            replayMapper (NativeKernels.Keys keys) masses
+        else
+            histogramEqualizationSparseWithModel<'T> (exactEqualizationModel counts)
 
     let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         counts
@@ -2389,26 +2318,10 @@ module ChunkFunctions =
         let output = create<'T> chunk.Size
         try
             let t = typeof<'T>
-            if t = typeof<uint8> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, uint8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint8>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToByte
-            elif t = typeof<int8> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, int8>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int8>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToSByte
-            elif t = typeof<uint16> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint16>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToUInt16
-            elif t = typeof<int16> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int16>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToInt16
-            elif t = typeof<int32> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int32>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToInt32
-            elif t = typeof<uint32> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint32>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToUInt32
-            elif t = typeof<int64> then
+            if t = typeof<int64> then
                 equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int64>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToInt64
             elif t = typeof<uint64> then
                 equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint64>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToUInt64
-            elif t = typeof<float32> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, float32>(output.Bytes.AsSpan(0, output.ByteLength))) float32
-            elif t = typeof<float> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, float>(output.Bytes.AsSpan(0, output.ByteLength))) id
             else
                 invalidArg "T" $"Left-edge histogram equalization supports real numeric chunks, got {t.Name}."
             output
@@ -2420,8 +2333,12 @@ module ChunkFunctions =
     let histogramEqualizationLeftEdgesMapper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         histogram
         =
-        let model = leftEdgeEqualizationModel histogram
-        histogramEqualizationLeftEdgesWithModel<'T> model
+        if NativeKernels.isScalar<'T> then
+            let edges = validateLeftEdges histogram.LeftEdges
+            if histogram.Counts.Length <> edges.Length then invalidArg "histogram" "Edge and count lengths differ."
+            replayMapper (NativeKernels.Bins edges : NativeKernels.Replay<'T>) histogram.Counts
+        else
+            histogramEqualizationLeftEdgesWithModel<'T> (leftEdgeEqualizationModel histogram)
 
     let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         histogram

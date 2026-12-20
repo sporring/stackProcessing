@@ -1,5 +1,57 @@
 # ChunkProcessing experiments
 
+## Ordered replay and noise
+
+Apple M1, macOS arm64, .NET SDK 10.0.203, Release. StackProcessing
+`b9f7a42b` vs the [integrated stages](CHUNKPROCESSING.md#ordered-replay-and-noise),
+using the ChunkProcessing working tree based on `4df8344` including Replay.
+[Script](../benchmarks/ChunkBackend/Replay.fsx) and [raw timings](../benchmarks/ChunkBackend/results/replay.csv).
+Use the [verification command](CHUNKPROCESSING.md#local-build-and-verification);
+for the old build use its assembly directory and add `--define:BASELINE`.
+Rebuild old sources separately: today's direct mapper factories also call Rust.
+
+UInt16, one worker, resident chunks. Each entry gives the median of seven
+trials in each of two fresh FSI processes, after validation and a warm-up.
+Includes stage setup, model preparation, enumeration and output release;
+excludes first sweep, file I/O and planning. Checked every output against
+a fixture before timing, source contents after timing and pool balance on
+every trial (one rental and return per chunk). The dense model has 16
+occupied bins of 65,536, the other models 256 keys or left edges.
+
+| Model, samples per chunk x chunks | Old ms | Integrated ms | Old / integrated |
+|---|---:|---:|---:|
+| Dense 257 x 64 | 0.348 / 0.366 | 0.211 / 0.212 | 1.65x / 1.73x |
+| Dense 65,536 x 8 | 1.534 / 1.514 | 1.356 / 1.367 | 1.13x / 1.11x |
+| Dense 262,144 x 4 | 2.804 / 2.761 | 2.487 / 2.603 | 1.13x / 1.06x |
+| Keys 262,144 x 4 | 173.997 / 168.719 | 16.579 / 16.523 | 10.50x / 10.21x |
+| Left edges 262,144 x 4 | 58.061 / 58.846 | 10.017 / 9.975 | 5.80x / 5.90x |
+
+For the last three rows, managed bytes per trial went from 1,581,376 to
+1,057,656, 50,308,888 to 32,312 and 38,416 to 36,984 respectively.
+The interim `native-all` run took 1.998 / 2.049 ms at 257 samples because
+each checked dense call scans 65,536 bins. The integrated version shares
+the Rust-prepared prefix and ranks with a short-span host loop below 8,192
+samples. This threshold is provisional, not a measured universal crossover.
+The raw file retains the interim large dense outlier (12.628 / 2.522 ms).
+
+Seeded noise, 65,536 x 4, checked against one contiguous call with the
+same seed. No historical speedup claim: the generator and Poisson algorithm
+changed. Managed allocation was about 9 KB per trial.
+
+| Noise | Integrated ms |
+|---|---:|
+| Normal, standard deviation 10 | 9.268 / 9.312 |
+| Salt and pepper, probability 0.2 | 2.958 / 2.817 |
+| Poisson, lambda 2 | 12.493 / 12.407 |
+| Poisson, lambda 30 | 14.786 / 14.969 |
+| Poisson, lambda 10,000 | 9.293 / 9.264 |
+
+Release: 137/137 StackProcessing tests passed, including rank reset,
+signed dense indexing, mixed short/long chunks, seeded splits, offsets
+crossing 2^32, cancellation and ownership. The backend suite also passed
+60/60 without lowlevel. Separate missing-wrapper and missing-native checks
+passed. Other processors and OSes were not tested.
+
 ## Typed span stages
 
 Apple M1, macOS arm64, .NET 10 Release. Compared host `37b8a8a7` with

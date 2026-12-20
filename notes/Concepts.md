@@ -90,7 +90,10 @@ The [ChunkProcessing integration](../docs/CHUNKPROCESSING.md) delegates
 supported kernels to Rust over active spans. `StackChunk` composes stages,
 orders reductions and controls ownership. `ChunkCore.ChunkFunctions`
 retains direct wrappers, layout operations, FFTW plans and host algorithms
-such as sparse histograms, equalization and noise.
+such as sparse histogram construction. For [equalization and noise](../docs/CHUNKPROCESSING.md#ordered-replay-and-noise),
+each enumeration owns its occurrence ranks or seed and logical offset.
+Rust applies the models to active spans, with a host shortcut for small
+dense 16-bit spans.
 
 ## Pipe
 

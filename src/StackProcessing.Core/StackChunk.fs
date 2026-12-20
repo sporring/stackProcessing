@@ -2216,17 +2216,58 @@ let invertIntensity<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struc
     else
         Stage.compose (castToFloat32<'T>) (Stage.compose (invertIntensityFloat32 maximum) (castFromFloat32<'T>))
 
-let addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean stddev : Stage<Chunk<'T>, Chunk<'T>> =
-    let memoryNeed n = 2UL * chunkMemoryNeed<'T> n
-    releaseUnaryChunk $"chunkAddNormalNoise.{typeof<'T>.Name}" (ChunkKernel.addNormalNoiseChunk<'T> mean stddev) memoryNeed
+// The same built pipe can be enumerated more than once. Each run owns
+// its ranks or noise cursor, including when a previous run stopped early.
+let private orderedMap name stateBytes (start: unit -> Chunk<'T> -> Chunk<'T>) =
+    let apply debug (input: AsyncSeq<Chunk<'T>>) =
+        asyncSeq {
+            let run = start ()
+            let mapper chunk =
+                try run chunk
+                finally Chunk.decRef chunk
+            if debug && DebugLevel.current() >= 3u then
+                yield! input |> AsyncSeq.mapi (fun i chunk ->
+                    printfn $"[{name}] Processing item {i}"
+                    mapper chunk)
+            else
+                yield! input |> AsyncSeq.map mapper
+        }
+    let memory n = stateBytes + 2UL * chunkMemoryNeed<'T> n
+    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map memory) id
 
-let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt : Stage<Chunk<'T>, Chunk<'T>> =
-    let memoryNeed n = 2UL * chunkMemoryNeed<'T> n
-    releaseUnaryChunk $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" (ChunkKernel.addSaltAndPepperNoiseChunk<'T> probability pepper salt) memoryNeed
+let private noiseStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name (seed: uint64 option) op =
+    ChunkKernel.validateNoise op
+    let native = NativeKernels.isScalar<'T>
+    let hostInteger = typeof<'T> = typeof<int64> || typeof<'T> = typeof<uint64>
+    if native || seed.IsSome || not hostInteger then KernelBackend.require name native
+    let sampleBytes = chunkElementBytes<'T>
+    let start () =
+        let key = Option.defaultWith ChunkKernel.noiseSeed seed
+        let mutable offset = 0UL
+        fun (chunk: Chunk<'T>) ->
+            let first = offset
+            offset <- Checked.(+) first (uint64 (chunk.ByteLength / sampleBytes))
+            ChunkKernel.noiseAt op key first chunk
+    orderedMap name 0UL start
 
-let addPoissonNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> lambda : Stage<Chunk<'T>, Chunk<'T>> =
-    let memoryNeed n = 2UL * chunkMemoryNeed<'T> n
-    releaseUnaryChunk $"chunkAddPoissonNoise.{typeof<'T>.Name}" (ChunkKernel.addPoissonNoiseChunk<'T> lambda) memoryNeed
+let addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean stddev =
+    noiseStage<'T> $"chunkAddNormalNoise.{typeof<'T>.Name}" None (NativeKernels.Normal(mean, stddev))
+
+let addNormalNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed mean stddev =
+    noiseStage<'T> $"chunkAddNormalNoise.{typeof<'T>.Name}" (Some seed) (NativeKernels.Normal(mean, stddev))
+
+let addPoissonNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> lambda =
+    noiseStage<'T> $"chunkAddPoissonNoise.{typeof<'T>.Name}" None (NativeKernels.Poisson lambda)
+
+let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed lambda =
+    noiseStage<'T> $"chunkAddPoissonNoise.{typeof<'T>.Name}" (Some seed) (NativeKernels.Poisson lambda)
+
+let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =
+    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" None (ChunkKernel.saltPepper<'T> probability pepper salt)
+
+let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
+    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" (Some seed) (ChunkKernel.saltPepper<'T> probability pepper salt)
 
 type DenseHistogram = ChunkKernel.DenseHistogram
 type LeftEdgeHistogram = ChunkKernel.LeftEdgeHistogram
@@ -2591,41 +2632,23 @@ let histogramFixedBinsReducer<'T when 'T: equality and 'T: (new: unit -> 'T) and
             [| for i in 0 .. int bins - 1 -> firstLeftEdge + float i * step |]
     histogramLeftEdgesReducer<'T> edges
 
-let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    dense
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    let equalize: Chunk<'T> -> Chunk<'T> = ChunkKernel.histogramEqualizationDenseMapper<'T> dense
-    let mapper _debug (chunk: Chunk<'T>) =
-        try
-            equalize chunk
-        finally
-            Chunk.decRef chunk
+let private replayStage name bins keyBytes (start: unit -> Chunk<'T> -> Chunk<'T>) =
+    if NativeKernels.isScalar<'T> then KernelBackend.require name true
+    let modelBytes = (24UL + keyBytes) * uint64 bins + 8UL
+    orderedMap name modelBytes start
 
-    Stage.map $"chunkHistogramEqualizationDense.{typeof<'T>.Name}" mapper (fun n -> 2UL * chunkMemoryNeed<'T> n) id
+let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> dense =
+    let counts = ChunkKernel.denseCounts<'T> dense
+    replayStage $"chunkHistogramEqualizationDense.{typeof<'T>.Name}" counts.Length 0UL
+        (fun () -> ChunkKernel.histogramEqualizationDenseMapper<'T> dense)
 
-let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    histogram
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    let equalize: Chunk<'T> -> Chunk<'T> = ChunkKernel.histogramEqualizationLeftEdgesMapper<'T> histogram
-    let mapper _debug (chunk: Chunk<'T>) =
-        try
-            equalize chunk
-        finally
-            Chunk.decRef chunk
+let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (histogram: LeftEdgeHistogram) =
+    replayStage $"chunkHistogramEqualizationLeftEdges.{typeof<'T>.Name}" histogram.Counts.Length 8UL
+        (fun () -> ChunkKernel.histogramEqualizationLeftEdgesMapper<'T> histogram)
 
-    Stage.map $"chunkHistogramEqualizationLeftEdges.{typeof<'T>.Name}" mapper (fun n -> 2UL * chunkMemoryNeed<'T> n) id
-
-let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    counts
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    let equalize: Chunk<'T> -> Chunk<'T> = ChunkKernel.histogramEqualizationSparseMapper<'T> counts
-    let mapper _debug (chunk: Chunk<'T>) =
-        try
-            equalize chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkHistogramEqualizationSparse.{typeof<'T>.Name}" mapper (fun n -> 2UL * chunkMemoryNeed<'T> n) id
+let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (counts: Map<'T,uint64>) =
+    replayStage $"chunkHistogramEqualizationSparse.{typeof<'T>.Name}" counts.Count (uint64 chunkElementBytes<'T>)
+        (fun () -> ChunkKernel.histogramEqualizationSparseMapper<'T> counts)
 
 let private leftEdgeHistogram (FixedEdges(first, last, bins)) (counts: Map<float, uint64>) : LeftEdgeHistogram =
     if bins = 0u || uint32 counts.Count <> bins then
