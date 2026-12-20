@@ -1,6 +1,10 @@
 # How much computation can move to ChunkProcessing?
 
 **Current status:** see [routed operations](CHUNKPROCESSING.md#what-is-wired-up).
+ChunkProcessing `34aff6c` supplies all eight numeric threshold overloads.
+Both the scalar DSL and located byte Zarr stage now use this route.
+The [other dense calls](CHUNKPROCESSING.md#scalar-binding-update-34aff6c)
+are not substitutes for the streaming kernels below.
 The updated working tree adds dedicated axes, pointwise operations,
 ordered reductions, Gaussian planning and all four typed medians.
 Dense histogram accumulation still needs an additive

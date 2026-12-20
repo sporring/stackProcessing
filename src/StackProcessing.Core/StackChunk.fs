@@ -2182,15 +2182,18 @@ let thresholdBinary (threshold: uint8) : Stage<Chunk<uint8>, Chunk<uint8>> =
 let private thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
     ChunkKernel.thresholdNativeChunk threshold chunk
 
+let private thresholdMask<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> level =
+    let t = typeof<'T>
+    let supported =
+        t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16> ||
+        t = typeof<uint32> || t = typeof<int32> || t = typeof<float32> || t = typeof<double>
+    if KernelBackend.select $"threshold {t.Name}" supported then KernelBackend.threshold<'T> level
+    else ChunkKernel.thresholdToUInt8Chunk<'T> level
+
 let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (threshold: double)
     : Stage<Chunk<'T>, Chunk<uint8>> =
-    let compute =
-        if KernelBackend.select $"threshold {typeof<'T>.Name}" (typeof<'T> = typeof<uint16> || typeof<'T> = typeof<byte>) then
-            let limit = if typeof<'T> = typeof<byte> then 255. else float UInt16.MaxValue
-            KernelBackend.threshold (uint16 (Math.Clamp(Math.Ceiling threshold, 0.0, limit)))
-        else
-            ChunkKernel.thresholdToUInt8Chunk<'T> threshold
+    let compute = thresholdMask<'T> threshold
     let mapper _debug chunk =
         try
             compute chunk |> Chunk.withSameIndex chunk
@@ -2213,9 +2216,10 @@ let thresholdNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struc
 let thresholdLocatedNativeUInt8
     (threshold: double)
     : Stage<LocatedChunk<uint8>, LocatedChunk<uint8>> =
+    let compute = thresholdMask<byte> threshold
     let mapper _debug (located: LocatedChunk<uint8>) : LocatedChunk<uint8> =
         try
-            let output = thresholdNativeChunk threshold located.Chunk
+            let output = compute located.Chunk
             { Index = located.Index
               Layout = { located.Layout with PixelType = "uint8" }
               Chunk = output }

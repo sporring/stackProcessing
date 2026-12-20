@@ -87,13 +87,40 @@ let selectAxis<'T> operation supported (compatible:Lazy<bool>) =
         (supported && (typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16>))
         (fun () -> compatible.Value)
 
-let thresholdInto (level:uint16) (src:Chunk<'T>) (dst:Chunk<byte>) : unit =
 #if CHUNKPROCESSING
+let private samples<'T when 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
+    (bytes:byte[]) length =
+    MemoryMarshal.Cast<byte,'T>(ReadOnlySpan<byte>(bytes,0,length))
+#endif
+
+// Resolve the overload and narrow the DSL level once, before the first chunk.
+let thresholdInto<'T when 'T:equality> (level:double) : Chunk<'T> -> Chunk<byte> -> unit =
+#if CHUNKPROCESSING
+    let integer lo hi = Math.Clamp(Math.Ceiling level, lo, hi)
     if typeof<'T> = typeof<byte> then
-        Native.ThresholdInto(ReadOnlySpan<byte>(src.Bytes,0,src.ByteLength), byte level, Chunk.span dst)
-    else
-        let pixels = MemoryMarshal.Cast<byte,uint16>(src.Bytes.AsSpan(0,src.ByteLength))
-        Native.ThresholdInto(Span<uint16>.op_Implicit pixels, level, Chunk.span dst)
+        let t = byte (integer 0. 255.)
+        fun src dst -> Native.ThresholdInto(samples<byte> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<sbyte> then
+        let t = sbyte (integer (float SByte.MinValue) (float SByte.MaxValue))
+        fun src dst -> Native.ThresholdInto(samples<sbyte> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<uint16> then
+        let t = uint16 (integer 0. (float UInt16.MaxValue))
+        fun src dst -> Native.ThresholdInto(samples<uint16> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<int16> then
+        let t = int16 (integer (float Int16.MinValue) (float Int16.MaxValue))
+        fun src dst -> Native.ThresholdInto(samples<int16> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<uint32> then
+        let t = uint32 (integer 0. (float UInt32.MaxValue))
+        fun src dst -> Native.ThresholdInto(samples<uint32> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<int32> then
+        let t = int32 (integer (float Int32.MinValue) (float Int32.MaxValue))
+        fun src dst -> Native.ThresholdInto(samples<int32> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<float32> then
+        let t = float32 level
+        fun src dst -> Native.ThresholdInto(samples<float32> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<double> then
+        fun src dst -> Native.ThresholdInto(samples<double> src.Bytes src.ByteLength, level, Chunk.span dst)
+    else invalidArg "T" "Unsupported threshold sample type."
 #else
     invalidOp "No ChunkProcessing binding."
 #endif
@@ -136,8 +163,9 @@ let inline private compute size run =
         Chunk.decRef dst
         reraise()
 
-let threshold level (src:Chunk<'T>) =
-    compute src.Size (thresholdInto level src)
+let threshold<'T when 'T:equality> level =
+    let run = thresholdInto<'T> level
+    fun (src:Chunk<'T>) -> compute src.Size (run src)
 
 let convolve kx ky kz weights (items:Chunk<'T>[]) =
     compute items[0].Size (convolveInto kx ky kz weights items)
@@ -246,9 +274,6 @@ let private arithmetic = function
     | Times -> Arithmetic.Multiply | Divide -> Arithmetic.DivideIeee
     | Minimum -> Arithmetic.Minimum | Maximum -> Arithmetic.Maximum
 
-let private samples<'T when 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
-    (bytes:byte[]) length =
-    MemoryMarshal.Cast<byte,'T>(ReadOnlySpan<byte>(bytes,0,length))
 #endif
 
 let pointwise op (src:Chunk<float32>) : Chunk<float32> =

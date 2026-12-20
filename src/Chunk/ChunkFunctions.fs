@@ -2205,6 +2205,11 @@ module ChunkFunctions =
                 while i < inputPixels.Length do
                     outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
                     i <- i + 1
+            elif t = typeof<uint32> then
+                let threshold = uint32 (Math.Clamp(Math.Ceiling(threshold), 0.0, float UInt32.MaxValue))
+                let inputPixels = MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
+                for i = 0 to inputPixels.Length - 1 do
+                    outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
             elif t = typeof<int32> then
                 let threshold = int32 (Math.Clamp(Math.Ceiling(threshold), float Int32.MinValue, float Int32.MaxValue))
                 let inputPixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
@@ -2226,7 +2231,7 @@ module ChunkFunctions =
                     outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
                     i <- i + 1
             else
-                invalidArg "T" $"ChunkFunctions.threshold supports Int8, UInt8, Int16, UInt16, Int32, Float32, and Float chunks, got {t.Name}."
+                invalidArg "T" $"ChunkFunctions.threshold supports Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, and Float chunks, got {t.Name}."
             output
         with
         | _ ->

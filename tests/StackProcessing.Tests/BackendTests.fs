@@ -236,6 +236,61 @@ let suite =
                 Expect.equal ((Chunk.stats()).Created-rentals) 12L "Only source and destination"
                 checkCalls before 6L)
 
+        testCase "scalar threshold dispatch preserves typed comparisons on thick chunks" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let check level (values:'T[]) expected =
+                    let stage = threshold<'T> level
+                    let src = Chunk.create<'T> (3UL,1UL,2UL)
+                              |> Chunk.withIndex (0,1,2) |> Chunk.withSourceDepth 8u
+                    try
+                        src.Bytes.AsSpan().Fill 77uy
+                        values.AsSpan().CopyTo(Chunk.span src)
+                        let saved = Array.copy src.Bytes
+                        let start = (Chunk.stats()).Created
+                        AsyncSeq.singleton (Chunk.incRef src) |> apply stage
+                        |> AsyncSeq.iter (fun dst ->
+                            try
+                                Expect.equal (dst.Size,dst.ByteLength,dst.Index,dst.SourceDepth)
+                                    (src.Size,6,src.Index,src.SourceDepth) "Metadata"
+                                Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected typeof<'T>.Name
+                            finally Chunk.decRef dst)
+                        |> Async.RunSynchronously
+                        Expect.equal ((Chunk.stats()).Created-start) 1L "One mask, no conversion chunk"
+                        Expect.sequenceEqual src.Bytes saved "Source and rental tail unchanged"
+                    finally Chunk.decRef src
+                let mask = [|0uy;0uy;1uy;1uy;1uy;1uy|]
+                check 1.1 [|0uy;1uy;2uy;3uy;4uy;255uy|] mask
+                check -2.5 [|-128y;-3y;-2y;-1y;0y;127y|] mask
+                check 65534.2 [|0us;65534us;65535us;65535us;65535us;65535us|] mask
+                check -12. [|Int16.MinValue;-13s;-12s;0s;5s;Int16.MaxValue|] mask
+                check -1e20 [|Int16.MinValue;-13s;-12s;0s;5s;Int16.MaxValue|] (Array.create 6 1uy)
+                check 16777216.5 [|Int32.MinValue;16777216;16777217;16777218;16777219;Int32.MaxValue|] mask
+                check 4294967293.1 [|0u;4294967293u;4294967294u;UInt32.MaxValue;4294967294u;UInt32.MaxValue|] mask
+                check 1e20 [|0u;4294967294u;UInt32.MaxValue;UInt32.MaxValue;UInt32.MaxValue;UInt32.MaxValue|] mask
+                check 1.00000001 [|nanf;0.f;1.f;2.f;3.f;infinityf|] mask
+                check 1.00000001 [|nan;1.;1.00000001;2.;3.;infinity|] mask
+                check nan [|nan;-infinity;-1.;0.;1.;infinity|] (Array.zeroCreate 6)
+                checkCalls before 11L)
+
+        testCase "located Zarr byte threshold keeps layout and index" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let c = Chunk.create<byte> (3UL,1UL,2UL)
+                [|0uy;1uy;2uy;3uy;4uy;255uy|].AsSpan().CopyTo(Chunk.span c)
+                let located : LocatedChunk<byte> =
+                    { Index = (1,0,1); Chunk = c
+                      Layout = { VolumeSize = (6UL,1UL,4UL); ChunkSize = c.Size
+                                 ChunkCounts = (2,1,2); PixelType = "uint8"; Components = 1u } }
+                AsyncSeq.singleton located |> apply (thresholdZarrChunksUInt8 1.1)
+                |> AsyncSeq.iter (fun dst ->
+                    try
+                        Expect.equal (dst.Index,dst.Layout) (located.Index,located.Layout) "Location"
+                        Expect.sequenceEqual ((Chunk.span dst.Chunk).ToArray()) [|0uy;0uy;1uy;1uy;1uy;1uy|] "Mask"
+                    finally Chunk.decRef dst.Chunk)
+                |> Async.RunSynchronously
+                checkCalls before 1L)
+
         testCase "asymmetric kernels, singletons, seams and physical boundaries" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
@@ -488,9 +543,9 @@ let suite =
                 if required then Expect.throwsT<NotSupportedException> f "Strict rejection"
                 else f ()
             reject (fun () ->
-                let stage = threshold<int16> 5.
-                let c = Chunk.create<int16> (1UL,1UL,1UL)
-                (Chunk.span c)[0] <- 5s
+                let stage = convolve<byte> (Array3D.create 1 1 1 1.f)
+                let c = Chunk.create<byte> (1UL,1UL,1UL)
+                (Chunk.span c)[0] <- 1uy
                 AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun o ->
                     try Expect.equal o.Bytes[0] 1uy "Fallback"
                     finally Chunk.decRef o) |> Async.RunSynchronously)
@@ -511,6 +566,7 @@ let suite =
                 let before = KernelBackend.snapshot()
                 let selections =
                     [ (fun () -> convolve<float32> kernel |> ignore)
+                      (fun () -> threshold<int16> -1.5 |> ignore)
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
                       (fun () -> medianInt32 1 |> ignore)
                       (fun () -> maskOr.Build() |> ignore)
@@ -537,13 +593,13 @@ let suite =
                         guard dst.Bytes
                         (Chunk.span src).Fill 3us
                         (Chunk.span plane).Fill 1.f
-                        KernelBackend.thresholdInto 2us src mask
+                        KernelBackend.thresholdInto 2. src mask
                         KernelBackend.convolveInto 1 1 1 [|2.f|] [|plane|] dst
                         checkTail mask
                         checkTail dst
                         // A staged copy on either side would conceal the overlap from Rust.
                         Expect.throwsT<ArgumentException>
-                            (fun () -> KernelBackend.thresholdInto 2us src {mask with Bytes=src.Bytes}) "Mask alias"
+                            (fun () -> KernelBackend.thresholdInto 2. src {mask with Bytes=src.Bytes}) "Mask alias"
                         Expect.throwsT<ArgumentException>
                             (fun () -> KernelBackend.convolveInto 1 1 1 [|2.f|] [|plane|] plane) "Plane alias"
                         Expect.throwsT<ArgumentException>

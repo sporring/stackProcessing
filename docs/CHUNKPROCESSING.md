@@ -109,6 +109,28 @@ The median description above records the integration at `89ccc84`.
 Tracking logical singleton dimensions with the newer binding is a
 [deferred StackProcessing task](CHUNKPROCESSING_DELEGATION.md#deferred-median-follow-up).
 
+## Scalar binding update (34aff6c)
+
+Use the matching library and .NET wrapper, including `Volumes.g.cs`.
+The new overloads take contiguous spans, not lists of borrowed planes.
+
+- `threshold level` selects `Native.ThresholdInto(ReadOnlySpan<T>, T, Span<byte>)`
+  once at stage construction for signed and unsigned 8/16/32-bit integers,
+  Float32 and Float64. Round integer levels upward and clamp to T; convert
+  floating levels to T without rounding to integers. Compare inclusively,
+  with NaN comparisons false. Return exactly 0 or 1. Add UInt32 to the
+  original backend too. Preserve metadata, read only active bytes, rent one
+  output and make one call per chunk regardless of depth. No halo or copy.
+- `thresholdZarrChunksUInt8` uses that byte kernel on the located chunk.
+  Keep the index, layout and original host release path. Do not change
+  same-type threshold helpers or range semantics.
+- Dense minimum and maximum are reflected spatial filters, not pairwise
+  comparisons. Dense median and endpoint resize do not accept independently
+  held planes. Dense Gaussian uses reflected ZYX passes, not zero-padded XYZ.
+  Dense integer correlation accumulates in Float64, not the current Float32
+  profile. Keep the existing streamed paths; do not pack a volume, treat
+  internal seams as exterior or infer new plane support from dense overloads.
+
 ## Operation contracts (before implementation)
 
 1. `threshold (level:double) : Stage<Chunk<'T>,Chunk<byte>>` in StackProcessing
@@ -228,7 +250,8 @@ the binding, `chunk` and `require` dispatch:
 
 | DSL | Eligible | Successful calls |
 |---|---|---|
-| threshold | UInt16 or byte to byte, slices or thick chunks | One per input |
+| threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64 to byte | One per input |
+| thresholdZarrChunksUInt8 | Located byte chunks | One per input |
 | convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
 | gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | One per active axis per output, zero for identity |
 | medianUInt8, medianUInt16, medianInt32, medianFloat32 | Radius 0-31, finite Float32 | One per output |

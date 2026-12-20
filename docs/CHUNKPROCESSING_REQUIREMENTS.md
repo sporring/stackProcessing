@@ -1,7 +1,7 @@
 # Requests for the ChunkProcessing development thread
 
-Handover baseline: ChunkProcessing `89ccc84` and the StackProcessing
-working tree based on `b7886c24`. Check the current bindings before adding
+Handover baseline: ChunkProcessing `34aff6c` and the StackProcessing
+working tree based on `0bc45a1e`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
 for the host side. TIFF I/O and FFTW are out of scope; section 9 is on hold.
 Mirror new calls in a versioned
@@ -23,6 +23,12 @@ StackProcessing 05a9e98d behavior, not a translation of unreviewed C++.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
 ## Next requests: replace computational C++ calls
+
+The [eight-type dense update](CHUNKPROCESSING.md#scalar-binding-update-34aff6c)
+covers flat thresholding. It does not replace the calls below: `ResizeInto`
+requires a contiguous volume and derives endpoints, and `CorrelateInto`
+uses a wider accumulator for integer samples. We need the independent
+plane interfaces and numerical profiles, not more dense overloads.
 
 Priority order for the ChunkProcessing thread. Provide both the Rust
 implementation and matching C/.NET bindings. Do not port scheduling or IO.
@@ -204,7 +210,7 @@ void ShiftScaleInto(ReadOnlySpan<float> src, float shift, float scale, Span<floa
 void ClampInto(ReadOnlySpan<float> src, float lo, float hi, Span<float> dst);
 void CompareInto(Relation op, ReadOnlySpan<float> a, ReadOnlySpan<float> b, Span<byte> dst);
 void RangeInto(ReadOnlySpan<float> src, float lo, float hi, Span<byte> dst);
-void ThresholdInto(ReadOnlySpan<byte> src, byte level, Span<byte> dst);
+void ThresholdInto(ReadOnlySpan<T> src, T level, Span<byte> dst); // eight concrete overloads
 void CastInto(ReadOnlySpan<ushort> src, Span<float> dst);
 void CastInto(ReadOnlySpan<float> src, Span<ushort> dst);
 ```
@@ -214,8 +220,10 @@ as well. All use flat active spans, including thick chunks. No scratch.
 Use explicit ABI operation codes, not Rust enum layout. Start with Add,
 Subtract, Multiply, Abs, Square, Sqrt, Log and inclusive Range. Keep operand
 order; F# resolves double parameters once. ShiftScale = (x + shift) * scale.
-Use 0/1 byte outputs and >= for Threshold. The byte threshold specialization
-is new; no file format, layout or LocatedChunk in its interface.
+Threshold is integrated for signed and unsigned 8/16/32-bit integers,
+Float32 and Float64. The .NET comparison is inclusive with 0/1 byte output.
+The host also uses the byte overload for located Zarr chunks. No file
+format, layout or LocatedChunk is needed in the binding.
 
 Do not silently substitute Rust's checked division for IEEE Float32. Either
 add an explicit IEEE operation without a divisor pre-scan or leave division

@@ -1,5 +1,20 @@
 # ChunkProcessing experiments
 
+## Scalar thresholds (ChunkProcessing 34aff6c)
+
+Release, macOS arm64, StackProcessing based on `0bc45a1e`. Built the
+matching Rust library and .NET wrapper in scratch storage. StackProcessing.Tests
+passed 99/99 in each of `stack`, `chunk` and the unbound `stack` build.
+All 27 Backend tests passed in `require` mode. Missing-library checks passed
+in both `chunk` and `require`. The upstream `bindings/dotnet/scalar.fsx`
+volume and managed-allocation probe passed against the same binaries.
+
+The strict tests check one native call per chunk across all eight numeric
+types, including signed fractions, UInt32 limits, Int32 values above 2^24,
+Float32 versus Float64 levels, NaNs, and located Zarr byte masks. The
+thick-chunk test checks metadata, input and rental tails and a single
+output rental. This is correctness evidence, not a throughput comparison.
+
 ## Gaussian planning and median verification
 
 Release, macOS arm64, StackProcessing changes based on `b7886c24`.
