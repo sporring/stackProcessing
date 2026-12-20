@@ -161,9 +161,12 @@ See the [host migration handover](CHUNKPROCESSING_DELEGATION.md#retiring-computa
 
 ## Boundary and selection
 
-StackProcessing owns scheduling, stream order, pooled storage, cancellation
-and release. ChunkProcessing defines numerical results for delegated
-operations. Calls borrow active spans or plane descriptors synchronously;
+> StackProcessing owns the movement, lifetime and scheduling of data. ChunkProcessing owns numerical operations on that data, including SIMD optimization.
+
+This is the design rule for new work. Remaining F# numerical kernels are
+[migration items](CHUNKPROCESSING_REMAINING.md), not a second backend.
+StackProcessing controls stream order, pooled storage, cancellation and
+release. Calls borrow active spans or plane descriptors synchronously;
 no cross-call pinning, halo packing or nested worker pool. Select by
 operation, type and shape, never by environment. Unsupported cases only
 use F# where a separate host implementation is documented. Never retry

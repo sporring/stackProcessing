@@ -29,6 +29,49 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
+## Open request: fused Float32 outer product
+
+Please expose the symmetric outer product of an existing three-component
+gradient field in Rust, the private versioned C ABI and the .NET wrapper.
+The consumer is [structureTensorOuterProductFloat32](../src/StackProcessing.Core/StackChunk.fs#L1008).
+StackProcessing already schedules the gradient and subsequent Gaussian
+passes. Calling the full Rust `TensorPlan` would recompute the gradients.
+Only the pointwise product belongs in this call.
+
+Proposed method on `Native`, following `Project3Into`:
+
+```csharp
+public static void OuterProduct3Into(
+    ReadOnlySpan<float> gx, ReadOnlySpan<float> gy, ReadOnlySpan<float> gz,
+    Span<float> xx, Span<float> xy, Span<float> xz,
+    Span<float> yy, Span<float> yz, Span<float> zz);
+```
+
+- For each sample `(x,y,z)`, write `(x*x, x*y, x*z, y*y, y*z, z*z)` in
+  exactly that order, using Float32 multiplication. No normalization,
+  smoothing, reduction or conversion. No halo or shape arguments.
+- All nine spans have the same active element count. Inputs may alias each
+  other. Reject overlap involving any destination and mismatched lengths
+  before writing anything. Pass separate pointer/count pairs through the
+  private ABI. Never touch unused capacity in oversized rentals.
+- Read three independently allocated components and write six caller-owned
+  components in one traversal. Use constant workspace, no packed temporary,
+  no heap allocation, no internal workers and no pins beyond the call.
+  StackProcessing supplies the six pooled outputs and handles release.
+
+Acceptance:
+
+1. Check `(2,-3,5) -> (4,-6,10,9,-15,25)`, repeated inputs, singleton
+   spans, SIMD tails and partitioned versus whole-volume results. Compare
+   all six outputs to scalar Float32 products, including signed zeros,
+   infinities and NaNs (compare NaNs by classification).
+2. Verify immutable inputs, guard bytes, rejection without partial writes,
+   concurrent disjoint calls and zero warmed managed allocations.
+3. Benchmark the .NET call including pinning against the existing F# SIMD
+   loop on small and large planes, with identical preallocated buffers and
+   one worker. Report warm median throughput and allocations. StackProcessing
+   will verify the complete streamed tensor pipeline before retiring its loop.
+
 ## Remaining ChunkFunctions bindings
 
 **Delivered and integrated** from the typed-span update (`4df8344`) with

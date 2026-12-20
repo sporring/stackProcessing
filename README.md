@@ -287,6 +287,10 @@ Build, test, calibration, and benchmark support commands are collected in [notes
 
 ## Design Principles
 
+> StackProcessing owns the movement, lifetime and scheduling of data. ChunkProcessing owns numerical operations on that data, including SIMD optimization.
+
+See the [integration contract](docs/CHUNKPROCESSING.md#boundary-and-selection) for this division of responsibilities and the [migration backlog](docs/CHUNKPROCESSING_REMAINING.md) for remaining exceptions.
+
 - Keep workflows visual and reproducible.
 - Stream large volumes instead of materializing them when possible.
 - Make memory use explicit.

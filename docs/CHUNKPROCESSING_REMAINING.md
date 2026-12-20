@@ -33,7 +33,7 @@ cannot infer point count from input image size.
 |---|---|---|---|
 | 1 | Binary morphology and RGB packing | StackProcessing, bindings available | Compare with SIMD, and test RGB round trips without changing codecs. |
 | 2 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
-| 3 | Harris and Forstner keypoints | StackProcessing, stride regressions in place | Reuse plane operations and measure temporary storage. |
+| 3 | Structure tensor and keypoints | ChunkProcessing: [fused Float32 outer product](CHUNKPROCESSING_REQUIREMENTS.md#open-request-fused-float32-outer-product); StackProcessing: integration | Replace the SIMD product in `structureTensor`, then evaluate reuse in Harris and Forstner. |
 | 4 | Direct threshold and merge helpers | StackProcessing, API review | Decide which contracts to keep before requesting kernels. |
 | 5 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
 
