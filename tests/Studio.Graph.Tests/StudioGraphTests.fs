@@ -114,6 +114,13 @@ let catalogSuite =
             let histogramType = histogram.Parameters |> List.find (fun parameter -> parameter.Key = "type")
             Expect.equal histogramType.DefaultValue "Float32" "EstimateHistogram should sample Float32 images by default."
 
+        testCase "3D Harris defaults allow positive corner responses" <| fun _ ->
+            let harris = BuiltInCatalog.find "Harris3DKeypoints"
+            let k = harris.Parameters |> List.find (fun parameter -> parameter.Key = "k")
+            let value = System.Double.Parse(k.DefaultValue, System.Globalization.CultureInfo.InvariantCulture)
+            // For M = I, det(M) - k * trace(M)^3 = 1 - 27k.
+            Expect.isTrue (value > 0.0 && 1.0 - 27.0 * value > 0.0) "Default k must be between zero and 1/27."
+
         testCase "geometry measurement catalog uses mesh and scalar reducer ports" <| fun _ ->
             let ids = BuiltInCatalog.orderedFunctions |> List.map _.Id
             let surfaceArea = BuiltInCatalog.find "ObjectSurfaceArea"

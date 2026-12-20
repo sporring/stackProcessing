@@ -1,5 +1,87 @@
 # StackProcessing.Core audit
 
+## Current audit
+
+StackProcessing `8761ca98`, ChunkProcessing `83bbf98` including local changes.
+Follow-up: `366d8a7` changed morphology and numerical policy, not the .NET
+bindings or detector kernels. The tests below use the original build.
+Audited the 20 Core files and the Release call sites in `Chunk.Core`,
+`StackProcessing.Core` and `StackProcessing`. The sequenced Release
+StackProcessing tests passed again (169/169). No production code was changed.
+
+### Harris and Forstner: first migration priority
+
+[Harris](../src/StackProcessing.Core/StackPoints.fs#L869) and
+[Forstner](../src/StackProcessing.Core/StackPoints.fs#L933) each implement
+the same Float32 tensor calculation in F#. Neither uses the existing
+[streaming structure tensor](../src/StackProcessing.Core/StackChunk.fs#L1428).
+They differ only at the response calculation. These are numerical kernels,
+not scheduling logic.
+
+Measured on macOS arm64, .NET 10 Release assemblies, using FSI to apply
+each built stage to zero-filled UInt8 slices and drain every point set.
+Parameters: sigma 3, rho 1.5, threshold 0.1, stride 16, Harris k 0.04.
+Warm up at 8 x 8 x 16, then measure twice at depth 16 (second result shown)
+and once at 32. Reset chunk counters before each run.
+
+| Detector | 64 x 64 x 16 managed bytes | 64 x 64 x 32 managed bytes | Peak live chunk bytes | Final live chunks |
+| --- | ---: | ---: | ---: | ---: |
+| Harris | 4,888,009,352 | 9,775,308,504 | 196,608 | 0 |
+| Forstner | 4,888,006,464 | 9,775,311,352 | 196,608 | 0 |
+
+These are **cumulative allocations, not resident memory**. The process-wide
+`GC.GetTotalAllocatedBytes(true)` delta includes source and async overhead.
+No points were found. The [window cost](../src/StackProcessing.Core/StackCore.fs#L570)
+and pool counters cannot capture this managed work:
+
+- A full window has 16 output planes and 16 halo planes on each side.
+  It allocates 29 Float32 volumes (input, seven three-pass blurs, six
+  products, response), 21.75 MiB of payload in total, not all live together.
+- Each full window makes 51,314,688 calls to the generic
+  [coordinate clamp](../src/StackProcessing.Core/StackPoints.fs#L374)
+  across smoothing and central differences. Release IL uses generic
+  comparisons. This is unrelated to the Rust pixel clamp.
+- Isolated the [Float32 blur](../src/StackProcessing.Core/StackPoints.fs#L418)
+  in optimized FSI, sigma 3, 16 x 16 x 48, values `x + 23*y + 7*z`.
+  Warmed both variants, then measured one call with
+  `GC.GetAllocatedBytesForCurrentThread()`. Specializing just the coordinate
+  helper to `int` reduced 63,516,920 bytes to 147,704 with bit-identical
+  output. This identifies a major source of traffic, not a measured
+  end-to-end speedup. Input conversion also boxes pixels.
+
+**Target:** one shared, streaming tensor calculation using ChunkProcessing
+axis smoothing, gradient and `OuterProduct3Into`, then integration smoothing
+of the six components. Delegate response and strict peak selection too.
+StackProcessing owns buffers, support, stride, emission and global indices.
+See the [migration criteria](CHUNKPROCESSING_REMAINING.md#keypoint-windows).
+Avoid investing in two optimized F# detectors.
+
+### Binding coverage
+
+Matched distinct method references in the three production assemblies to
+public non-special methods on the .NET wrapper's `Native` and `BinaryPass`.
+**51 of 62 method families, 214 of 292 signatures** are referenced. This
+is static linkage, not execution frequency or a percentage of work migrated.
+No explicit SIMD types appeared in those assemblies. The 21 P/Invoke
+declarations in Chunk.Core target lowlevel (TIFF and FFTW).
+
+- **Available now:** `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
+  each have UInt32 and Float64 overloads missing from the
+  [geometry gate](../src/StackProcessing.Core/KernelBackend.fs#L46) and
+  [typed wrappers](../src/Chunk/NativeKernels.fs#L512). All 12 direct
+  identity probes passed: three operations, two types, nearest and linear,
+  2 x 3 planes including UInt32.MaxValue and 1.00000000001, identical
+  resize inputs with weight 0.5. Separate geometry from convolution's
+  six-type gate. Test nonidentity transforms, borders, ties, precision,
+  metadata and pool balance before enabling the additional types.
+- The other partially used families are plane convolution, axis convolution
+  and plane median. The host uses workspace overloads, not both variants.
+- Unused families include alternatives to extended clamp, accumulating
+  histograms and shape-aware median planning; whole-volume operations;
+  spatial min/max; and RGB table mapping. They do not imply missing
+  streaming equivalents. In particular grayscale morphology is not a
+  replacement for directional binary passes.
+
 ## Production cleanup audit
 
 Rechecked after StackProcessing `36d54f54` against ChunkProcessing

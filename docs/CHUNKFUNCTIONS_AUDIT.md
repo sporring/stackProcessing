@@ -13,6 +13,12 @@ remain unchanged. FFT migration is still on hold.
 
 ## Current callers
 
+Rechecked at StackProcessing `8761ca98`. The six modules still have 155
+bindings: 61 direct production entries, 56 supporting bindings, 37 with
+only local test or benchmark roots and one with no local root. The latter,
+`thresholdToUInt8Chunk`, is among 13 names used by ChunkProcessing
+reference or benchmark code. No further deletion follows from these counts.
+
 The inventory covers the original module and the five files extracted
 from it on `chunkProcessingBackend`. Sibling check: ChunkProcessing
 `83bbf98`. Each entry counts module-level lets,
@@ -167,10 +173,8 @@ The following results refer to the earlier split and initial 14 retirements:
 
 ## Counting method
 
-This update reconciles the previous symbol inventory with the seven
-deleted bindings (three direct names and four scalar helpers) and the
-new direct count merge. Rechecked source declarations, aliases, callers
-and the nested parser. The original symbol-analysis procedure was:
+The re-audit repeated the symbol analysis rather than inferring totals
+from the previous diff:
 
 Type-check the files in [Chunk.Core project order](../src/Chunk/Chunk.Core.fsproj)
 with the matching wrapper and SDK F# Compiler Service. Count module-level

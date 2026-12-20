@@ -2098,7 +2098,7 @@ let private bottomUpGraphTemplates config =
            ignoreTemplate
                $"bottomup-94-harrisKeypoints-float-ignore-{sizeSuffix}"
                "Float32 read Harris keypoints consumed."
-               [ readFloat; "keypoints", "Harris3DKeypoints", [ "type", "Float32"; "sigma", "1.0"; "rho", "1.5"; "k", "0.04"; "threshold", "0.03"; "stride", "8" ] ]
+               [ readFloat; "keypoints", "Harris3DKeypoints", [ "type", "Float32"; "sigma", "1.0"; "rho", "1.5"; "k", "0.005"; "threshold", "0.03"; "stride", "8" ] ]
            ignoreTemplate
                $"bottomup-95-forstnerKeypoints-float-ignore-{sizeSuffix}"
                "Float32 read Forstner keypoints consumed."

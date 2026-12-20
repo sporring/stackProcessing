@@ -29,6 +29,111 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
+## Harris and Forstner (delivered, host integration pending)
+
+[Audit and allocation baseline](STACKPROCESSING_CORE_AUDIT.md#current-audit),
+StackProcessing `8761ca98`, ChunkProcessing working tree after `366d8a7`.
+Use `PlanTensorKeypoints(sigma, rho)` and the rolling composition in
+ChunkProcessing's `benchmarks/keypoints/Streaming.cs`, not a packed volume.
+The benchmark favors composition over the resident Rust `TensorPlan`.
+Rebuild wrapper and native library together before integration.
+
+Delivered .NET operations, synchronous, single worker:
+
+```csharp
+void TensorResponse3Into(ReadOnlySpan<float> xx, ReadOnlySpan<float> xy,
+    ReadOnlySpan<float> xz, ReadOnlySpan<float> yy, ReadOnlySpan<float> yz,
+    ReadOnlySpan<float> zz, TensorResponse kind, float k, Span<float> dst);
+
+int StrictMaximaPlaneInto(Shape2 shape, ReadOnlySpan<float> previous,
+    ReadOnlySpan<float> center, ReadOnlySpan<float> next,
+    double threshold, Span<int> indices);
+```
+
+- Use the existing six-component order. Compute Float32 determinant and
+  trace directly, without eigendecomposition. Harris: `det - k*trace^3`.
+  Forstner: zero for `trace <= 1e-12f`, otherwise `det/trace`; ignore k.
+  Allow arbitrary equal active span lengths. Reject mismatches and output
+  aliasing before writing. No hidden allocations.
+- For each interior XY sample, promote the center value to double for
+  `>= threshold`. Reject if any of the 26 neighbors is greater or equal
+  (test NaNs explicitly against the F# reference). Return the number of
+  increasing row-major XY offsets written. Caller supplies capacity for
+  at most `max(width-2,0)*max(height-2,0)` offsets. Check shape, capacity,
+  offset range and aliasing before writing. No points if either extent
+  is below three. Reuse one index buffer per worker.
+- Use `PlaneBoundary.Replicate` for XY axis passes and central differences.
+  Keep supplied Z halo planes as real inputs, including zero source padding.
+  Do not reset intermediate results at internal chunk boundaries.
+- Set Float32 error budgets in advance using analytic or higher-precision
+  expectations, independent of the old F# loops. Test diagonal, singular
+  and mixed tensors, the trace cutoff, equal
+  neighbors, threshold equality, partial planes, borders, degenerate
+  shapes, invalid buffers, untouched tails and partition invariance.
+  Benchmark the composed streaming path before adding a fused detector.
+  See [host acceptance criteria](CHUNKPROCESSING_REMAINING.md#keypoint-windows).
+
+## Hessian, LoG and DoG (proposed)
+
+Reuse Gaussian axis passes and independent full XY planes. The host manages
+scale and Z scheduling, buffer reuse, halo availability, output grouping
+and global coordinates. ChunkProcessing owns numerical kernels, required
+support and local selection. Do not require a contiguous volume or pyramid.
+
+1. **LoG and Hessian stencils.** Add `PlaneBoundary` overloads to
+   `LaplacianPlaneInto` and `HessianPlaneInto` like `GradientPlaneInto`.
+   Keep zero as the existing default. Replicate XY including diagonal
+   accesses; use supplied Z neighbors. With Gaussian radius r, source
+   support is r+2 per side including strict spatial maxima. Reuse
+   `StrictMaximaPlaneInto`. [LoG](../src/StackProcessing.Core/StackPoints.fs#L739)
+   scores are sigma^2 * abs(laplacian), not signed Laplacian. Float32
+   can compose existing Abs and Multiply calls; consider a fused score
+   only if it saves significant traffic. No tensor or eigenvalues needed.
+2. **Hessian scores.** Provide `HessianResponse3Into(xx, xy, xz, yy, yz,
+   zz, kind, sigma, dst)` on six borrowed Float32 spans and one caller
+   output, or benchmark a fused plane stencil that avoids six rentals.
+   [Current formulas](../src/StackProcessing.Core/StackPoints.fs#L806):
+   scale all three by sigma^6. Blob uses abs(det H), no eigensolver.
+   With a >= b >= c the absolute eigenvalues in descending order, Tube
+   uses b*c/(a+1e-12), Sheet a*c/(b+1e-12). Preserve these definitions
+   unless explicitly revising the numerical contract. No eigenvector output.
+3. **DoG: one stateless extrema kernel, not a rolling detector.**
+   Reuse Gaussian axis passes and pointwise subtraction for the agreed
+   precision. The new operation is:
+
+   ```text
+   StrictScaleExtremaPlaneInto(shape, lower, current, upper, contrast, indices) -> count
+   ```
+
+   Each present argument among lower/current/upper describes three
+   independently borrowed, **already differenced** planes at Z-1, Z, Z+1
+   for that DoG scale. Evaluate only the middle plane of current. At the
+   first or last scale the caller explicitly omits lower or upper,
+   respectively. A missing interior neighbor is not an endpoint.
+
+   Require abs(center) >= contrast. Select strict maxima **and** minima
+   against all 80 neighbors (53 at scale endpoints). Reject ties and
+   skip XY borders. Write increasing flat XY offsets into caller-owned
+   indices and return the count. No input packing, allocation, retained
+   pointers, callbacks, iterator, ring buffer or state between calls.
+   The same inputs must give the same result in any call order.
+
+   **StackProcessing alone rolls Z and scale.** It selects scales, schedules
+   the blur and subtraction calls, supplies neighbors and owns every buffer
+   and its lifetime. ChunkProcessing must not advance a window, construct
+   a pyramid or emit point sets. See the [host responsibilities](CHUNKPROCESSING_REMAINING.md#dog-scheduling).
+
+Current LoG and DoG work in Float64. Before adopting Float32, set error
+budgets against independent high-precision references, including nearly
+equal blurs, threshold crossings and ties. Separate arithmetic differences
+from partitioning: require identical results for the same arithmetic
+across strides, partial tails and worker counts. Test quadratic fields,
+diagonal and rotated Hessians, repeated eigenvalues, bright and dark blobs,
+adjacent-scale vetoes, first/last scales, physical edges and singleton
+axes. Check failed calls leave buffers unchanged and successful calls
+allocate nothing. Test the selector with hand-built neighborhoods in
+shuffled order. Test rolling memory and cancellation in StackProcessing.
+
 ## Extended Float32 clamp (delivered and integrated)
 
 Delivered in ChunkProcessing `83bbf98` and used for all bounds via

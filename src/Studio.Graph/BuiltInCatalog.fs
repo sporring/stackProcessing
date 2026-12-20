@@ -2227,7 +2227,7 @@ module BuiltInCatalog =
               [ makeParameter "type" "Type" "Float64" BasicType.String
                 makeParameter "sigma" "Sigma" "1.0" (BasicType.Numeric Float64)
                 makeParameter "rho" "Rho" "1.5" (BasicType.Numeric Float64)
-                makeParameter "k" "K" "0.04" (BasicType.Numeric Float64)
+                makeParameter "k" "K" "0.005" (BasicType.Numeric Float64)
                 makeParameter "threshold" "Threshold" "0.03" (BasicType.Numeric Float64)
                 makeParameter "stride" "Stride" "8" (BasicType.Numeric UInt32) ] }
 

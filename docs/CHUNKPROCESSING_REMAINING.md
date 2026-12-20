@@ -5,7 +5,7 @@ records what actually runs, the [caller audit](CHUNKFUNCTIONS_AUDIT.md) covers t
 and the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md) includes historical requests as
 well as open ones. Check the current .NET binding before requesting a new function.
 
-Snapshot: working tree after StackProcessing `36d54f54`, ChunkProcessing `83bbf98`.
+Snapshot: StackProcessing `8761ca98`, ChunkProcessing `366d8a7`.
 The priorities below are recommendations, not commitments from ChunkProcessing.
 
 ## What is complete
@@ -39,10 +39,11 @@ cannot infer point count from input image size.
 
 | Order | Work | Who can act now? | Decision |
 |---|---|---|---|
-| 1 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
-| 2 | Harris and Forstner keypoints | StackProcessing | Evaluate reuse of the delivered product and axis passes without changing boundary behavior. |
-| 3 | Direct stats | StackProcessing, API review | Decide whether to retain reconstruction from sample variance before requesting a new merge contract. |
-| 4 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
+| 1 | Harris and Forstner | StackProcessing | Compose the delivered tensor, response and peak bindings in a rolling pipeline. |
+| 2 | UInt32 and Float64 geometry | StackProcessing | [Six overloads are available](STACKPROCESSING_CORE_AUDIT.md#binding-coverage). Separate geometry dispatch from convolution. |
+| 3 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
+| 4 | Direct stats | StackProcessing, API review | Decide whether to retain reconstruction from sample variance before requesting a new merge contract. |
+| 5 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
 
 ### Binary morphology
 
@@ -67,15 +68,63 @@ before removing the host loop. Never concatenate chunks to amortize validation.
 
 ### Keypoint windows
 
-[StackPoints.fs](../src/StackProcessing.Core/StackPoints.fs) materializes a
-Float32 volume and six tensor arrays per Harris/Forstner window. Measure
-overlapping smoothing work and temporary bytes, including allocations outside
-the chunk pool. Try reusing existing Gaussian, gradient and tensor operations
-before proposing response or peak-selection bindings. Keep scale, stride,
-halo scheduling and global coordinates in F#. Compare scores, tie handling
-and selected points across partitions. Review Hessian and DoG/SIFT separately.
-A whole-array Python implementation alone does not establish a streaming .NET
-contract or matching boundary conditions.
+The [re-audit](STACKPROCESSING_CORE_AUDIT.md#current-audit) measured
+4.89 GB of allocation traffic per detector for just 64 x 64 x 16 voxels.
+Prioritize shared ChunkProcessing kernels over tuning two local loops.
+
+1. Stream Float32 planes through Gaussian smoothing at sigma, central
+   differences, `OuterProduct3Into` and Gaussian smoothing at rho.
+   Use [the existing tensor composition](../src/StackProcessing.Core/StackChunk.fs#L1428)
+   as the starting point. Do not copy windows into contiguous arrays.
+2. Check both radii (`ceil(3*scale)`), coefficients and edges. The local
+   path clamps XY coordinates and pads the source in Z before smoothing.
+   Zero exterior at each intermediate step is not equivalent. Test the
+   physical ends independently of internal seams. Record intentional
+   numerical changes separately from scheduling errors.
+3. [Delegate response and strict maxima](CHUNKPROCESSING_REQUIREMENTS.md#harris-and-forstner-delivered-host-integration-pending).
+   Keep three response planes; schedule enough support for both blurs,
+   one derivative neighbor and one peak neighbor on each side. Preserve
+   emit groups, global sample indices, order and `max(sigma,rho)` scale.
+4. Compare tensor components, scores and selected points for constant,
+   corner, border, tied and near-threshold cases across strides, workers
+   and partial tails. Check cancellation, balanced returns, managed bytes,
+   peak live buffers and throughput as depth increases. Budget all active
+   tensor planes and scratch. See the [next detector requests](CHUNKPROCESSING_REQUIREMENTS.md#hessian-log-and-dog-proposed).
+
+Studio now starts Harris at k = 0.005. For a positive semidefinite 3D
+tensor, det <= trace^3 / 27, so the former 0.04 cannot give a positive
+response in exact arithmetic. Explicit k values are still honored.
+Before Rust detector integration, the UInt8 TIFF stacks below gave these
+point counts at rho = 1.5, with zero live chunks after each run:
+
+| Dataset | Sigma | Threshold | Stride | k = 0.04 | k = 0.005 |
+|---|---:|---:|---:|---:|---:|
+| objects | 3 | 0.1 | 16 | 0 | 8 |
+| rotatingBoxes | 1 | 0.03 | 8 | 0 | 34 |
+
+These are detection checks, not a quality ranking. Thresholds depend
+on intensity units: scaling input by c scales the Harris response by c^6.
+
+### DoG scheduling
+
+Replace [whole-window scale arrays](../src/StackProcessing.Core/StackPoints.fs#L647)
+with a rolling schedule **in StackProcessing**. This also covers the
+current SIFT candidate stage, not descriptors or orientation.
+
+- Choose the scale sequence and output groups. Use each Gaussian's
+  support plus one Z neighbor for extrema. Retain real source halos
+  across groups and pad only outside the physical stack.
+- Schedule ChunkProcessing blur calls and subtraction
+  `D[i] = G[i+1] - G[i]`. Reuse shared blurs. StackProcessing rents,
+  retains, advances and releases all planes, including across workers.
+- Supply one complete neighborhood to the [stateless selector](CHUNKPROCESSING_REQUIREMENTS.md#hessian-log-and-dog-proposed).
+  Read signed scores at the returned offsets before recycling the center.
+  Associate scale `sigma[i]`, restore global coordinates and emit in
+  scale/Z/Y/X order within each group.
+- Budget live source support, intermediates, selector indices and output
+  separately. At fixed scales, stride and worker count, verify bounded
+  peak storage as depth grows, partition-independent results, and balanced
+  returns on completion, failure and cancellation.
 
 ## Remaining direct chunk work
 
