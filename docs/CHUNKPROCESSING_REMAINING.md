@@ -5,7 +5,7 @@ records what actually runs, the [caller audit](CHUNKFUNCTIONS_AUDIT.md) covers t
 and the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md) includes historical requests as
 well as open ones. Check the current .NET binding before requesting a new function.
 
-Snapshot: StackProcessing `fae4b768`, ChunkProcessing `81f978d` including local changes.
+Snapshot: working tree after StackProcessing `021b75a9`, ChunkProcessing `09357b2` including local changes.
 The priorities below are recommendations, not commitments from ChunkProcessing.
 
 ## What is complete
@@ -16,12 +16,15 @@ The priorities below are recommendations, not commitments from ChunkProcessing.
 - The five recent groups are integrated for the supported types: accumulating
   binned histograms, statistics and projections, conversions and intensity
   stretch, ordered histogram equalization, and noise. Exceptions are listed below.
-- [Fourteen direct APIs](CHUNKFUNCTIONS_AUDIT.md#api-review) were retired.
+- [Sixteen direct APIs](CHUNKFUNCTIONS_AUDIT.md#api-review) were retired.
   This did not retire `Chunk.Core`, its public chunk types or the remaining
   `ChunkCore.ChunkFunctions` API. Removing the assembly is not a migration goal.
 - Binary morphology, TIFF RGB split/join, direct count merges, Float32
   inversion and the fused [structure tensor product](CHUNKPROCESSING.md#structure-tensor)
   now dispatch to Rust. Rebuild the local bindings before building this revision.
+- Independent managed median, fixed convolution, same-type threshold
+  and binary SIMD benchmarks now use [reference-only sources](../benchmarks/ReferenceKernels/).
+  The public DSL routes are unchanged. See the [production audit](STACKPROCESSING_CORE_AUDIT.md#production-cleanup-audit).
 
 ## Recommended next steps
 
@@ -36,8 +39,8 @@ cannot infer point count from input image size.
 |---|---|---|---|
 | 1 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
 | 2 | Harris and Forstner keypoints | StackProcessing | Evaluate reuse of the delivered product and axis passes without changing boundary behavior. |
-| 3 | Same-type threshold and direct stats | StackProcessing, API review | Decide which contracts to keep before requesting kernels. |
-| 4 | Legacy SIMD and reference APIs | StackProcessing | Check direct callers before moving managed median and convolution alternatives out of production. Review invalid clamp bounds and arbitrary callback APIs separately. |
+| 3 | [Extended Float32 clamp](CHUNKPROCESSING_REQUIREMENTS.md#extended-float32-clamp-requested) | ChunkProcessing, requested | Define exceptional bounds independently of SIMD lane and tail length; then retire the remaining production SIMD fallback. |
+| 4 | Direct stats | StackProcessing, API review | Decide whether to retain reconstruction from sample variance before requesting a new merge contract. |
 | 5 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
 
 ### Binary morphology
@@ -78,10 +81,9 @@ contract or matching boundary conditions.
 See the [numerical audit](CHUNKFUNCTIONS_AUDIT.md#remaining-numerical-work)
 for callers and the reasons these are not drop-in substitutions.
 
-- **Threshold:** the DSL already returns a Rust-computed UInt8 mask. The
-  separate `thresholdNativeChunk` writes 0/1 in the input type. Review users
-  of both direct stages before retiring them or asking for typed destinations.
-  Do not introduce a byte temporary followed by a cast.
+- **Median:** Int16 is available for contiguous volumes. Only request a
+  signed 16-bit plane binding if adding streaming support. Do not copy
+  a stack into a contiguous buffer for this purpose.
 - **Statistics:** direct `addStats` reconstructs M2 from sample variance;
   streaming merges use ordered partial moments. Check empty and singleton
   inputs, large offsets, merge order and precision before sharing code.

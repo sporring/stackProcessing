@@ -18,7 +18,6 @@ module ChunkFilters = ChunkCore.ChunkFilters
 module ChunkScalarOps = ChunkCore.ChunkScalarOps
 
 let private binaryBackground = 0uy
-let private binaryForeground = 1uy
 
 let chunkElementBytes<'T> =
     Marshal.SizeOf<'T>()
@@ -1500,18 +1499,6 @@ let inline minMax<'T when 'T: equality and 'T: comparison
 
 let inline getMinMax chunk = minMax chunk
 
-let mapFloat32Vector name (scalarOp: float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32>) (chunk: Chunk<float32>) =
-    ChunkKernel.mapFloat32Vector name scalarOp vectorOp chunk
-
-let map2Float32Vector name (scalarOp: float32 -> float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32> -> Vector<float32>) (a: Chunk<float32>) (b: Chunk<float32>) =
-    ChunkKernel.map2Float32Vector name scalarOp vectorOp a b
-
-let float32UnaryStage name (scalarOp: float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32>) =
-    releaseUnaryChunk name (mapFloat32Vector name scalarOp vectorOp) (fun n -> 2UL * chunkMemoryNeed<float32> n)
-
-let float32BinaryStage name (scalarOp: float32 -> float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32> -> Vector<float32>) =
-    releaseBinaryChunk name (map2Float32Vector name scalarOp vectorOp) (fun n -> 3UL * chunkMemoryNeed<float32> n)
-
 let private pointwiseStage name run memory =
     let apply (src:Chunk<'T>) =
         if src.ByteLength = 0 then Chunk.create src.Size else run src
@@ -1802,7 +1789,11 @@ let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<f
     let vector (v:Vector<float32>) = Vector.Min(upperV, Vector.Max(lowerV, v))
     if lowerF <= upperF && Single.IsFinite lowerF && Single.IsFinite upperF then
         floatPass (KernelBackend.Clamp(lowerF,upperF)) name
-    else float32UnaryStage name scalar vector
+    else
+        // Rust accepts only ordered, finite bounds. Preserve the existing
+        // exceptional-bound behaviour, including vector and tail NaNs.
+        releaseUnaryChunk name (ChunkKernel.mapFloat32Vector name scalar vector)
+            (fun n -> 2UL * chunkMemoryNeed<float32> n)
 
 let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lo: double) (hi: double) (start: double) (finish: double) : Stage<Chunk<'T>, Chunk<'T>> =
@@ -1818,18 +1809,6 @@ let intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaxi
 
 let invertIntensityFloat32 (maximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
     floatPass (KernelBackend.Scalar(KernelBackend.Minus,true,float32 maximum)) $"chunkInvertIntensityFloat32.{maximum}"
-
-let thresholdBinary (threshold: uint8) : Stage<Chunk<uint8>, Chunk<uint8>> =
-    let mapper _debug chunk =
-        try
-            Chunk.map (fun value -> if value >= threshold then binaryForeground else binaryBackground) chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkThresholdBinary.{threshold}" mapper id id
-
-let private thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
-    ChunkKernel.thresholdNativeChunk threshold chunk
 
 let private thresholdMask<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> level =
     let t = typeof<'T>
@@ -1851,16 +1830,6 @@ let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 
 
     Stage.map $"chunkThreshold.{typeof<'T>.Name}.{threshold}" mapper id id
 
-let thresholdNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (threshold: double)
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    let mapper _debug chunk =
-        try
-            thresholdNativeChunk threshold chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkThresholdNative.{typeof<'T>.Name}.{threshold}" mapper id id
 
 let thresholdLocatedNativeUInt8
     (threshold: double)
@@ -1876,36 +1845,6 @@ let thresholdLocatedNativeUInt8
             Chunk.decRef located.Chunk
 
     Stage.map $"chunkThresholdLocatedNative.UInt8.{threshold}" mapper id id
-
-let thresholdNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (threshold: double)
-    (workers: int)
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    if workers < 1 then
-        invalidArg "workers" $"StackChunk.thresholdNativeParallelCollect expects at least one worker, got {workers}."
-
-    let mapper _debug (window: Window<Chunk<'T>>) =
-        match window.Items with
-        | [ chunk ] ->
-            try
-                [ thresholdNativeChunk threshold chunk ]
-            finally
-                Chunk.decRef chunk
-        | items ->
-            for chunk in items do
-                Chunk.decRef chunk
-            invalidArg "window" $"StackChunk.thresholdNativeParallelCollect expects singleton windows, got {items.Length} items."
-
-    parallelCollectWithResourceWindow
-        $"chunkThresholdNative.parallelCollect.{typeof<'T>.Name}.{threshold}.workers{workers}"
-        1
-        workers
-        1
-        0
-        (fun _ chunk -> chunk)
-        mapper
-        id
-        id
 
 let private checkedCast<'S,'T,'Input,'Output> (stage: Stage<'Input,'Output>) =
     if typeof<'S> <> typeof<'T> && NativeKernels.isScalar<'S> && NativeKernels.isScalar<'T> then
@@ -2736,10 +2675,6 @@ let quantiles (quantileValues: float list) (histogram: obj) =
     | other ->
         invalidArg "histogram" $"Chunk quantiles expected DenseHistogram, LeftEdgeHistogram, Histogram<T>, or Map<T, uint64>, got {other.GetType().Name}."
 
-let convolveFixedKernel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
-    StackConvolve.convolveFixedKernel<'T> kernel
-let convolveFixedKernelParallel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel windowSize =
-    StackConvolve.convolveFixedKernelParallel<'T> kernel windowSize
 let convolveFixedKernelNativeFloat32 kernel = StackConvolve.convolveFixedKernelNativeFloat32 kernel
 let convolveFixedKernelNativeFloat32Parallel kernel windowSize = StackConvolve.convolveFixedKernelNativeFloat32Parallel kernel windowSize
 let convolveFixedKernelNativeUInt8 kernel = StackConvolve.convolveFixedKernelNativeUInt8 kernel
@@ -2778,16 +2713,6 @@ let sobelYNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) a
 let sobelZNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> workers =
     StackConvolve.sobelZNativeParallelCollect<'T> workers
 
-let medianPerreaultHebertUInt8Dense radius = StackMedian.medianPerreaultHebertUInt8Dense radius
-let medianPerreaultHebertUInt8DenseRolling radius = StackMedian.medianPerreaultHebertUInt8DenseRolling radius
-let medianNthElementUInt16 radius = StackMedian.medianNthElementUInt16 radius
-let medianNthElementInt16 radius = StackMedian.medianNthElementInt16 radius
-let medianNthElementFloat32 radius = StackMedian.medianNthElementFloat32 radius
-let medianQuickselectUInt8 radius = StackMedian.medianQuickselectUInt8 radius
-let medianQuickselectUInt16 radius = StackMedian.medianQuickselectUInt16 radius
-let medianQuickselectUInt16ParallelCollect radius workers = StackMedian.medianQuickselectUInt16ParallelCollect radius workers
-let medianSortUInt16 radius = StackMedian.medianSortUInt16 radius
-let medianSortUInt16ParallelCollect radius workers = StackMedian.medianSortUInt16ParallelCollect radius workers
 let medianNativeNthElementUInt8 radius = StackMedian.medianNativeNthElementUInt8 radius
 let medianNativeNthElementUInt8ParallelCollect radius workers = StackMedian.medianNativeNthElementUInt8ParallelCollect radius workers
 let medianNativeNthElementUInt16 radius = StackMedian.medianNativeNthElementUInt16 radius
@@ -2796,13 +2721,6 @@ let medianNativeNthElementInt32 radius = StackMedian.medianNativeNthElementInt32
 let medianNativeNthElementInt32ParallelCollect radius workers = StackMedian.medianNativeNthElementInt32ParallelCollect radius workers
 let medianNativeNthElementFloat32 radius = StackMedian.medianNativeNthElementFloat32 radius
 let medianNativeNthElementFloat32ParallelCollect radius workers = StackMedian.medianNativeNthElementFloat32ParallelCollect radius workers
-let medianQuickselectInt16 radius = StackMedian.medianQuickselectInt16 radius
-let medianPerreaultHebertUInt8DenseRollingYBands radius workers = StackMedian.medianPerreaultHebertUInt8DenseRollingYBands radius workers
-let medianPerreaultHebertUInt8DenseRollingTree radius = StackMedian.medianPerreaultHebertUInt8DenseRollingTree radius
-let medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius = StackMedian.medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius
-let medianPerreaultHebertUInt8DenseRollingBlockedZ radius = StackMedian.medianPerreaultHebertUInt8DenseRollingBlockedZ radius
-let medianPerreaultHebertUInt8DenseXFirstMaterialized radius = StackMedian.medianPerreaultHebertUInt8DenseXFirstMaterialized radius
-let medianPerreaultHebertUInt8DenseXBlock radius = StackMedian.medianPerreaultHebertUInt8DenseXBlock radius
 
 let binaryDilateZonohedral radius =
     StackBinaryMorphology.binaryDilateZonohedral radius

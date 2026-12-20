@@ -59,17 +59,6 @@ let private coordinatePowers size order =
 
         powers)
 
-let private basis terms width height depth x y z =
-    let xn = normalizeCoordinate width x
-    let yn = normalizeCoordinate height y
-    let zn = normalizeCoordinate depth z
-
-    terms
-    |> List.map (fun term ->
-        (xn ** float term.XPower)
-        * (yn ** float term.YPower)
-        * (zn ** float term.ZPower))
-
 let private basisValues
     (terms: BiasPolynomialTerm[])
     (xPowers: float[][])
@@ -82,11 +71,6 @@ let private basisValues
     Array.init terms.Length (fun i ->
         let term = terms[i]
         xPowers[x][term.XPower] * yPowers[y][term.YPower] * zPowers[z][term.ZPower])
-
-let private evaluate model x y z =
-    basis model.Terms model.Width model.Height model.Depth x y z
-    |> List.zip model.Coefficients
-    |> List.sumBy (fun (coefficient, value) -> coefficient * value)
 
 let private evaluateValues
     (terms: BiasPolynomialTerm[])

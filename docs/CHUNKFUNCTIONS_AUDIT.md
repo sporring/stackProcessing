@@ -2,11 +2,11 @@
 
 See the [migration backlog](CHUNKPROCESSING_REMAINING.md) for priorities across both core projects.
 
-**The public module stays, but 14 low-level entry points have been
-retired.** This is a breaking change for direct callers of those names,
+**The public module stays. The initial 14 retirements are now joined by
+two comparison-only APIs.** This is a breaking change for direct callers of those names,
 not for the StackProcessing DSL. See the [migration table](#api-review).
 The split and cleanup reduced [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs)
-from 2,346 lines at `c4b6ad3b` to 1,212 at `d2ed18f1`. Most of the
+from 2,346 lines at `c4b6ad3b` to 1,185 after the cleanup based on `021b75a9`. Most of the
 implementation moved to internal modules. The 621 lines of
 [FFTW transforms and plan caches](../src/Chunk/ChunkFunctions.fs#L90)
 remain unchanged. FFT migration is still on hold.
@@ -15,34 +15,36 @@ remain unchanged. FFT migration is still on hold.
 
 The inventory covers the original module and the five files extracted
 from it on `chunkProcessingBackend`. Sibling check: ChunkProcessing
-`81f978d` including local changes. Each entry counts module-level lets,
+`09357b2` including local changes. Each entry counts module-level lets,
 not types, source lines or number of calls.
 
 | Module | Direct production | Production helpers | Local tests/benchmarks only | No local root | Total |
 |---|---:|---:|---:|---:|---:|
-| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 57 | 4 | 16 | 1 | 78 |
+| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 55 | 4 | 16 | 1 | 76 |
 | [ChunkLayoutOps](../src/Chunk/ChunkLayoutOps.fs) | 0 | 13 | 0 | 0 | 13 |
-| [ChunkScalarOps](../src/Chunk/ChunkScalarOps.fs) | 4 | 19 | 0 | 0 | 23 |
-| [ChunkHistogram](../src/Chunk/ChunkHistogram.fs) | 1 | 9 | 0 | 0 | 10 |
+| [ChunkScalarOps](../src/Chunk/ChunkScalarOps.fs) | 4 | 15 | 0 | 0 | 19 |
+| [ChunkHistogram](../src/Chunk/ChunkHistogram.fs) | 2 | 8 | 0 | 0 | 10 |
 | [ChunkReplay](../src/Chunk/ChunkReplay.fs) | 0 | 13 | 0 | 0 | 13 |
 | [ChunkFilters](../src/Chunk/ChunkFilters.fs) | 1 | 3 | 21 | 0 | 25 |
-| **Total** | **63** | **61** | **37** | **1** | **162** |
+| **Total** | **62** | **56** | **37** | **1** | **156** |
 
 Before the split the totals were 63, 43, 23 and 17 (146). The extra
-bindings mostly reflect forwarding functions. The 63 distinct production
-references still come from four files:
+bindings mostly reflect forwarding functions. The 62 distinct production
+references now come from five files:
 
-- [StackChunk](../src/StackProcessing.Core/StackChunk.fs#L16): 56,
-  including [forwarders](../src/StackProcessing.Core/StackChunk.fs#L2274).
+- [StackChunk](../src/StackProcessing.Core/StackChunk.fs): 54,
+  including [forwarders](../src/StackProcessing.Core/StackChunk.fs).
   Six now refer to internals directly: vector convolution with supplied
   axes, noise validation, seed selection, application, replacement levels
   and binned accumulation.
 - [StackFFT](../src/StackProcessing.Core/StackFFT.fs#L260): five transforms
   and shifts, plus three plan cache classes excluded from the count.
-- [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs#L485): one,
+- [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs#L97): one,
   `finiteDiffKernel1D`.
-- [StackIO](../src/StackProcessing.Core/StackIO.fs#L646): one,
+- [StackIO](../src/StackProcessing.Core/StackIO.fs): one,
   `castUInt8SpanToFloat32`, used for reader widening.
+- [KernelBackend](../src/StackProcessing.Core/KernelBackend.fs#L147): one,
+  `ChunkHistogram.addCountsInto` for direct native count merges.
 
 **13 direct names also occur in ChunkProcessing.** Its reference script
 and `benchmarks/StackBench.fs` use `thresholdToUInt8Chunk`. Its
@@ -62,7 +64,7 @@ historical comparisons use a separate pre-migration build, e.g.
 - **ChunkLayoutOps** owns shape checks, copy, pad, crop, squeeze,
   concatenate and permute. Inputs are borrowed. Raw results are independent
   unlocated rentals; the stages decide which metadata to propagate.
-- **ChunkScalarOps** owns same-type thresholding, conversion and noise
+- **ChunkScalarOps** owns conversion and noise
   dispatch. This includes the host Int64/UInt64 paths. Same-type casts
   copy; all 56 distinct bound casts use Rust.
 - **ChunkHistogram** owns the shared sparse dictionary counter, direct
@@ -71,7 +73,7 @@ historical comparisons use a separate pre-migration build, e.g.
   ranks. Bound types bypass the host sparse conversion branches, which
   have been removed. The host still supports unbound numeric paths.
 - **ChunkFilters** owns direct kernel adapters, vector component validation,
-  assembly and failure cleanup. [StackChunk](../src/StackProcessing.Core/StackChunk.fs#L1067)
+  assembly and failure cleanup. [StackChunk](../src/StackProcessing.Core/StackChunk.fs)
   still supplies region-aware axis callbacks and schedules the windows.
 - [NativeKernels](../src/Chunk/NativeKernels.fs) remains the common
   binding adapter and is outside the inventory above. No new Rust
@@ -84,14 +86,10 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
 
 ## Remaining numerical work
 
-- **Thresholds have different output contracts.** The [DSL threshold](../src/StackProcessing.Core/StackChunk.fs#L1876)
-  uses Rust and returns a UInt8 mask. The [in-type implementation](../src/Chunk/ChunkScalarOps.fs#L139)
-  returns 0 or 1 in the input type for six types. It serves
-  `StackChunk.thresholdNative` and `thresholdNativeParallelCollect`,
-  [tests](../tests/StackProcessing.Tests/ChunkTests.fs#L858) and
-  [benchmarks](../benchmarks/StackProcessing.Benchmarks/Program.fs#L1352).
-  Decide whether to retain those APIs before requesting a same-type Rust
-  destination. A byte mask followed by a cast would add a temporary owner.
+- **Clamp:** the remaining unary SIMD callback serves reversed or
+  non-finite Float32 bounds and benchmark comparisons. See the
+  [upstream request](CHUNKPROCESSING_REQUIREMENTS.md#extended-float32-clamp-requested).
+  Once integrated, move the unary benchmark baseline alongside the binary one.
 - **Direct and streaming merges differ.** [Streaming statistics](../src/StackProcessing.Core/KernelBackend.fs#L142)
   use Rust partial moments and ordered merges. Direct `addStats` reconstructs
   M2 from sample variance in F#; generic statistics also use it.
@@ -99,7 +97,7 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
   and direct `addDenseInto` and `addLeftEdgesInto` now share
   [checked Rust merges](../src/Chunk/ChunkHistogram.fs#L11).
   Nonempty aliasing and overflow fail without mutating the destination.
-- **Replay is not a second general-purpose backend.** The [dense reducer](../src/StackProcessing.Core/StackChunk.fs#L2573)
+- **Replay is not a second general-purpose backend.** The [dense reducer](../src/StackProcessing.Core/StackChunk.fs)
   returns a map, so its replay uses exact keys. Tagged left edges use
   bins, including zero counts. Only explicit dense 16-bit spans below
   8,192 samples use [shortDense16](../src/Chunk/ChunkReplay.fs#L13),
@@ -110,18 +108,20 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
   Float32 conversion, saturation, sparse and binned replay, and the
   unseeded samplers until their contracts are replaced or explicitly
   retired. Test around 2^53 and both integer limits. Seeded noise uses
-  only the eight bound types. The [stage](../src/StackProcessing.Core/StackChunk.fs#L2223)
+  only the eight bound types. The [stage](../src/StackProcessing.Core/StackChunk.fs)
   owns per-enumeration state and advances by active samples, not chunk ID.
 
 ## API review
 
-The 14 retired names below belong to `ChunkCore.ChunkFunctions`.
+The 16 retired names below belong to `ChunkCore.ChunkFunctions`.
 Rebuild any external clients that used them. The only binding without
 a local root is now `thresholdToUInt8Chunk`, retained for ChunkProcessing's
 reference fixture and benchmark.
 
 | Retired names | Migration |
 |---|---|
+| `thresholdNativeChunk` | Use `thresholdToUInt8Chunk` for a byte mask. This is not a same-type replacement. The historical in-type algorithm remains in [ReferenceThreshold](../benchmarks/ReferenceKernels/ReferenceThreshold.fs). |
+| `map2Float32Vector` | For arbitrary pair callbacks use `map2Chunk`; the SIMD comparison lives in [ReferencePointwise](../benchmarks/ReferenceKernels/ReferencePointwise.fs). |
 | `ResampleInterpolation.toNative` | Pass the interpolation case to the resampler. The old integer adapter is no longer needed. |
 | `finiteDiffKernel`, `getMinMax`, `castChunkToUInt8` | Use `finiteDiffKernel1D`, `minMax`, `castChunk<_, uint8>` respectively. |
 | `addNormalNoiseChunk`, `addPoissonNoiseChunk`, `addSaltAndPepperNoiseChunk` | Use the [noise stages](../src/StackProcessing/StackProcessing.fs#L824) or their seeded variants. Run one stage over the stream so sample offsets advance across slices. |
@@ -142,6 +142,9 @@ distance, four stencils and two cast conveniences. Preserve the
 [axis benchmark](../benchmarks/StackProcessing.Benchmarks/Program.fs#L7102).
 
 ## Verification
+
+See the [current cleanup verification](STACKPROCESSING_CORE_AUDIT.md#production-cleanup-audit).
+The following results refer to the earlier split and initial 14 retirements:
 
 - Release solution and standalone StackProcessing.Benchmarks builds:
   zero warnings or errors. All 296 tests across seven projects passed,
@@ -167,6 +170,11 @@ distance, four stencils and two cast conveniences. Preserve the
   recheck before drawing performance conclusions.
 
 ## Counting method
+
+This update reconciles the previous symbol inventory with the six
+deleted bindings (two direct names and four scalar helpers) and the
+new direct count merge. Rechecked source declarations, aliases, callers
+and the nested parser. The original symbol-analysis procedure was:
 
 Type-check the files in [Chunk.Core project order](../src/Chunk/Chunk.Core.fsproj)
 with the matching wrapper and SDK F# Compiler Service. Count module-level

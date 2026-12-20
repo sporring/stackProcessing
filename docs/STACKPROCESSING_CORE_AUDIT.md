@@ -1,8 +1,38 @@
 # StackProcessing.Core audit
 
-**Status:** The first host-side fixes are now implemented. The findings
-below describe the original snapshot, including its line numbers and
-measurements. They are retained as regression cases.
+## Production cleanup audit
+
+Rechecked the working tree after StackProcessing `021b75a9` against
+ChunkProcessing `09357b2` including local changes. The 20 compiled Core
+files fell from 19,328 to 15,711 lines. Across Core and Chunk.Core the
+net reduction was 3,785 lines. This measures production source, not a
+runtime speedup.
+
+- [Reference kernels](../benchmarks/ReferenceKernels/) are linked into the
+  benchmark executable; tests link the three files they use. Neither
+  production project compiles them. Direct users of the removed low-level
+  names must migrate; the public StackProcessing DSL has not changed.
+- The production scan for F#/C# `Vector<T>`, `Vector.*`, fixed-width
+  vectors and hardware intrinsics found only the Float32 exceptional clamp
+  and its unary mapper. Ordered finite bounds already use Rust. See the
+  [extended clamp request](CHUNKPROCESSING_REQUIREMENTS.md#extended-float32-clamp-requested).
+  This scan does not detect automatic compiler vectorization.
+- Removed unused private helpers for vector unpacking, cost and storage
+  handling, binary labels, bias evaluation and serial registration. A
+  single-occurrence scan of private lets still flags six TIFF helpers
+  and one FFT cost helper. Those subsystems were left alone. This is
+  a candidate list, not proof of dead code.
+- Release builds of StackProcessing.Tests and StackProcessing.Benchmarks
+  passed with zero warnings and errors. The sequenced Expecto runner
+  passed 167/167 tests, none ignored. Only the module qualifiers of 26
+  test call sites changed; names and assertions are preserved. Checked
+  production source and built DLL strings for the retired names. No
+  cross-platform run or new timing comparison was performed.
+
+## Original baseline
+
+The following host findings and measurements are historical regression
+cases. The delegation tables below have been updated for this cleanup.
 
 Scope: StackProcessing `fae4b768` on `chunkProcessingBackend`, ChunkProcessing
 `81f978d` including local changes. Reviewed all 20 F# files compiled by
@@ -101,7 +131,7 @@ Prefer streaming each pass once over increasing every overlapping window.
 
 ### 2. Serial registration retains state across runs
 
-[serialEstTransChunk](../src/StackProcessing.Core/StackSerialSections.fs#L303)
+[serialEstTransChunk](../src/StackProcessing.Core/StackSerialSections.fs)
 captures `previous` and `sliceIndex` outside enumeration. Each new slice
 releases its predecessor but the last extra reference is never released.
 Building and draining the same stage twice over three slices produced
@@ -124,7 +154,7 @@ rentals from `ChunkStats`, not GC heap size, pool bucket sizes or RSS.
 
 | Stage | Depth | Live after stop | Active bytes | Likely retained owners |
 |---|---:|---:|---:|---|
-| [Slab labeling](../src/StackProcessing.Core/StackConnectedComponents.fs#L386), window 4, workers 2 | 8 | 7 | 2,268 | Unsent UInt32 labels |
+| [Slab labeling](../src/StackProcessing.Core/StackConnectedComponents.fs), window 4, workers 2 | 8 | 7 | 2,268 | Unsent UInt32 labels |
 | [Affine](../src/StackProcessing.Core/StackAffineResampler.fs#L241), identity, same shape | 8 | 7 | 567 | Unsent outputs, inputs released |
 | [LoG](../src/StackProcessing.Core/StackPoints.fs#L609), sigma 0.5, stride 1 | 18 | 8 | 648 | Remaining window incl. padding |
 | [Mesh](../src/StackProcessing.Core/StackMesh.fs#L166), level 127.5 | 8 | 2 | 162 | Overlap and prefetched input |
@@ -146,7 +176,7 @@ worker failure, including a consumer retaining the handed-off result.
 
 ### 4. A slab parameter does not bound total memory
 
-- [connectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs#L362)
+- [connectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs)
   bounds local work but stores **all** slabs before final stitching. At
   depths 8 and 32 the first output required 8 and 32 reads respectively,
   with that many live label planes. Budget at least `4 * W * H * D` bytes
@@ -180,36 +210,42 @@ geometry metadata, scratch budgets and parallelism on the host in all cases.
 | Module | Assessment and action |
 |---|---|
 | [StackBinaryMorphology](../src/StackProcessing.Core/StackBinaryMorphology.fs) | **Integrated:** Rust plans and applies each line; the host supplies real planes, schedules workers and releases chunks. [Measurements](CHUNKPROCESSING_RESULTS.md#binary-line-pipelines). |
-| [StackIO](../src/StackProcessing.Core/StackIO.fs#L809) | **Integrated:** RGB TIFF reads and vector writes use `SplitRgbInto` and `JoinRgbInto`. Packed passthrough, codecs, Zarr, HDF, sampling and spectral layout stay here. |
-| [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs#L420) | DSL fixed, axis, Gaussian, box, finite difference and directional Sobel arithmetic already use Rust. Keep planning, kernel orientation and composition. The separate [managed fixed path](../src/StackProcessing.Core/StackConvolve.fs#L304) handles four types. Its serial and parallel names are test/benchmark dependencies, not an automatic fallback. |
-| [StackMedian](../src/StackProcessing.Core/StackMedian.fs#L2202) | All four [DSL medians](../src/StackProcessing/StackProcessing.fs#L816) use Rust. The 17 non-native public stage definitions (PH variants, nth-element, quickselect and sort) have corresponding [StackChunk aliases](../src/StackProcessing.Core/StackChunk.fs#L2815). All 17 appear in [compiled tests](../tests/StackProcessing.Tests/ChunkTests.fs#L1786), nine in the [benchmark driver](../benchmarks/StackProcessing.Benchmarks/Program.fs#L1506). Move reference code only after checking external users; keep independent singleton and total-order tests. |
+| [StackIO](../src/StackProcessing.Core/StackIO.fs) | **Integrated:** RGB TIFF reads and vector writes use `SplitRgbInto` and `JoinRgbInto`. Packed passthrough, codecs, Zarr, HDF, sampling and spectral layout stay here. |
+| [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs) | Fixed, axis, Gaussian, box, finite difference and directional Sobel arithmetic use Rust. Validate odd, positive dimensions and flatten XYZ weights once; no managed tap plan is built. Serial and parallel F# comparisons are in [ReferenceConvolve](../benchmarks/ReferenceKernels/ReferenceConvolve.fs). |
+| [StackMedian](../src/StackProcessing.Core/StackMedian.fs) | All four DSL medians use Rust on borrowed planes. The 17 PH, nth-element, quickselect and sort stages now live in [ReferenceMedian](../benchmarks/ReferenceKernels/ReferenceMedian.fs). Keep the independent total-order and singleton tests. |
 | [KernelBackend](../src/StackProcessing.Core/KernelBackend.fs#L19) | Keep dispatch checks, errors, counter snapshots and typed adapters. Share direct kernels with [NativeKernels](../src/Chunk/NativeKernels.fs). Require a native call delta in isolated tests of new routes. No second backend selector. |
 
-The large managed median module is primarily a **maintenance** opportunity.
-Moving it out of the production assembly would not speed up the public median
-stage. No production call to the non-native median or fixed-convolution stages
-was found outside their definitions and forwarding wrappers in the inspected
-F# sources. This is not proof of no external callers.
+Int16 median **exists** in Rust and .NET for resident volumes:
+`Volumes.g.cs` has `MedianInto(... ReadOnlySpan<short> ...)`. The separate
+`Median.cs` plane API accepts byte, ushort, int and float only. An Int16
+streaming stage would need a matching `MedianPlaneInto` overload and ABI,
+not an assembled volume. There is no existing Int16 DSL stage to replace.
+
+The old same-type and scalar threshold stages live in
+[ReferenceThreshold](../benchmarks/ReferenceKernels/ReferenceThreshold.fs);
+production threshold returns a Rust-computed byte mask. The two-input SIMD
+callback is [benchmark-only](../benchmarks/ReferenceKernels/ReferencePointwise.fs).
+Do not use reference timings as measurements of production dispatch.
 
 ### StackChunk: trace the overload, not the name
 
 [StackChunk](../src/StackProcessing.Core/StackChunk.fs) mixes stage adapters,
 host arithmetic and direct aliases. In addition to the [integrated operations](CHUNKPROCESSING.md#what-is-wired-up):
 
-- [Pointwise operations](../src/StackProcessing.Core/StackChunk.fs#L1595):
+- [Pointwise operations](../src/StackProcessing.Core/StackChunk.fs):
   scalar/pair arithmetic and pair min/max dispatch for Float32; comparisons
   for UInt8, UInt16 and Float32. Other generic cases still map in F#.
   `MinimumInto` and `MaximumInto` in `Volumes.g.cs` are spatial filters,
   not pairwise replacements. Integer division, overflow, signed minima and
   NaN policy must be explicit before widening the pointwise bindings.
-- [Range, shift and clamp](../src/StackProcessing.Core/StackChunk.fs#L2149):
+- [Range, shift and clamp](../src/StackProcessing.Core/StackChunk.fs):
   non-Float32 inputs go through Float32; shift and clamp cast back. A
   fused typed call could remove temporary planes. Specify whether the
   Float32 narrowing is intentional, especially around 2^24. Scalar stretch
   is fused already. [Vector stretch](../src/Chunk/Chunk.fs#L711) extrapolates
   and can use Float64; scalar Rust stretch clamps and works in Float32.
   Do not redirect one to the other without a numerical decision.
-- [Tensor and PCA](../src/StackProcessing.Core/StackChunk.fs#L1463):
+- [Tensor and PCA](../src/StackProcessing.Core/StackChunk.fs):
   gradient, axis passes, three-component Float32 magnitude, covariance and
   basis projection and the [six products](CHUNKPROCESSING.md#structure-tensor)
   are delegated. The per-voxel eigensystem remains managed. The DSL `pcaFloat32` aliases covariance, not the generic
@@ -217,18 +253,18 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
   `tensor.rs` has `TensorPlan`, `Pca` and `eigen3`; request batched spans,
   not a call per voxel. Compare eigenvectors up to sign and degenerate
   subspaces by projector.
-- [Vector geometry](../src/StackProcessing.Core/StackChunk.fs#L729):
+- [Vector geometry](../src/StackProcessing.Core/StackChunk.fs):
   `components.rs` dot/cross/angle use three Float32 planes and a **constant**
   reference. Pairwise dot and cross take two fields here, and some routes
   are Float64 or variable-width. Only consider compatible specializations.
-- [Histogram estimation](../src/StackProcessing.Core/StackChunk.fs#L2459):
+- [Histogram estimation](../src/StackProcessing.Core/StackChunk.fs):
   keep random reads, alternating sample parity, holdout and stopping logic
   here. Ordinary dense accumulation does not split a strided sample stream.
   Sparse maps, quantiles and generic callbacks need no blanket migration.
-  [objectVolume](../src/StackProcessing.Core/StackChunk.fs#L2343) validates
+  [objectVolume](../src/StackProcessing.Core/StackChunk.fs) validates
   0/1 bytes as it counts. A plain nonzero count would change error behavior.
 - Keep source generation, axis/layout metadata, crop bounds and adaptors
-  here. Profile [polygon filling](../src/StackProcessing.Core/StackChunk.fs#L118)
+  here. Profile [polygon filling](../src/StackProcessing.Core/StackChunk.fs)
   separately. Coordinate fields could be filled directly into borrowed
   destinations if materialization is necessary.
 
@@ -237,11 +273,11 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
 | Module | Host work and binding assessment |
 |---|---|
 | [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L348) | **Proposed:** streamed responses and strict local peaks. Harris/Forstner materialize Float32 XYZ arrays; seven separable blurs each allocate three arrays, plus input, six products and response: 29 full-window arrays allocated per full window, **not** 29 simultaneously live. LoG and DoG use Double; DoG retains scales. Track managed allocations separately. The current Gaussian clamps locally, unlike a zero-exterior axis pass. Hessian Blob uses a determinant; Tube/Sheet use eigenvalues. |
-| [StackConnectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs#L129) | **Rust only:** `objects::connected_components_into` requires the full six-connected domain and contiguous labels. Use [local labels, face pairs and relabeling](CHUNKPROCESSING_REQUIREMENTS.md#later-requests-not-drop-in-replacements) instead. Keep global identity, deterministic compaction and spill policy here. |
+| [StackConnectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs) | **Rust only:** `objects::connected_components_into` requires the full six-connected domain and contiguous labels. Use [local labels, face pairs and relabeling](CHUNKPROCESSING_REQUIREMENTS.md#later-requests-not-drop-in-replacements) instead. Keep global identity, deterministic compaction and spill policy here. |
 | [StackObjects](../src/StackProcessing.Core/StackObjects.fs#L264) | **Proposed:** local labels/runs on borrowed planes. The separate 6/26 frontier copies each plane, compares active/local pairs and keeps positions for unfinished objects. Edits also [copy original bytes](../src/StackProcessing.Core/StackObjects.fs#L504) but prune uneditable positions. A long component can still grow with depth in the object stream. Keep completion order, boundary protection, disk ordering and empty slices. Consider a counts-only route for size statistics. |
 | [StackMesh](../src/StackProcessing.Core/StackMesh.fs#L113) | **Proposed:** use two borrowed planes and bounded triangle batches or an area-only reducer. Currently both planes are copied and each cube is split into six tetrahedra with per-cell arrays. Preserve topology, winding, origins, boundary caps and anisotropic units. Test unindexed origins as well as indexed planes. Keep OBJ/STL output on the host. |
-| [StackBias](../src/StackProcessing.Core/StackBias.fs#L257) | **Proposed:** accumulate masked/unmasked normal equations into caller state and correct into a provided slice. [basisValues](../src/StackProcessing.Core/StackBias.fs#L73) allocates per observed pixel. Keep sampled Z, term order, ordered merges, model lifetime and two sweeps here. Distinguish serial 2D and global 3D fitting. |
-| [StackSerialSections](../src/StackProcessing.Core/StackSerialSections.fs#L252) | **Rust only:** `registration::slice_shift` is a Float32 SSD candidate after fixing state. Test step rounding, sign, ties and overlap. Applying the manifest uses inverse nearest sampling with an origin and background; not automatically Euler or linear resize. Review private polynomial/solver helpers separately from active [StackBias](../src/StackProcessing.Core/StackBias.fs#L483). |
+| [StackBias](../src/StackProcessing.Core/StackBias.fs) | **Proposed:** accumulate masked/unmasked normal equations into caller state and correct into a provided slice. [basisValues](../src/StackProcessing.Core/StackBias.fs) allocates per observed pixel. Keep sampled Z, term order, ordered merges, model lifetime and two sweeps here. Distinguish serial 2D and global 3D fitting. |
+| [StackSerialSections](../src/StackProcessing.Core/StackSerialSections.fs) | **Rust only:** `registration::slice_shift` is a Float32 SSD candidate after fixing state. Test step rounding, sign, ties and overlap. Applying the manifest uses inverse nearest sampling with an origin and background; not automatically Euler or linear resize. The duplicate private polynomial solver was unused and is gone. Active fitting remains in StackBias. |
 | [StackRegistration](../src/StackProcessing.Core/StackRegistration.fs#L145) and [StackRansac](../src/StackProcessing.Core/StackRansac.fs#L61) | **Rust only:** `registration.rs` has distances, matching, registration and RANSAC. Verify equal-size Hungarian vs unequal greedy matching, fit direction, ties and degeneracy before binding. Budget pairwise workspace. Keep seed/draw order, generic fit callbacks, iteration policy and manifests here. |
 | [StackAffineResampler](../src/StackProcessing.Core/StackAffineResampler.fs#L58) | **Rust only:** `geometry::affine_into` is Float32 with explicit output coordinates. A specialized trilinear plane binding could use independent source planes. Preserve the existing generic interpolation callback, physical-to-index mapping and full-footprint background policy. |
 | [StackFFT](../src/StackProcessing.Core/StackFFT.fs#L57) | **On hold:** keep FFTW, plans and Zarr scheduling. Rust `spectra.rs` has separate complex assembly, component and conjugation kernels, not current .NET routes. These could be considered independently of transforms. |
@@ -259,7 +295,7 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
   [StackCharts](../src/StackProcessing.Core/StackCharts.fs): metadata,
   transform bookkeeping, serialization and presentation. No kernel request.
 
-## Verification and next action
+## Historical verification and next action
 
 Probes used .NET SDK 10.0.203 and F# Interactive loading the current F#
 sources directly, not existing application binaries. As in the

@@ -266,8 +266,9 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   with NaN comparisons false. Return exactly 0 or 1. Preserve metadata, read only active bytes, rent one
   output and make one call per chunk regardless of depth. No halo or copy.
 - `thresholdZarrChunksUInt8` uses that byte kernel on the located chunk.
-  Keep the index, layout and original host release path. Do not change
-  same-type threshold helpers or range semantics.
+  Keep the index, layout and original host release path. Range semantics
+  are unchanged. Same-type thresholds are now test/benchmark references
+  only; see the [production cleanup audit](STACKPROCESSING_CORE_AUDIT.md#production-cleanup-audit).
 - Dense minimum and maximum are reflected spatial filters, not pairwise
   comparisons. Dense median and endpoint resize do not accept independently
   held planes. Dense Gaussian uses reflected ZYX passes, not zero-padded XYZ.

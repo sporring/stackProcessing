@@ -65,68 +65,14 @@ let private friendlyScalarTypeName (t: Type) =
 let private imageIoCost<'T> kind evaluation calibrationKey bytes ops : StageTimeCostModel =
     StackProcessingCost.imageIoCost<'T> kind evaluation calibrationKey bytes ops
 
-let private fixedImageOperatorTimeCost<'T> operator evaluation voxels fallback =
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context _ =
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            operator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
 let private suffixCostLabel (suffix: string) =
     if String.IsNullOrWhiteSpace suffix then
         "unknown"
     else
         suffix.Trim().TrimStart('.').ToLowerInvariant()
 
-let private imageStackOperatorName operator suffix =
-    $"{operator}.{suffixCostLabel suffix}"
-
-let private fixedImageStackOperatorTimeCost<'T> operator evaluation suffix voxels fallback =
-    let stackOperator = imageStackOperatorName operator suffix
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context _ =
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            stackOperator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
-let private imageStackOperatorTimeCost<'T> operator evaluation suffix fallback =
-    let stackOperator = imageStackOperatorName operator suffix
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context input =
-        let voxels = inputValue input
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            stackOperator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
 let private withCostModel costModel stage =
     StackProcessingCost.withCostModel costModel stage
-
-let private cleanStage name cleanup =
-    { identityStage name with Cleaning = [ cleanup ] }
 
 let private isTiffStackSuffix (suffix: string) =
     let trimmed = suffix.Trim()
@@ -1013,10 +959,6 @@ let private zarrScalarElementBytes<'T> () =
         zarrDataType<'T> () |> ignore
         failwith "unreachable"
 
-let private isSupportedZarrDataType (dataType: string) =
-    [ "uint8"; "uint16"; "float32"; "float64"; "complex64"; "complex128" ]
-    |> List.exists (fun supported -> String.Equals(dataType, supported, StringComparison.OrdinalIgnoreCase))
-
 let private nullableParallelChunks maxParallelChunks =
     if maxParallelChunks > 0 then
         Nullable<int>(maxParallelChunks)
@@ -1084,40 +1026,6 @@ let private zarrThickChunkAs<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     let chunk = Chunk.create<'T> (uint64 width, uint64 height, uint64 depth)
     Buffer.BlockCopy(bytes, 0, chunk.Bytes, 0, expectedBytes)
     chunk
-
-let private hdfDataType<'T> () =
-    let t = typeof<'T>
-
-    if t = typeof<uint8>
-       || t = typeof<int8>
-       || t = typeof<uint16>
-       || t = typeof<int16>
-       || t = typeof<uint32>
-       || t = typeof<int32>
-       || t = typeof<float32>
-       || t = typeof<float> then
-        t.Name
-    else
-        failwith $"HDF5/NeXus image IO supports scalar numeric images, but was {t.Name}."
-
-let private hdfDataset (path: string) (datasetPath: string) =
-    let file = H5File.OpenRead(path)
-    file, file.Dataset(datasetPath)
-
-let private addHdfDatasetPath (file: H5File) (datasetPath: string) (dataset: obj) =
-    let parts = datasetPath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries)
-
-    if parts.Length = 0 then
-        invalidArg "datasetPath" "HDF5 dataset path must name a dataset."
-
-    let mutable group = file :> H5Group
-
-    for part in parts[0 .. parts.Length - 2] do
-        let next = H5Group()
-        group.Add(part, next)
-        group <- next
-
-    group.Add(parts[parts.Length - 1], dataset)
 
 let private hdfDatasetChunks (dataset: IH5Dataset) =
     try
@@ -1228,10 +1136,6 @@ let private getStackPagesForFiles (files: string[]) =
             |> Array.collect (fun fileName ->
                 let pageCount = tiffDirectoryCount fileName |> int
                 Array.init pageCount (fun pageIndex -> fileName, pageIndex))
-
-let private getStackPages inputDir suffix =
-    getStackFiles inputDir suffix
-    |> getStackPagesForFiles
 
 let getStackDepth (inputDir: string) (suffix: string) : uint =
     let files = getStackFiles inputDir suffix
@@ -2572,11 +2476,6 @@ let getZarrInfo (path: string) (multiscaleIndex: int) (datasetIndex: int) : Imag
       numberOfComponents = 1u
       chunks = chunks }
 
-let private zarrChunkDepthFromInfo (chunkInfo: ImageInfo) =
-    match chunkInfo.chunks with
-    | _x :: _y :: z :: _ -> max 1u (uint z)
-    | _ -> 1u
-
 let getNexusInfo (path: string) (datasetPath: string) (frameAxis: int) (yAxis: int) (xAxis: int) : ImageInfo =
     use file = H5File.OpenRead(path)
     let dataset = file.Dataset(datasetPath)
@@ -2599,12 +2498,6 @@ let getNexusInfo (path: string) (datasetPath: string) (frameAxis: int) (yAxis: i
       componentType = dataset.Type.ToString()
       numberOfComponents = 1u
       chunks = [ chunkAt xAxis; chunkAt yAxis; chunkAt frameAxis ] }
-
-let private nexusFrameChunkDepth (info: ImageInfo) (_frameAxis: int) =
-    info.chunks
-    |> List.tryItem 2
-    |> Option.map (fun z -> max 1u (uint z))
-    |> Option.defaultValue 1u
 
 let getChunkFilename (path: string) (suffix: string) (i: int) (j: int) (k: int) =
     Path.Combine(path, sprintf "chunk%d_%d_%d%s" i j k suffix)
@@ -3579,13 +3472,6 @@ let private cleanImageSeriesFiles outputDir suffix =
         let pattern = sprintf "image_*%s" suffix
         Directory.GetFiles(outputDir, pattern)
         |> Array.iter File.Delete
-
-let private cleanChunkFiles outputDir suffix =
-    if Directory.Exists(outputDir) then
-        let pattern = sprintf "chunk*%s" suffix
-        Directory.GetFiles(outputDir, pattern)
-        |> Array.iter File.Delete
-
 
 let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix

@@ -858,7 +858,7 @@ let chunkSuite =
         testCase "StackChunk.thresholdNative SIMD paths produce in-type binary chunks with tails" <| fun _ ->
             let uint8Pixels = Array.init 103 (fun i -> byte ((i * 37 + 11) &&& 0xFF))
             let uint8Input = chunkFromPixels 103 1 uint8Pixels
-            let uint8Output = runStageList (StackChunk.thresholdNative<uint8> 127.0) [ uint8Input ]
+            let uint8Output = runStageList (ReferenceThreshold.thresholdNative<uint8> 127.0) [ uint8Input ]
             try
                 let expected = uint8Pixels |> Array.map (fun value -> if value >= 127uy then 1uy else 0uy)
                 Expect.sequenceEqual ((Chunk.span<uint8> uint8Output[0]).ToArray()) expected "UInt8 thresholdNative should match scalar threshold semantics."
@@ -867,7 +867,7 @@ let chunkSuite =
 
             let uint16Pixels = Array.init 131 (fun i -> uint16 ((i * 7919 + 1234) &&& 0xFFFF))
             let uint16Input = chunkFromUInt16Pixels 131 1 uint16Pixels
-            let uint16Output = runStageList (StackChunk.thresholdNative<uint16> 32768.0) [ uint16Input ]
+            let uint16Output = runStageList (ReferenceThreshold.thresholdNative<uint16> 32768.0) [ uint16Input ]
             try
                 let expected = uint16Pixels |> Array.map (fun value -> if value >= 32768us then 1us else 0us)
                 Expect.sequenceEqual ((Chunk.span<uint16> uint16Output[0]).ToArray()) expected "UInt16 thresholdNative should match scalar threshold semantics."
@@ -876,7 +876,7 @@ let chunkSuite =
 
             let float32Pixels = Array.init 137 (fun i -> float32 ((i * 17) % 257) - 128.0f)
             let float32Input = chunkFromFloat32Pixels 137 1 float32Pixels
-            let float32Output = runStageList (StackChunk.thresholdNative<float32> 0.5) [ float32Input ]
+            let float32Output = runStageList (ReferenceThreshold.thresholdNative<float32> 0.5) [ float32Input ]
             try
                 let expected = float32Pixels |> Array.map (fun value -> if value >= 0.5f then 1.0f else 0.0f)
                 Expect.sequenceEqual ((Chunk.span<float32> float32Output[0]).ToArray()) expected "Float32 thresholdNative should match scalar threshold semantics."
@@ -1240,7 +1240,7 @@ let chunkSuite =
                   chunkFromPixels 1 1 [| 20uy |]
                   chunkFromPixels 1 1 [| 30uy |] ]
 
-            let outputs = runStageList (StackChunk.convolveFixedKernel<uint8> kernel) chunks
+            let outputs = runStageList (ReferenceConvolve.convolveFixedKernel<uint8> kernel) chunks
             try
                 Expect.equal outputs.Length 3 "Chunk convolution should preserve slice count for same-size zero-boundary convolution."
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<uint8> chunk)[0])
@@ -1265,8 +1265,8 @@ let chunkSuite =
                                float32 (z * 1000 + y * width + x) |]
                     |> chunkFromFloat32Pixels width height ]
 
-            let serialOutputs = runStageList (StackChunk.convolveFixedKernel<float32> kernel) (makeChunks ())
-            let parallelOutputs = runStageList (StackChunk.convolveFixedKernelParallel<float32> kernel 3) (makeChunks ())
+            let serialOutputs = runStageList (ReferenceConvolve.convolveFixedKernel<float32> kernel) (makeChunks ())
+            let parallelOutputs = runStageList (ReferenceConvolve.convolveFixedKernelParallel<float32> kernel 3) (makeChunks ())
 
             try
                 Expect.equal parallelOutputs.Length serialOutputs.Length "Parallel chunk convolution should preserve the serial output count."
@@ -1296,7 +1296,7 @@ let chunkSuite =
                                float32 (z * 100 + y * width + x) / 10.0f |]
                     |> chunkFromFloat32Pixels width height ]
 
-            let managedOutputs = runStageList (StackChunk.convolveFixedKernel<float32> kernel) (makeChunks ())
+            let managedOutputs = runStageList (ReferenceConvolve.convolveFixedKernel<float32> kernel) (makeChunks ())
             let nativeOutputs = runStageList (StackChunk.convolveFixedKernelNativeFloat32Parallel kernel 2) (makeChunks ())
 
             try
@@ -1329,7 +1329,7 @@ let chunkSuite =
                                uint8 ((z * 41 + y * 17 + x * 9 + x * y) % 256) |]
                     |> chunkFromPixels width height ]
 
-            let managedOutputs = runStageList (StackChunk.convolveFixedKernel<uint8> kernel) (makeChunks ())
+            let managedOutputs = runStageList (ReferenceConvolve.convolveFixedKernel<uint8> kernel) (makeChunks ())
             let nativeOutputs = runStageList (StackChunk.convolveFixedKernelNativeUInt8Parallel kernel 3) (makeChunks ())
 
             try
@@ -1804,14 +1804,14 @@ let chunkSuite =
             let xFirstInputs = makeChunks ()
             let xBlockInputs = makeChunks ()
             let yBandInputs = makeChunks ()
-            let denseOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8Dense radius) denseInputs
-            let rollingOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRolling radius) rollingInputs
-            let treeOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingTree radius) treeInputs
-            let blockedZOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingBlockedZ radius) blockedZInputs
-            let transposedOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius) transposedInputs
-            let xFirstOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseXFirstMaterialized radius) xFirstInputs
-            let xBlockOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseXBlock radius) xBlockInputs
-            let yBandOutputs = runStageList (StackChunk.medianPerreaultHebertUInt8DenseRollingYBands radius 3) yBandInputs
+            let denseOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8Dense radius) denseInputs
+            let rollingOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseRolling radius) rollingInputs
+            let treeOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTree radius) treeInputs
+            let blockedZOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseRollingBlockedZ radius) blockedZInputs
+            let transposedOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTransposedXBlock radius) transposedInputs
+            let xFirstOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseXFirstMaterialized radius) xFirstInputs
+            let xBlockOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseXBlock radius) xBlockInputs
+            let yBandOutputs = runStageList (ReferenceMedian.medianPerreaultHebertUInt8DenseRollingYBands radius 3) yBandInputs
 
             try
                 Expect.equal rollingOutputs.Length denseOutputs.Length "Rolling PH median should preserve the dense PH output count."
@@ -1910,20 +1910,20 @@ let chunkSuite =
             let uint16Inputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let int16Inputs = int16Slices |> Array.map (chunkFromInt16Pixels width height) |> Array.toList
             let float32Inputs = float32Slices |> Array.map (chunkFromFloat32Pixels width height) |> Array.toList
-            let uint8QuickOutputs = runStageList (StackChunk.medianQuickselectUInt8 radius) uint8QuickInputs
-            let uint16Outputs = runStageList (StackChunk.medianNthElementUInt16 radius) uint16Inputs
-            let int16Outputs = runStageList (StackChunk.medianNthElementInt16 radius) int16Inputs
-            let float32Outputs = runStageList (StackChunk.medianNthElementFloat32 radius) float32Inputs
+            let uint8QuickOutputs = runStageList (ReferenceMedian.medianQuickselectUInt8 radius) uint8QuickInputs
+            let uint16Outputs = runStageList (ReferenceMedian.medianNthElementUInt16 radius) uint16Inputs
+            let int16Outputs = runStageList (ReferenceMedian.medianNthElementInt16 radius) int16Inputs
+            let float32Outputs = runStageList (ReferenceMedian.medianNthElementFloat32 radius) float32Inputs
             let uint16QuickInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16QuickParallelInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16SortInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let uint16SortParallelInputs = uint16Slices |> Array.map (chunkFromUInt16Pixels width height) |> Array.toList
             let int16QuickInputs = int16Slices |> Array.map (chunkFromInt16Pixels width height) |> Array.toList
-            let uint16QuickOutputs = runStageList (StackChunk.medianQuickselectUInt16 radius) uint16QuickInputs
-            let uint16QuickParallelOutputs = runStageList (StackChunk.medianQuickselectUInt16ParallelCollect radius 3) uint16QuickParallelInputs
-            let uint16SortOutputs = runStageList (StackChunk.medianSortUInt16 radius) uint16SortInputs
-            let uint16SortParallelOutputs = runStageList (StackChunk.medianSortUInt16ParallelCollect radius 3) uint16SortParallelInputs
-            let int16QuickOutputs = runStageList (StackChunk.medianQuickselectInt16 radius) int16QuickInputs
+            let uint16QuickOutputs = runStageList (ReferenceMedian.medianQuickselectUInt16 radius) uint16QuickInputs
+            let uint16QuickParallelOutputs = runStageList (ReferenceMedian.medianQuickselectUInt16ParallelCollect radius 3) uint16QuickParallelInputs
+            let uint16SortOutputs = runStageList (ReferenceMedian.medianSortUInt16 radius) uint16SortInputs
+            let uint16SortParallelOutputs = runStageList (ReferenceMedian.medianSortUInt16ParallelCollect radius 3) uint16SortParallelInputs
+            let int16QuickOutputs = runStageList (ReferenceMedian.medianQuickselectInt16 radius) int16QuickInputs
 
             try
                 let expectedUInt8 = reference 0uy uint8Slices
@@ -2071,7 +2071,7 @@ let chunkSuite =
                   chunkFromInt32Pixels 1 1 [| 20 |]
                   chunkFromInt32Pixels 1 1 [| -30 |] ]
 
-            let outputs = runStageList (StackChunk.convolveFixedKernel<int32> kernel) chunks
+            let outputs = runStageList (ReferenceConvolve.convolveFixedKernel<int32> kernel) chunks
             try
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<int32> chunk)[0])
                 Expect.sequenceEqual values [ 40; -60; -40 ] "Int32 chunk convolution should preserve signed output values."

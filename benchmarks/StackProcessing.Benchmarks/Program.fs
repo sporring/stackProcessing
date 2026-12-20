@@ -1349,7 +1349,7 @@ let private runChunkThresholdTyped<'T when 'T: equality and 'T: (new: unit -> 'T
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> StackChunk.thresholdNative<'T> thresholdValue
+    >=> ReferenceThreshold.thresholdNative<'T> thresholdValue
     >=> StackChunk.castToUInt8<'T>
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1360,7 +1360,7 @@ let private runChunkThresholdParallelCollectTyped<'T when 'T: equality and 'T: (
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> StackChunk.thresholdNativeParallelCollect<'T> thresholdValue workers
+    >=> ReferenceThreshold.thresholdNativeParallelCollect<'T> thresholdValue workers
     >=> StackChunk.castToUInt8<'T>
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1393,7 +1393,7 @@ let private runChunkBinaryDilate input output radius thresholdValue workers avai
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.thresholdBinary thresholdByte
+    >=> ReferenceThreshold.thresholdBinary thresholdByte
     >=> dilation
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1429,7 +1429,7 @@ let private runChunkConnectedComponents input output thresholdValue windowSize w
     let labeled =
         src
         |> read<uint8> input ".tiff"
-        >=> StackChunk.thresholdBinary thresholdByte
+        >=> ReferenceThreshold.thresholdBinary thresholdByte
         >=> labelStage
 
     match output with
@@ -1482,9 +1482,9 @@ let private runChunkConvolveTyped<'T when 'T: equality and 'T: (new: unit -> 'T)
     else
         let convolution =
             if workers = 1 then
-                StackChunk.convolveFixedKernel<float32> kernel
+                ReferenceConvolve.convolveFixedKernel<float32> kernel
             else
-                StackChunk.convolveFixedKernelParallel<float32> kernel workers
+                ReferenceConvolve.convolveFixedKernelParallel<float32> kernel workers
 
         src
         |> read<'T> input ".tiff"
@@ -1503,7 +1503,7 @@ let private runChunkMedianPhUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseRolling (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRolling (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1518,7 +1518,7 @@ let private runChunkMedianPhYBandsUInt8 input output radius workers availableMem
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1531,7 +1531,7 @@ let private runChunkMedianPhXFirstUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1544,7 +1544,7 @@ let private runChunkMedianPhXBlockUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseXBlock (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1557,7 +1557,7 @@ let private runChunkMedianPhXTransposeUInt8 input output radius availableMemory 
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1570,7 +1570,7 @@ let private runChunkMedianPhTreeUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingTree (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTree (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1583,7 +1583,7 @@ let private runChunkMedianPhBlockedZUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1598,7 +1598,7 @@ let private runChunkMedianQuickselectUInt16 input output radius workers availabl
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> StackChunk.medianQuickselectUInt16ParallelCollect (int radius) workers
+    >=> ReferenceMedian.medianQuickselectUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1613,7 +1613,7 @@ let private runChunkMedianSortUInt16 input output radius workers availableMemory
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> StackChunk.medianSortUInt16ParallelCollect (int radius) workers
+    >=> ReferenceMedian.medianSortUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -7007,16 +7007,16 @@ let private runChunkPixelwiseFloat32 opts =
                         a
                     |> replaceOutput
             | "scalar-pair-add" -> fun () -> scalarMap2Float32 "scalarPairAddFloat32" (fun x y -> x + y) a b |> replaceOutput
-            | "vector-pair-add" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorPairAddFloat32" (fun x y -> x + y) (fun x y -> x + y) a b |> replaceOutput
+            | "vector-pair-add" -> fun () -> ReferencePointwise.map2Float32Vector "vectorPairAddFloat32" (fun x y -> x + y) (fun x y -> x + y) a b |> replaceOutput
             | "scalar-pair-mul" -> fun () -> scalarMap2Float32 "scalarPairMulFloat32" (fun x y -> x * y) a b |> replaceOutput
-            | "vector-pair-mul" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorPairMulFloat32" (fun x y -> x * y) (fun x y -> x * y) a b |> replaceOutput
+            | "vector-pair-mul" -> fun () -> ReferencePointwise.map2Float32Vector "vectorPairMulFloat32" (fun x y -> x * y) (fun x y -> x * y) a b |> replaceOutput
             | "scalar-absdiff" -> fun () -> scalarMap2Float32 "scalarAbsDiffFloat32" (fun x y -> abs (x - y)) a b |> replaceOutput
-            | "vector-absdiff" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorAbsDiffFloat32" (fun x y -> abs (x - y)) (fun x y -> Vector.Abs(x - y)) a b |> replaceOutput
+            | "vector-absdiff" -> fun () -> ReferencePointwise.map2Float32Vector "vectorAbsDiffFloat32" (fun x y -> abs (x - y)) (fun x y -> Vector.Abs(x - y)) a b |> replaceOutput
             | "scalar-blend" -> fun () -> scalarMap2Float32 "scalarBlendFloat32" (fun x y -> if x >= 128.0f then x else y) a b |> replaceOutput
             | "vector-blend" ->
                 let threshold = Vector<float32>(128.0f)
                 fun () ->
-                    ChunkCore.ChunkFunctions.map2Float32Vector
+                    ReferencePointwise.map2Float32Vector
                         "vectorBlendFloat32"
                         (fun x y -> if x >= 128.0f then x else y)
                         (fun x y -> Vector.ConditionalSelect(Vector.GreaterThanOrEqual(x, threshold), x, y))

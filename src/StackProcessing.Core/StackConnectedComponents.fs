@@ -14,7 +14,6 @@ type private ConnectedComponentChunkWindow =
       ObjectCount: uint32 }
 
 let private binaryBackground = 0uy
-let private binaryForeground = 1uy
 
 let private validateConnectedComponentsSlice width height (chunk: Chunk<uint8>) =
     let chunkWidth, chunkHeight, chunkDepth = chunk.Size

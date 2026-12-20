@@ -729,30 +729,6 @@ module ChunkFunctions =
             decRef output
             reraise()
 
-    let map2Float32Vector name (scalarOp: float32 -> float32 -> float32) (vectorOp: Vector<float32> -> Vector<float32> -> Vector<float32>) (a: Chunk<float32>) (b: Chunk<float32>) =
-        if a.Size <> b.Size then
-            invalidArg "b" $"ChunkFunctions.{name} expects chunks with identical sizes, got {a.Size} and {b.Size}."
-        let output = create<float32> a.Size
-        try
-            let aSpan = span<float32> a
-            let bSpan = span<float32> b
-            let outputSpan = span<float32> output
-            let width = Vector<float32>.Count
-            let vectorEnd = aSpan.Length - (aSpan.Length % width)
-            let mutable i = 0
-            while i < vectorEnd do
-                let result = vectorOp (Vector<float32>(aSpan.Slice(i, width))) (Vector<float32>(bSpan.Slice(i, width)))
-                result.CopyTo(outputSpan.Slice(i, width))
-                i <- i + width
-            while i < aSpan.Length do
-                outputSpan[i] <- scalarOp aSpan[i] bSpan[i]
-                i <- i + 1
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
-
     let validateSameSize name (a: Chunk<'T>) (b: Chunk<'U>) =
         if a.Size <> b.Size then
             invalidArg "b" $"ChunkFunctions.{name} expects chunks with identical sizes, got {a.Size} and {b.Size}."
@@ -896,9 +872,6 @@ module ChunkFunctions =
 
         if not inputPixels.IsEmpty then
             NativeKernels.widenBytes inputPixels (outputPixels.Slice(0,inputPixels.Length))
-
-    let thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
-        ChunkScalarOps.thresholdNativeChunk<'T> threshold chunk
 
     let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
         NativeKernels.threshold<'T> threshold chunk

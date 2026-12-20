@@ -29,6 +29,44 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
+## Extended Float32 clamp (requested)
+
+Please provide one synchronous Rust span operation and a .NET entry point:
+
+```csharp
+Native.ClampExtendedInto(ReadOnlySpan<float> src, float lo, float hi, Span<float> dst)
+```
+
+Keep the existing `ClampInto` contract intact. Its opcode 5 selects
+`ClampIeee`, which rejects reversed or non-finite bounds. These are the
+only cases still running a built-in SIMD operation in StackProcessing:
+[clampFloat32](../src/StackProcessing.Core/StackChunk.fs) uses
+[mapFloat32Vector](../src/Chunk/ChunkFunctions.fs). This is a request for
+**clamp semantics**, not a generic vector callback or a second backend.
+
+Proposed numerical contract, to confirm before switching the host:
+
+- For finite ordered bounds match `ClampInto` exactly, including equal
+  bounds and both orders of signed zero. Apply the lower bound first and
+  the upper bound last. Permit infinities (including one-sided limits).
+- For reversed bounds return the upper bound for non-NaN inputs. Propagate
+  NaN if the input or either bound is NaN. Require identical non-NaN bits
+  and NaN classification for scalar tails, vector lanes and split inputs.
+  Historical F# scalar min/max and hardware vector min/max need not agree
+  on these cases. Record intentional changes rather than replicating
+  platform-dependent results.
+- Equal active lengths, disjoint borrowed input and caller-owned output.
+  No halo, intermediate image, conversions, allocations, retained pointers
+  or internal threads. Reject overlap or length mismatch before writing.
+- Test empty spans, singletons, lengths around SIMD widths, uneven splits,
+  oversized guarded rentals, infinities, NaNs, signed zeros, equal and
+  reversed bounds. Compare ordered cases with the current API and benchmark
+  the ordinary path to guard against regression.
+
+After delivery: verify native dispatch, indexed chunks and pool balance;
+remove the managed fallback. Keep independent performance baselines under
+`benchmarks/`. No Rust replacement is needed for test-only SIMD callbacks.
+
 ## Fused Float32 outer product (delivered and integrated)
 
 Delivered in ChunkProcessing `09357b2`, including

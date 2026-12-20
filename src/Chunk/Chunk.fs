@@ -548,20 +548,12 @@ let foldi (folder: 'State -> int -> 'T -> 'State) (state: 'State) (chunk: Chunk<
         i <- i + 1
     acc
 
-let private checkedIntDimension name value =
-    if value > uint64 Int32.MaxValue then
-        invalidArg name $"Chunk dimension must fit in Int32 for managed indexing, got {value}."
-    int value
-
 let private checkedComponents components =
     if components = 0u then
         invalidArg "components" "Vector chunks require at least one component."
     if uint64 components > uint64 Int32.MaxValue then
         invalidArg "components" $"Vector chunk component count must fit in Int32, got {components}."
     int components
-
-let private spatialCount (width: int) (height: int) (depth: int) =
-    width * height * depth
 
 let private vectorStorageSize (width, height, depth) components =
     let c = uint64 components
@@ -606,31 +598,6 @@ let vectorComponent<'T when 'T: equality> (componentId: uint) (vector: VectorChu
 let ofChunk<'T when 'T: equality> (chunk: Chunk<'T>) : VectorChunk<'T> =
     { SpatialSize = chunk.Size
       Components = [| incRef chunk |] }
-
-let private ofChunkWithComponents<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> components (chunk: Chunk<'T>) : VectorChunk<'T> =
-    let componentCount = checkedComponents components
-    let width, height, depth = chunk.Size
-    if width % uint64 componentCount <> 0UL then
-        invalidArg "chunk" $"ofChunk expected width {width} to be divisible by component count {components}."
-    let spatialSize = width / uint64 componentCount, height, depth
-    let output = createVectorChunk<'T> spatialSize components
-    try
-        let inputPixels = span<'T> chunk
-        let spatialWidth, spatialHeight, spatialDepth = spatialSize
-        let count =
-            spatialCount
-                (checkedIntDimension "width" spatialWidth)
-                (checkedIntDimension "height" spatialHeight)
-                (checkedIntDimension "depth" spatialDepth)
-        for c in 0 .. componentCount - 1 do
-            let outputPixels = span<'T> output.Components[c]
-            for i in 0 .. count - 1 do
-                outputPixels[i] <- inputPixels[vectorFlatIndex i componentCount c]
-        output
-    with
-    | _ ->
-        decRefVector output
-        reraise()
 
 let toChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (vector: VectorChunk<'T>) =
     validateVectorStorage "vector" vector
