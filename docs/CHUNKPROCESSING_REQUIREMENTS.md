@@ -27,7 +27,164 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
-## Next requests: replace computational C++ calls
+## Remaining ChunkFunctions bindings
+
+Current priority after C++ retirement, based on the
+[caller audit](CHUNKFUNCTIONS_AUDIT.md) at StackProcessing `52fae2c6`
+and ChunkProcessing `68f9e20`. These are **proposed extensions**, not a list of existing overloads. T and U denote concrete .NET overloads, not runtime dtype flags.
+The eight scalar types here are signed/unsigned 8-, 16-, 32-bit integers,
+Float32 and Float64. Keep 64-bit integer conversions on the host until
+precision and saturation around 2^53 and the type limits are specified.
+The common ownership, errors and verification rules above apply to each.
+
+### Statistics and projection
+
+```csharp
+Statistics StatisticsOf(ReadOnlySpan<T> src);
+void AccumulateProjection(ReadOnlySpan<T> plane, Projection op, Span<float> sum);
+```
+
+Extend the existing Float32 overloads to the other seven types. Start
+with byte and ushort. Rust `reductions::Statistics::from_samples` is f32 only;
+`accumulate_projection` is generic but the managed entry is not. Keep
+`Merge`, sample variance and the current five transformations. Widen
+**individual** samples directly to double, never via float or a converted
+image. Use O(1) state for statistics; update an existing XY sum in Z order.
+StackProcessing orders and merges partitions. Empty statistics are neutral;
+a singleton has zero variance. Define nonfinite behavior before routing
+Float64. No hidden scans for eligibility.
+
+Test signed extrema, 16,777,217, large-offset low-variance Float64,
+empty inputs, uneven splits and repeated runs. Require exact counts and
+extrema; for ordinary finite moments use 1e-10 absolute plus relative
+tolerance, and a centered high-precision reference for cancellation cases.
+Compare projection against ordered Float32 additions. Benchmark against
+the existing byte/ushort vector loops, not just scalar Welford.
+
+### Binned accumulation
+
+```csharp
+void AccumulateBinnedInto(ReadOnlySpan<T> src, ReadOnlySpan<double> leftEdges,
+                          Span<ulong> counts);
+```
+
+All eight types. Rust `reductions::binned_into` only accepts f64 and
+**clears** bins; retain that API separately. Increment existing counts
+without allocating a partial array or widening the source. Require equal,
+nonzero edge/count lengths and finite, strictly increasing edges. Skip
+nonfinite samples; use the last left edge <= sample, clamping underflow
+to bin zero and overflow to the last bin. Support one edge and nonuniform
+spacing. Checked overflow; discard partial state on execution failure.
+Use existing `MergeCounts` for worker partials. Test nonzero seeds, exact
+edges, both tails, NaN and infinities, invalid edges, overflow and equality
+of multiple calls to a single pass. Include many tiny chunks and many bins.
+
+### Conversions and fused intensity stretch
+
+```csharp
+void CastInto(ReadOnlySpan<T> src, Span<U> dst);
+void StretchInto(ReadOnlySpan<T> src, double inLo, double inHi,
+                 double outLo, double outHi, Span<T> dst);
+```
+
+`CastInto` already covers byte/ushort in both directions with Float32.
+No request for those pairs. Prioritize signed 8/16-bit and signed/unsigned
+32-bit to/from Float32, Float64 to/from Float32, then the remaining distinct
+pairs of the eight types. Rust `intensity::cast_into` with `From` does not
+cover saturating narrowing. Round nearest even, saturate, map NaN to zero
+for integer targets; do not pass integer-to-integer conversions through
+Float32. Test ties, infinities, signed boundaries, 16,777,217 and SIMD tails.
+
+For stretch, begin with Float32, byte and ushort. Preserve the existing
+Float32 working precision for scalar stages, narrow the double scale once,
+clamp endpoints, allow inverted **output** ranges and round only the final
+integer store. Specify nonfinite and reversed-input behavior before adoption.
+Reject zero input width. Test a reversed 0..255 ramp, endpoints, constant
+output and fractional ties. One loop into the caller's destination; no
+cast/temporary/filter/temporary/cast chain. Benchmark the end-to-end rentals.
+
+### Ordered equalization
+
+```csharp
+void PrepareEqualization(ReadOnlySpan<ulong> counts, Span<ulong> prefix,
+                         Span<ulong> rank);
+void EqualizeDenseInto(ReadOnlySpan<T> src, ReadOnlySpan<ulong> counts,
+    ReadOnlySpan<ulong> prefix, Span<ulong> rank, Span<T> dst);
+void EqualizeKeysInto(ReadOnlySpan<T> src, ReadOnlySpan<T> keys,
+    ReadOnlySpan<ulong> counts, ReadOnlySpan<ulong> prefix,
+    Span<ulong> rank, Span<T> dst);
+void EqualizeBinsInto(ReadOnlySpan<T> src, ReadOnlySpan<double> leftEdges,
+    ReadOnlySpan<ulong> counts, ReadOnlySpan<ulong> prefix,
+    Span<ulong> rank, Span<T> dst);
+```
+
+Use caller-owned state, no retained pointers or per-call model allocation.
+Prefix has B+1 entries including zero and checked total; rank has B entries
+reset to zero per enumeration. Reject zero total. Rust `reductions::Equalizer`
+already cycles unsigned dense ranks but owns its vectors and has no .NET
+binding. Support signed and unsigned 8/16-bit dense domains with a minimum
+offset. Keys and bins should handle the eight scalar types, starting with
+byte and ushort keys: even `imageHistogramDense` returns a sparse map.
+Do not infer a full domain from missing keys.
+
+Keep stream order, including across chunk boundaries. For a populated bin
+use (prefix + rank + 0.5) / total and advance rank modulo the sampled count;
+for zero count use prefix / total. Map to the type domain for dense, or
+first/last key or left edge otherwise. Missing finite keys interpolate
+between adjacent bin midpoint values and clamp at endpoints, without
+advancing ranks. Bins follow the left-edge convention above. Preserve
+nonfinite unmatched samples. Test repeated intensities beyond sampled
+counts, missing keys, singleton keys, zero bins, signed offsets, one vs
+many chunks and two independent runs. Require exact integer fixtures.
+No concurrent calls sharing mutable ranks. Keep sparse dictionary building
+in F#; a dynamically growing dictionary is not a flat destination.
+
+### Noise
+
+```csharp
+void AddNormalInto(ReadOnlySpan<T> src, double mean, double stddev,
+                   ulong seed, ulong firstSample, Span<T> dst);
+void AddPoissonInto(ReadOnlySpan<T> src, double lambda,
+                    ulong seed, ulong firstSample, Span<T> dst);
+void SaltAndPepperInto(ReadOnlySpan<T> src, double probability,
+                       double pepper, double salt, ulong seed,
+                       ulong firstSample, Span<T> dst);
+```
+
+New algorithms. Start with byte, ushort, Float32 and Float64. Add signed
+8/16/32-bit cases; UInt32 normal/Poisson are also useful. Keep default
+pepper/salt selection on the host. Normal and Poisson **add** draws;
+Poisson lambda is not an intensity multiplier. Historical Poisson uses
+a rounded nonnegative normal approximation at lambda >= 30. Specify any
+change explicitly. Nonpositive stddev, lambda or probability copies the
+input. Clamp probability to one; replacements are equiprobable. Preserve
+unchanged sample bits and saturate integer stores. Define nonfinite
+parameter validation and large-lambda limits before integration.
+
+Proposed reproducibility contract, not historical `Random.Shared` parity:
+choose one seed per run on the host. Key draws by seed and logical sample
+index (including a per-sample draw counter) so scheduling and variable
+draw counts cannot change results. Flat ranges use `firstSample`; noncontiguous
+tiles need global row origins/strides before enabling that layout. Test
+split invariance, zero noise, probability one, custom values, statistical
+moments and runtime at large lambda. No image-sized random buffers.
+
+### Not requested now
+
+No FFT changes. Keep generic maps, typed folds, geometry metadata, sampling
+policy and arbitrary exact dictionaries in F#. Rust `geometry::crop_into`
+could support a future crop binding, but first compare direct row copies;
+avoid a second layout API without a measured need. The six finite difference
+tables do not justify another call per plane. Do not duplicate existing
+axis, median, dense accumulation, geometry, distance or stencil bindings.
+
+In the sibling, update `reference/stackprocessing/check.fsx` and
+`bindings/dotnet/check.fsx` to reference the compiled host pair rather
+than loading two F# source files. See the [reproduced failure and verified
+fixture workaround](CHUNKFUNCTIONS_AUDIT.md#sibling-compatibility).
+Keep the missing-native test independent of the Rust-backed host threshold.
+
+## Delivered computational C++ replacements
 
 **Delivered:** six-type fixed and axis convolution, shape-aware median,
 and bounded descriptor workspace. No request for C++ rounding emulation.
@@ -158,7 +315,7 @@ against the actual cast path. Keep incompatible combinations on the host.
 A later StretchInto(src, inLo, inHi, outLo, outHi, dst) should use one loop,
 including inverted output ranges, not three calls with image temporaries.
 
-## 6. Ordered reductions (delivered)
+## 6. Ordered reductions (initial types delivered)
 
 **Integrated:** `AccumulateHistogramInto(ReadOnlySpan<T> src, Span<ulong> bins)`
 for byte, sbyte, ushort and short. Increment existing bins directly
@@ -231,11 +388,11 @@ image, missing interior planes and the current composed implementation.
 
 The last three are integrated fused derivatives. Input has
 already been smoothed once. Use radius one, Float32, zero exterior, the
-host's [sign, mixed-derivative order and component order](../src/Chunk/ChunkFunctions.fs#L3378).
+host's [sign, mixed-derivative order and component order](../tests/StackProcessing.Tests/BackendTests.fs#L739).
 Return components separately; avoid temporary images for mixed derivatives
 or trace. Test asymmetric ramps, impulses, quadratic polynomials, cross terms,
-per-component parity and Laplacian vs trace. Benchmark against the existing
-C++ stages and the Rust axis composition including pinning. Match the
+per-component parity and Laplacian vs trace. Benchmark against the historical
+C++ stages at `1cec8cd0` and the Rust axis composition including pinning. Match the
 Float32 intermediate rounding in XY, XZ and YZ, not just the analytic
 derivative. For one output plane the composed Hessian takes 13 axis calls;
 target one call and six final planes with bounded line scratch only.
@@ -360,9 +517,9 @@ use the actual batch depth B instead of D, including a short final batch.
 Those are independent transforms; never split a global transform at storage
 chunk boundaries. A Zarr tile is [D,validY,validX] **complex** values, not
 a smaller real image to pack again. No halo, padding to chunk depth or
-second XY transform. Keep the existing [tile](../src/StackProcessing.Core/StackIO.fs#L5832),
-[raw](../src/StackProcessing.Core/StackIO.fs#L5981) and
-[subchunk](../src/StackProcessing.Core/StackIO.fs#L6144) paths. Prefer the
+second XY transform. Keep the existing [tile](../src/StackProcessing.Core/StackIO.fs#L6179),
+[raw](../src/StackProcessing.Core/StackIO.fs#L6251) and
+[subchunk](../src/StackProcessing.Core/StackIO.fs#L6307) paths. Prefer the
 bounded tile/subchunk paths for large volumes. Only replace their numerical
 calls, not storage, decoding, edge trimming or reassembly.
 
@@ -433,7 +590,7 @@ publish partly transformed outputs or retry after a native execution error.
   and cleanup. A bounded tile needs 8*D*validY*validX active bytes plus scratch
   and host IO buffers. Reduce XY tile size to fit the budget, not D. If one
   complete column and scratch cannot fit, report that constraint.
-- Compare against the [current batch cache](../src/Chunk/ChunkFunctions.fs#L937):
+- Compare against the [current batch cache](../src/Chunk/ChunkFunctions.fs#L604):
   remove the 8*K*H*B-byte pinned intermediate and final batch copy, not the
   final packed output. Measure actual rented capacity separately from active
   bytes and RSS. Do not require dense callers to build a plane table.

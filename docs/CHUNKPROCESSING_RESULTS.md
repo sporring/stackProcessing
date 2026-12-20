@@ -491,7 +491,7 @@ before changing the scheduler.
 
 ## Historical next steps from the initial experiment
 
-For current priorities see the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md#next-requests-replace-computational-c-calls).
+For current priorities see the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings).
 
 1. Repeat on Linux and Windows, x64 and arm64 as available, with production
    images, larger-than-memory inputs, other threshold distributions and JIT

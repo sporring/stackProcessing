@@ -16,6 +16,12 @@ host at `1cec8cd0` separately, including its own native library.
 
 ## Future of Chunk.Core
 
+See the [ChunkFunctions caller audit](CHUNKFUNCTIONS_AUDIT.md) and
+[remaining binding requests](CHUNKPROCESSING_REQUIREMENTS.md#remaining-chunkfunctions-bindings).
+The first opportunity is to reuse the four existing cast overloads for
+independently stored vector components. The next upstream priorities are
+typed statistics and accumulating left-edge histograms.
+
 Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
 [StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)
 reference [Chunk.Core](../src/Chunk/Chunk.Core.fsproj). Replacing numerical
@@ -30,8 +36,8 @@ needed for FFTs. Removing Chunk.Core would be a separate architectural change.
    active lengths, metadata, spans and reference counting in StackProcessing.
    Rust borrows the buffers; it does not manage their lifetime.
 2. Reduce [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) operation by
-   operation. Audit remaining callers including layout operations, histogram
-   and reduction helpers, FFTW interop and direct chunk APIs before deletion.
+   operation. Check external callers and public type identities before
+   retiring any of the aliases identified in the audit.
 3. Only then consider moving the remaining host code into StackProcessing.Core.
    Check public type and assembly identity, downstream binaries, project
    references, tests and packaging before retiring the separate project.
