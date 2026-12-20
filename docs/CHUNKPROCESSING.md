@@ -6,7 +6,7 @@ checkout was clean on main at `639aeebe388c25ec0ba3de93bf9c6280362d7a36`
 (including untracked-file check). Use its working files, not a package or a
 different commit. No qim3d code is needed.
 
-See the [delegation audit and compatibility probes](CHUNKPROCESSING_DELEGATION.md),
+See the [host migration handover](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls),
 [measurements and decisions](CHUNKPROCESSING_RESULTS.md) and
 [requests for the Rust project](CHUNKPROCESSING_REQUIREMENTS.md).
 
@@ -77,6 +77,37 @@ and Reductions. Preserve stage names, metadata, ordering and release paths.
   ordinary finite double statistics and covariance and the existing 1e-6
   Float32 criterion for projections and derivatives. Count each call.
   Do not replace in-place histogram accumulation with per-slice work arrays.
+
+## Gaussian planning and median (89ccc84)
+
+Starting from StackProcessing b7886c24, use the matching wrapper and native
+library. Keep the unbound build and original backend independent of Rust.
+
+- Pass each original sigma and optional **width** to
+  `Native.PlanGaussianAxis(double, uint?)` at stage construction. Use
+  IsIdentity, not tap count or radius, to omit an axis. Validate all axes,
+  even disabled ones. Both signs of zero disable smoothing; reject negative
+  or nonfinite sigma and invalid widths. Give the original backend the same
+  contract when running without the planner. With no active axes, forward
+  the owner unchanged: no pins, rentals, metadata changes or kernel calls.
+  Keep downstream derivatives and their windows. Count computations, not
+  planning queries. Keep XYZ order for active axes and use dedicated
+  UInt16 passes, never the resident XYZ routine: [46155,32012,29087] at
+  sigma 1, width 3 must give center 35087 after X, not 35086.
+- For medianUInt8, medianUInt16, medianInt32 and medianFloat32 use
+  `Native.MedianRequirements` once for a padded local window and
+  `Native.MedianPlaneInto` once per output. Retain the host's queue,
+  zero exterior, batch scheduling, metadata and pooled plane ownership.
+  Borrow (2r+1) independently allocated planes, center r; rent one
+  (2r+1)^3 typed scratch span per concurrent call, returned on failure too.
+  Radius 0-31; unsupported radii fall back or fail in strict mode. Require
+  exact numeric equality to sorted cubes for integer and finite Float32
+  samples. Rust uses total ordering for NaNs, unlike the C++ comparator;
+  use stack for unverified Float32 inputs. No image scan to check eligibility.
+
+The median description above records the integration at `89ccc84`.
+Tracking logical singleton dimensions with the newer binding is a
+[deferred StackProcessing task](CHUNKPROCESSING_DELEGATION.md#deferred-median-follow-up).
 
 ## Operation contracts (before implementation)
 
@@ -199,7 +230,8 @@ the binding, `chunk` and `require` dispatch:
 |---|---|---|
 | threshold | UInt16 or byte to byte, slices or thick chunks | One per input |
 | convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
-| gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | Three per output |
+| gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | One per active axis per output, zero for identity |
+| medianUInt8, medianUInt16, medianInt32, medianFloat32 | Radius 0-31, finite Float32 | One per output |
 | Axis convolution and finite differences | Verified Float32 and UInt16 axes, odd finite kernels up to 63 taps | One per output per axis |
 | Pointwise arithmetic, comparisons, ranges and casts | Compatible typed spans (see KernelBackend) | One per operation per chunk |
 | Statistics, projections and three-component covariance | Finite Float32 inputs | Ordered accumulation plus applicable merges or finalization |
@@ -209,7 +241,8 @@ the binding, `chunk` and `require` dispatch:
 | Other convolution and Gaussian types | No compatible binding | Explicit fallback or strict rejection |
 | binaryErode, binaryDilate | Bound upstream, not routed here | Explicit fallback or strict rejection |
 
-The Gaussian route uses Rust **convolution**, not Rust's whole Gaussian plan.
+The Gaussian route uses Rust planning and separate convolution calls, not
+the resident XYZ kernel.
 Keep `stack` for nonfinite samples or potentially overflowing sums. The
 Float32 v1 precondition is not checked pixel by pixel. The selector applies
 to the listed stage entry points and callers that compose them, not every

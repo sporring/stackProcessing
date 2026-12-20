@@ -1,10 +1,9 @@
 # Requests for the ChunkProcessing development thread
 
-Updated for ChunkProcessing `78d0449` against StackProcessing `cfdd1b93`.
-See the [delegation audit](CHUNKPROCESSING_DELEGATION.md) for evidence.
-Includes the uncommitted Axis, Pointwise and Reductions additions.
-Sections 1-6 record delivered APIs and remaining gaps. Later interfaces
-are proposals. TIFF I/O and FFTW are out of scope; section 9 is on hold.
+Handover baseline: ChunkProcessing `89ccc84` and the StackProcessing
+working tree based on `b7886c24`. Check the current bindings before adding
+APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
+for the host side. TIFF I/O and FFTW are out of scope; section 9 is on hold.
 Mirror new calls in a versioned
 C ABI with checked element counts and status codes. Ship and test matching
 wrapper/native builds; verify exports at build time, not by runtime operation
@@ -31,19 +30,23 @@ Use dense views, singleton lists (dense fast path) and independent slabs
 where applicable, disjoint outputs and caller scratch. Never treat a storage
 seam as a physical boundary. Test the same logical input with all layouts.
 
-1. **Make zero sigma an identity in the public Rust Gaussian API** and
-   expose the same pass plan to .NET (section 2). ChunkProcessing owns
-   the decision to omit a pass.
-2. **Bind existing kernels**: typed median and Float32 Sobel magnitude
-   (section 7). Median replaces four nth-element exports directly.
-3. **Add fused gradient, Hessian and Laplacian plane kernels** (section 7).
+The first three items replace direct calls to `lowlevel`. Reuse existing
+Rust kernels where compatible. The rest improve paths that can already run.
+
+1. **Geometry**: expose `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
+   (section 8). These correspond to `sp_resample_2d`,
+   `sp_resize_3d_pair_slice` and `sp_euler_2d`. General affine and full
+   resize queries are separate extensions, not prerequisites.
+2. **Banded signed distance**: expose `DistanceScratchFor` and
+   `SignedDistanceSlabInto` (section 8) for `sp_signed_distance_band_uint8_slices`.
+   Accept independent output planes and reuse caller-owned scratch.
+3. **Integer convolution**: extend fixed and axis bindings, starting with
+   UInt8 (section 1). Do not stage a Float32 image to convert the input.
+4. **Expose Float32 Sobel magnitude** (section 7).
+5. **Add fused gradient, Hessian and Laplacian plane kernels** (section 7).
    The axis binding already permits composition. Improve on that baseline
    by eliminating intermediate planes and repeated pins, not by introducing
    a second Gaussian or worker pool. Measure full stages before switching.
-4. **Extend integer convolution** (below). This closes the remaining dtype
-   gap without routing masks or labels through Float32 images.
-5. **Expose signed distance and geometry** (section 8), starting with
-   caller-owned workspace and independently allocated output planes.
 6. **Add accumulating dense counts** (section 6). No new histogram
    representation or scheduler required.
 
@@ -73,9 +76,11 @@ Only the clipped radius kz/2 and WH output are needed.
 
 ### Additional integer overloads requested
 
-Extend ConvolvePlaneInto and ConvolveAxisPlaneInto with matching input and
-output T for byte, sbyte, Int16 and Int32 (concrete overloads). Start with
-byte. Preserve tap order, zero exterior, per-pass saturation and rounding of
+Extend ConvolvePlaneInto with matching input and output T for byte, sbyte,
+Int16 and Int32. Extend ConvolveAxisPlaneInto for byte, sbyte and Int32.
+Start with byte. Int16 axis support would be an extension, not a replacement:
+there is no corresponding axis export in lowlevel. Use concrete overloads.
+Preserve tap order, zero exterior, per-pass saturation and rounding of
 the corresponding lowlevel export. Check actual accumulator precision by
 type, especially Int32 near +/-2^24, extrema and cancellation; do not assume
 the UInt16 profile. Test signed kernels, ties, clipped tails, impulse seams,
@@ -129,57 +134,21 @@ Z(z=4, index=98) 0.336082399 vs 0.336084247. Resolve the contraction
 profile for each target without changing the existing fixed-plane API.
 Require all three axes and orders 1-6 to pass the original tolerance.
 
-### New request: zero sigma is identity, decided by ChunkProcessing
+### Gaussian identity and planning (delivered and integrated)
 
-Change the **public** `Gaussian::new(sigma, radius, mode)` contract in
-`crates/chunkprocessing/src/gaussian.rs`, not just the .NET adapter.
-The current shared `weights` helper rejects zero. For both `XyzZero` and
-`ZyxReflect`, classify each zero sigma as an inactive axis before computing
-weights. Preserve the Rust API's ZYX parameter order and each mode's active
-pass order. Update `spec/operations/gaussian-3d.md` to distinguish this new
-contract from the historical StackProcessing rejection.
+`Native.PlanGaussianAxis(double sigma, uint? windowSize)` is now called
+before any host width default, queue construction or output rental in the
+ChunkProcessing route. Both signs of zero omit the corresponding pass,
+even with explicit support. All inactive means forwarding the original
+owner with its metadata and exact bits. Width one at positive sigma is
+still an active pass. Derivatives retain their own windows.
 
-Expose the decision on the reusable Rust plan, for example
-`Gaussian::is_identity(&self) -> bool`. An all-zero plan must report
-`workspace_len(domain) == 0`. Both `apply_f32` and `apply_u16` must accept
-empty scratch for that plan and populate an explicit destination from
-the requested region without arithmetic or halo reads. Test these public
-Rust calls directly in both modes, including a nonzero output Z origin.
-
-The delivered axis binding only sees taps. Expose the same Rust planning
-logic through the C ABI and .NET, for example once per axis at stage creation:
-
-```csharp
-GaussianPass Native.PlanGaussianAxis(double sigma, uint? windowSize);
-// GaussianPass: IsIdentity, Radius, normalized Float32 Taps for active passes.
-```
-
-- In the StackProcessing XYZ zero-exterior profile, +0 and -0 mean no
-  smoothing, with default or valid explicit width. Return identity, zero
-  halo, empty taps and zero workspace. Validate explicit widths as usual.
-  Reject negative or nonfinite sigma. Preserve positive-sigma normalization,
-  default width, pass order and typed rounding. Do not change qim3d defaults.
-- Use the same rule for resident Gaussian and split passes, including
-  Gaussian preprocessing of derivatives. Omit only inactive axes. With
-  all axes inactive the logical result is the **original input**, not
-  convolution with [1]. Do not allocate a destination, copy, pin, process
-  samples or return retained pointers. An explicit disjoint out-buffer
-  API must still populate its destination when called; expose the plan
-  before allocation so the caller can avoid that call entirely.
-- Once the binding is available, route `gaussianFilter` and `gaussianFilterXYZ`
-  through the planner **before** `defaultGaussianWindowSize` or
-  `gaussianKernel` can reject zero. Pass the original optional widths.
-  StackProcessing forwards existing owners for identity and schedules only
-  active passes. It must not infer identity from taps, calculate a radius
-  before the query, or duplicate the sigma rule. Keep
-  subsequent derivatives active: laplacian 0. None is unsmoothed Laplacian,
-  not an identity pipeline. No change to arbitrary convolution kernels.
-- Test zero with default and explicit widths, mixed (0,1,0) vs Y alone,
-  disabled Z across uneven slabs, singleton lists, all-zero XYZ, rejected
-  arguments and unchanged positive cases. Verify original addresses,
-  signed zero and NaN bits, metadata, balanced references, zero additional
-  image rentals and no convolution calls for identity. This is a request,
-  not a capability of the current wrapper.
+**Remaining numerical issue for the resident implementation:** X input
+[46155,32012,29087], sigma 1, three taps gives 35086 in the resident XYZ
+routine versus 35087 in C++ and the dedicated Rust axis. Keep the regression
+and do not substitute the resident kernel for the split StackProcessing
+profile. Confirm the dedicated rounding on each target before expanding
+dispatch. Do not change other consumers' arithmetic to fix this case.
 
 ## 3. Binary zonohedral lines (implemented)
 
@@ -308,8 +277,6 @@ full XY and a single output Z, unless explicitly returning a slab.
 
 ```csharp
 void SobelMagnitudePlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> src, Span<float> dst);
-void MedianPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> src, uint radius,
-    Span<ushort> dst, Span<ushort> scratch);
 void GradientPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> smoothed,
     Span<float> dx, Span<float> dy, Span<float> dz);
 void HessianPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> smoothed,
@@ -317,11 +284,11 @@ void HessianPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> smoothed,
 void LaplacianPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> smoothed, Span<float> dst);
 ```
 
-Bind filters::sobel_into and median_into first. Median also needs byte,
-Int32 and finite Float32 specializations, (2r+1)^3 typed scratch per worker,
-radius r in Z and zero exterior. Sobel magnitude needs radius one and
-constant scratch. Compare all faces and edges, radius larger than image,
-missing interior planes, and exact median against the existing native path.
+**Delivered:** typed median. No further ChunkProcessing work requested.
+
+**Requested:** bind filters::sobel_into. Sobel magnitude needs radius one
+and constant scratch. Compare all faces and edges, support larger than the
+image, missing interior planes and the current composed implementation.
 
 The last three are proposed **new compositions** of derivatives. Input has
 already been smoothed once. Use radius one, Float32, zero exterior, the
@@ -394,6 +361,8 @@ noncentral rotations, edge ties, degenerate axes, repeated end planes,
 anisotropic spacing and exact integer agreement with the native exports.
 
 ## 9. Packed real FFTs
+
+**On hold.** The following is a design reference, not a current request.
 
 **Request:** prototype RealFFT for real X and RustFFT for complex Y and Z.
 Provide **both in-memory XYZ and independently callable XY + Z**, forward

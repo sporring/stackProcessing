@@ -1,5 +1,43 @@
 # ChunkProcessing experiments
 
+## Gaussian planning and median verification
+
+Release, macOS arm64, StackProcessing changes based on `b7886c24`.
+ChunkProcessing started at `63de1e4` with the working-tree planner
+subsequently committed upstream as `89ccc84`. StackProcessing.Tests
+passed 97/97 with `stack`, 97/97 with `chunk`, and 97/97 in a build
+without the optional wrapper. All 25 Backend cases passed in `require`.
+Missing-native checks passed in both preferred and strict modes.
+
+With liblowlevel absent, strict mode also passed the four focused tests:
+original-owner identity with unchanged bit patterns and no image rentals,
+mixed axes and width validation, UInt16 three-tap rounding (35087), and
+sorted-cube medians for all four types. This does not establish parity for
+the resident UInt16 Gaussian implementation (35086), nonfinite median
+inputs, or untested platforms. No new performance measurements in this run.
+
+## Dependency check without lowlevel
+
+Using the same macOS arm64 Release build as above, copy the test output
+to an isolated directory without `liblowlevel.dylib`, retain the Rust
+library and wrapper, and run the entire StackProcessing.Tests executable
+with `STACKPROCESSING_BACKEND=chunk` and `--sequenced`.
+
+**88 of 97 passed; 9 errored because the native helper was missing.**
+
+| Tests | Dependency exercised |
+|---:|---|
+| 2 | Native 2D resampling and Euler identity, including stage exposure |
+| 2 | Banded signed distance, direct and streamed |
+| 3 | Fixed UInt8 and direct native axis convolution checks |
+| 1 | Derivative test using native axes |
+| 1 | C++ reference for wide UInt16 Gaussian |
+
+These are not nine missing Rust kernels. Some tests deliberately call the
+original implementation. Conversely, a passing test does not establish
+that every public route is independent of C++. The result predates the
+shape-aware median update. See the [host migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls).
+
 ## Dedicated axis binding, macOS arm64
 
 [Raw measurements](../benchmarks/ChunkBackend/results/axis-uint16.csv).
@@ -229,7 +267,9 @@ performance: no such binding exists. Keep B=1 per native call and use host
 workers. Measure a future Rust batch API at a fixed total worker budget
 before changing the scheduler.
 
-## Next steps
+## Historical next steps from the initial experiment
+
+For current priorities see the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md#next-requests-replace-computational-c-calls).
 
 1. Repeat on Linux and Windows, x64 and arm64 as available, with production
    images, larger-than-memory inputs, other threshold distributions and JIT

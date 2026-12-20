@@ -1,11 +1,71 @@
 # How much computation can move to ChunkProcessing?
 
 **Current status:** see [routed operations](CHUNKPROCESSING.md#what-is-wired-up).
-The updated working tree adds dedicated axes, pointwise operations and
-ordered reductions. Dense histogram accumulation still needs an additive
+The updated working tree adds dedicated axes, pointwise operations,
+ordered reductions, Gaussian planning and all four typed medians.
+Dense histogram accumulation still needs an additive
 binding. The counts and fixed-plane failures below describe earlier snapshots.
 Run AxisProbe with `--fixed-plane` for that comparison; its default now
 checks the dedicated axis binding. TIFF and FFTW are out of scope.
+
+## Retiring computational C++ calls
+
+**Keep both `lowlevel` and `Chunk.Core` for now.** The
+[test run without lowlevel](CHUNKPROCESSING_RESULTS.md#dependency-check-without-lowlevel)
+shows why the focused Rust tests alone are insufficient. Send only the
+[binding requests](CHUNKPROCESSING_REQUIREMENTS.md#next-requests-replace-computational-c-calls)
+to ChunkProcessing. The following migration work belongs to StackProcessing.
+
+| Priority | Remaining dependency | StackProcessing action |
+|---|---|---|
+| 1. Geometry | [Resampling, paired resize and Euler transforms](../src/Chunk/ChunkFunctions.fs#L2684) call C++ directly. | Route existing DSL and raw chunk entry points, including rotation. Keep the two-plane scheduler and test repeated end planes, coordinate conventions and integer rounding. |
+| 2. Banded signed distance | [The stage](../src/StackProcessing.Core/StackChunk.fs#L595) calls the native slab kernel. | Keep window retention, stride and output ownership. Budget scratch per worker and test short final slabs, sign and the strict band cutoff. |
+| 3. Convolution | [Fixed](../src/StackProcessing.Core/StackConvolve.fs#L493) and [axis](../src/Chunk/ChunkFunctions.fs#L3029) calls still serve the default backend, unsupported types and unverified targets. | Start with UInt8. Check intermediate bytes, rounding witnesses and real pipelines on each target before retiring a route. |
+| Later | C++ median remains the default and fallback. FFTW is called directly. The native build links LibTIFF. | Keep these paths. Do not remove the shared library or its build and packaging rules when individual kernels move. |
+
+The four `sp_convolve_float32_vector_components*` exports have declarations
+but no active managed callers found in this audit. Check external ABI users
+and benchmark callers before removing them. No replacement binding is
+needed just for name parity.
+
+For each migration, compare identical pipelines in `stack` and `require`
+mode, assert dispatch counts, check full outputs and balanced rentals, and
+measure time and peak live bytes. Repeat the migrated cases with no
+`lowlevel` in the loader path. Keep reference tests with C++ installed
+separate from that check. Before deleting code, account for the default
+backend, fallback, platform checks, direct callers and numerical probes.
+
+## Future of Chunk.Core
+
+Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
+[StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)
+reference [Chunk.Core](../src/Chunk/Chunk.Core.fsproj). Replacing numerical
+kernels does not replace the types or their ownership contract.
+
+1. Retain the [chunk representation](../src/Chunk/Chunk.fs), pooled storage,
+   active lengths, metadata, spans and reference counting in StackProcessing.
+   Rust borrows the buffers; it does not manage their lifetime.
+2. Reduce [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) operation by
+   operation. Audit remaining callers including layout operations, histogram
+   and reduction helpers, FFTW interop and direct chunk APIs before deletion.
+3. Only then consider moving the remaining host code into StackProcessing.Core.
+   Check public type and assembly identity, downstream binaries, project
+   references, tests and packaging before retiring the separate project.
+   This is independent of whether the native library is still needed.
+
+## Deferred median follow-up
+
+**StackProcessing only.** The current ChunkProcessing singleton policy is
+acceptable. No upstream change is requested. When adopting the shape-aware
+binding, review [the host adapter](../src/StackProcessing.Core/KernelBackend.fs#L158):
+it currently describes a padded local Z window. Neither the padded count
+nor the depth of one streamed slice establishes the logical image depth.
+Use the logical shape for support and scratch planning where available.
+Test a single voxel, a single XY image, singleton X or Y, and genuine 3D
+data streamed one plane at a time, including a one-plane final batch.
+Keep this separate from the C++ retirement work.
+
+## Historical audit
 
 Earlier update for ChunkProcessing `78d0449`: the four mask operations, the final
 difference of eight compound morphology stages, both Float32 norms on three
@@ -61,7 +121,7 @@ The check used the sibling's `crates/chunkprocessing/src/*.rs`, then
 everything in `spec/operations/cpu-extension.md`. A C export alone is not
 a reason to write a second set of P/Invokes in F#.
 
-## What to connect first
+## Original migration order
 
 1. **Vector magnitude and RGB.** Outside the 77, `Native.MagnitudeInto`
    matches [vectorMagnitudeFloat32](../src/Chunk/Chunk.fs#L954) for exactly
@@ -100,7 +160,7 @@ a reason to write a second set of P/Invokes in F#.
    Preserve disabled-axis behavior. Derivatives on the already smoothed
    window are a separate operation, not three more Gaussian runs.
 
-Current limits: UInt16 threshold to 0/1 with host ceiling and clamp; Float32
+Limits at the time of this audit: UInt16 threshold to 0/1 with host ceiling and clamp; Float32
 or UInt16 convolution with finite odd kernels and Z support up to 11,
 subject to the existing numerical checks. UInt16 Gaussian X/Y longer than
 three taps remain on the host even when Z can run in Rust. Keep the existing

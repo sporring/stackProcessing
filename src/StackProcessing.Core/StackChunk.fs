@@ -1278,16 +1278,14 @@ let convolveVectorComponentsFloat32NativeParallelCollect (xKernel: float32[]) (y
     --> convolveVectorComponentsZFloat32 zKernel workers
 
 let private gaussianSmoothVectorComponentsFloat32 (sigma: float) (radius: int) (workers: int) =
-    if sigma <= 0.0 then
-        Stage.map "chunkGaussianSmoothVectorComponentsFloat32.identity" (fun _ vector -> vector) id id
-    else
-        let radius =
-            if radius > 0 then
-                radius
-            else
-                StackConvolve.defaultGaussianRadius sigma
-        let kernel = StackConvolve.gaussianKernel sigma radius
-        convolveVectorComponentsFloat32NativeParallelCollect kernel kernel kernel workers
+    // Tensor integration uses three standard deviations, unlike the scalar DSL.
+    let width =
+        if radius > 0 then StackConvolve.gaussianWidth radius
+        elif sigma > 0. && Double.IsFinite sigma then StackConvolve.gaussianWidth (StackConvolve.defaultGaussianRadius sigma)
+        else None
+    match StackConvolve.gaussianPlanner () sigma width with
+    | None -> identityStage "chunkGaussianSmoothVectorComponentsFloat32.identity"
+    | Some kernel -> convolveVectorComponentsFloat32NativeParallelCollect kernel kernel kernel workers
 
 let private sortValuesDescending3 a b c =
     let mutable x = a
@@ -1692,24 +1690,16 @@ let private derivativeScalarFromSmoothedWindow name workers f : Stage<Chunk<floa
         (fun n -> uint64 (3 + workers) * chunkMemoryNeed<float32> n)
         id
 
-let private gaussianSmoothFloat32XYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers =
-    if sigmaX <= 0.0 && sigmaY <= 0.0 && sigmaZ <= 0.0 then
-        Stage.map "chunkGaussianSmoothFloat32XYZ.identity" (fun _ chunk -> chunk) id id
-    else
-        let xKernel = if sigmaX <= 0.0 then [| 1.0f |] else StackConvolve.gaussianKernel sigmaX radiusX
-        let yKernel = if sigmaY <= 0.0 then [| 1.0f |] else StackConvolve.gaussianKernel sigmaY radiusY
-        let zKernel = if sigmaZ <= 0.0 then [| 1.0f |] else StackConvolve.gaussianKernel sigmaZ radiusZ
-        StackConvolve.separableConvolveNativeParallelCollect<float32> xKernel yKernel zKernel workers
+let gradientVectorFromSmoothed () =
+    derivativeVectorFromSmoothedWindow
+        "chunkGradientVectorNative"
+        3
+        1
+        (ChunkKernel.gradientWith (StackConvolve.floatAxes "gradientVector" true))
 
 let gradientVectorNativeParallelCollectXYZ workers sigmaX radiusX sigmaY radiusY sigmaZ radiusZ : Stage<Chunk<float32>, VectorChunk<float32>> =
-    let smooth = gaussianSmoothFloat32XYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
-    let derivatives =
-        derivativeVectorFromSmoothedWindow
-            "chunkGradientVectorNative"
-            3
-            1
-            (ChunkKernel.gradientWith (StackConvolve.floatAxes "gradientVector" true))
-    smooth --> derivatives
+    StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
+    --> gradientVectorFromSmoothed ()
 
 let gradientVectorNativeParallelCollect workers sigma radius : Stage<Chunk<float32>, VectorChunk<float32>> =
     gradientVectorNativeParallelCollectXYZ workers sigma radius sigma radius sigma radius
@@ -1733,7 +1723,7 @@ let symmetricMatrixEigensystemFloat32 workers : Stage<VectorChunk<float32>, Vect
     symmetricMatrixEigensystemFloat32Stage workers
 
 let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, VectorChunk<float32>> =
-    let smooth = gaussianSmoothFloat32XYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
+    let smooth = StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
     let derivatives =
         derivativeVectorFromSmoothedWindow
             "chunkHessianUpperNative"
@@ -1745,14 +1735,15 @@ let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ ra
 let hessianUpperNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, VectorChunk<float32>> =
     hessianUpperNativeParallelCollectXYZ sigma radius sigma radius sigma radius workers
 
+let laplacianFromSmoothed workers =
+    derivativeScalarFromSmoothedWindow
+        "chunkLaplacianNative"
+        workers
+        (ChunkKernel.laplacianWith (StackConvolve.floatAxes "laplacian" true))
+
 let laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, Chunk<float32>> =
-    let smooth = gaussianSmoothFloat32XYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
-    let derivatives =
-        derivativeScalarFromSmoothedWindow
-            "chunkLaplacianNative"
-            workers
-            (ChunkKernel.laplacianWith (StackConvolve.floatAxes "laplacian" true))
-    smooth --> derivatives
+    StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
+    --> laplacianFromSmoothed workers
 
 let laplacianNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, Chunk<float32>> =
     laplacianNativeParallelCollectXYZ sigma radius sigma radius sigma radius workers

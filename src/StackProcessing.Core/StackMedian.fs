@@ -2030,6 +2030,7 @@ let private medianNativeFloat32NthSlice width height radius (window: Chunk<float
         window
 
 let private medianNthElementStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (scratchLength:int)
     name
     radius
     (sliceMedian: int -> int -> int -> Chunk<'T>[] -> Chunk<'T>)
@@ -2039,7 +2040,7 @@ let private medianNthElementStage<'T when 'T: equality and 'T: (new: unit -> 'T)
 
     let windowLength = 2 * radius + 1
     let memoryNeed nPixels =
-        uint64 (windowLength + 1) * nPixels * uint64 (Marshal.SizeOf<'T>())
+        (uint64 (windowLength + 1) * nPixels + uint64 scratchLength) * uint64 (Marshal.SizeOf<'T>())
 
     let transition = ProfileTransition.create Streaming Streaming
     let memoryModel = StageMemoryModel.fromSinglePeak Map memoryNeed
@@ -2125,6 +2126,7 @@ let private medianNthElementStage<'T when 'T: equality and 'T: (new: unit -> 'T)
         id
 
 let private medianNthElementParallelCollectStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (scratchLength:int)
     name
     radius
     workers
@@ -2133,14 +2135,14 @@ let private medianNthElementParallelCollectStage<'T when 'T: equality and 'T: (n
     if workers < 1 then
         invalidArg "workers" $"{name} expects at least one worker, got {workers}."
     if workers = 1 then
-        medianNthElementStage<'T> name radius sliceMedian
+        medianNthElementStage<'T> scratchLength name radius sliceMedian
     else
         if radius < 0 then
             invalidArg "radius" $"{name} expects a non-negative radius, got {radius}."
 
         let windowLength = 2 * radius + 1
         let memoryNeed nPixels =
-            uint64 (windowLength + workers + 1) * nPixels * uint64 (Marshal.SizeOf<'T>())
+            (uint64 (windowLength + workers + 1) * nPixels + uint64 workers * uint64 scratchLength) * uint64 (Marshal.SizeOf<'T>())
 
         let transition = ProfileTransition.create Streaming Streaming
         let memoryModel = StageMemoryModel.fromSinglePeak Map memoryNeed
@@ -2285,56 +2287,65 @@ let private medianNthElementParallelCollectStage<'T when 'T: equality and 'T: (n
             memoryModel
             id
 
+let private nativeMedian name radius workers original =
+    if radius < 0 then invalidArg "radius" $"{name} expects a non-negative radius, got {radius}."
+    let scratchLength, run =
+        if KernelBackend.select $"{name} radius {radius}" (radius <= 31) then
+            let length = KernelBackend.medianScratchLength radius
+            length, KernelBackend.median length
+        else 0, original
+    medianNthElementParallelCollectStage scratchLength name radius workers run
+
 let medianNthElementUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementStage<uint16> "chunkMedianNthElementUInt16" radius medianNthElementUInt16Slice
+    medianNthElementStage<uint16> 0 "chunkMedianNthElementUInt16" radius medianNthElementUInt16Slice
 
 let medianNthElementInt16 radius : Stage<Chunk<int16>, Chunk<int16>> =
-    medianNthElementStage<int16> "chunkMedianNthElementInt16" radius medianNthElementInt16Slice
+    medianNthElementStage<int16> 0 "chunkMedianNthElementInt16" radius medianNthElementInt16Slice
 
 let medianNthElementFloat32 radius : Stage<Chunk<float32>, Chunk<float32>> =
-    medianNthElementStage<float32> "chunkMedianNthElementFloat32" radius medianNthElementFloat32Slice
+    medianNthElementStage<float32> 0 "chunkMedianNthElementFloat32" radius medianNthElementFloat32Slice
 
 let medianQuickselectUInt8 radius : Stage<Chunk<uint8>, Chunk<uint8>> =
-    medianNthElementStage<uint8> "chunkMedianQuickselectUInt8" radius medianQuickselectUInt8Slice
+    medianNthElementStage<uint8> 0 "chunkMedianQuickselectUInt8" radius medianQuickselectUInt8Slice
 
 let medianQuickselectUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementStage<uint16> "chunkMedianQuickselectUInt16" radius medianQuickselectUInt16Slice
+    medianNthElementStage<uint16> 0 "chunkMedianQuickselectUInt16" radius medianQuickselectUInt16Slice
 
 let medianQuickselectUInt16ParallelCollect radius workers : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementParallelCollectStage<uint16> "chunkMedianQuickselectUInt16" radius workers medianQuickselectUInt16Slice
+    medianNthElementParallelCollectStage<uint16> 0 "chunkMedianQuickselectUInt16" radius workers medianQuickselectUInt16Slice
 
 let medianSortUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementStage<uint16> "chunkMedianSortUInt16" radius medianSortUInt16Slice
+    medianNthElementStage<uint16> 0 "chunkMedianSortUInt16" radius medianSortUInt16Slice
 
 let medianSortUInt16ParallelCollect radius workers : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementParallelCollectStage<uint16> "chunkMedianSortUInt16" radius workers medianSortUInt16Slice
+    medianNthElementParallelCollectStage<uint16> 0 "chunkMedianSortUInt16" radius workers medianSortUInt16Slice
 
 let medianNativeNthElementUInt8 radius : Stage<Chunk<uint8>, Chunk<uint8>> =
-    medianNthElementStage<uint8> "chunkMedianNativeNthElementUInt8" radius medianNativeUInt8NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt8" radius 1 medianNativeUInt8NthSlice
 
 let medianNativeNthElementUInt8ParallelCollect radius workers : Stage<Chunk<uint8>, Chunk<uint8>> =
-    medianNthElementParallelCollectStage<uint8> "chunkMedianNativeNthElementUInt8" radius workers medianNativeUInt8NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt8" radius workers medianNativeUInt8NthSlice
 
 let medianNativeNthElementUInt16 radius : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementStage<uint16> "chunkMedianNativeNthElementUInt16" radius medianNativeUInt16NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt16" radius 1 medianNativeUInt16NthSlice
 
 let medianNativeNthElementUInt16ParallelCollect radius workers : Stage<Chunk<uint16>, Chunk<uint16>> =
-    medianNthElementParallelCollectStage<uint16> "chunkMedianNativeNthElementUInt16" radius workers medianNativeUInt16NthSlice
+    nativeMedian "chunkMedianNativeNthElementUInt16" radius workers medianNativeUInt16NthSlice
 
 let medianNativeNthElementInt32 radius : Stage<Chunk<int32>, Chunk<int32>> =
-    medianNthElementStage<int32> "chunkMedianNativeNthElementInt32" radius medianNativeInt32NthSlice
+    nativeMedian "chunkMedianNativeNthElementInt32" radius 1 medianNativeInt32NthSlice
 
 let medianNativeNthElementInt32ParallelCollect radius workers : Stage<Chunk<int32>, Chunk<int32>> =
-    medianNthElementParallelCollectStage<int32> "chunkMedianNativeNthElementInt32" radius workers medianNativeInt32NthSlice
+    nativeMedian "chunkMedianNativeNthElementInt32" radius workers medianNativeInt32NthSlice
 
 let medianNativeNthElementFloat32 radius : Stage<Chunk<float32>, Chunk<float32>> =
-    medianNthElementStage<float32> "chunkMedianNativeNthElementFloat32" radius medianNativeFloat32NthSlice
+    nativeMedian "chunkMedianNativeNthElementFloat32" radius 1 medianNativeFloat32NthSlice
 
 let medianNativeNthElementFloat32ParallelCollect radius workers : Stage<Chunk<float32>, Chunk<float32>> =
-    medianNthElementParallelCollectStage<float32> "chunkMedianNativeNthElementFloat32" radius workers medianNativeFloat32NthSlice
+    nativeMedian "chunkMedianNativeNthElementFloat32" radius workers medianNativeFloat32NthSlice
 
 let medianQuickselectInt16 radius : Stage<Chunk<int16>, Chunk<int16>> =
-    medianNthElementStage<int16> "chunkMedianQuickselectInt16" radius medianQuickselectInt16Slice
+    medianNthElementStage<int16> 0 "chunkMedianQuickselectInt16" radius medianQuickselectInt16Slice
 
 let private medianPerreaultHebertUInt8DenseRollingByteBinsYBands radius workers : Stage<Chunk<uint8>, Chunk<uint8>> =
     if radius < 0 then

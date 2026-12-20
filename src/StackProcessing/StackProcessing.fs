@@ -777,65 +777,34 @@ let separableConvolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: str
     ChunkFunctions.separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel stackProcessingWorkers
 let boxFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> radiusX radiusY radiusZ =
     ChunkFunctions.boxFilterNativeParallelCollectXYZ<'T> radiusX radiusY radiusZ stackProcessingWorkers
-let private defaultGaussianWindowSize sigma =
-    if sigma <= 0.0 then
-        invalidArg "sigma" $"Gaussian filter expects positive sigma, got {sigma}."
-    let raw = int (Math.Ceiling(2.0 * sigma + 1.0))
-    if raw % 2 = 0 then raw + 1 else raw
-
-let private radiusFromOddWindowSize name (windowSize: uint) =
-    if windowSize > uint Int32.MaxValue then
-        invalidArg name $"Gaussian filter window size is too large: {windowSize}."
-    let windowSize = int windowSize
-    if windowSize <= 0 then
-        invalidArg name $"Gaussian filter expects a positive odd window size, got {windowSize}."
-    if windowSize % 2 = 0 then
-        invalidArg name $"Gaussian filter expects an odd window size, got {windowSize}."
-    windowSize / 2
-
-let private gaussianWindowSizeOrDefault sigma windowSize =
-    windowSize |> Option.defaultWith (fun () -> uint (defaultGaussianWindowSize sigma))
-
-let gaussianFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.gaussianFilterNativeParallelCollect<'T> sigma radius stackProcessingWorkers
 let gaussianFilterXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.gaussianFilterNativeParallelCollectXYZ<'T> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    StackConvolve.gaussianFilterWindowedXYZ<'T> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ stackProcessingWorkers
+let gaussianFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigma windowSize =
+    gaussianFilterXYZ<'T> sigma windowSize sigma windowSize sigma windowSize
 let gradientVector sigma windowSize =
-    let radius = radiusFromOddWindowSize "windowSize" windowSize
-    ChunkFunctions.gradientVectorNativeParallelCollect stackProcessingWorkers sigma radius
+    gaussianFilter<float32> sigma (Some windowSize)
+    --> ChunkFunctions.gradientVectorFromSmoothed ()
 let gradientVectorXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = radiusFromOddWindowSize "windowSizeX" windowSizeX
-    let radiusY = radiusFromOddWindowSize "windowSizeY" windowSizeY
-    let radiusZ = radiusFromOddWindowSize "windowSizeZ" windowSizeZ
-    ChunkFunctions.gradientVectorNativeParallelCollectXYZ
-        stackProcessingWorkers
-        sigmaX radiusX
-        sigmaY radiusY
-        sigmaZ radiusZ
+    gaussianFilterXYZ<float32> sigmaX (Some windowSizeX) sigmaY (Some windowSizeY) sigmaZ (Some windowSizeZ)
+    --> ChunkFunctions.gradientVectorFromSmoothed ()
 let gradientMagnitudeSquared sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollect sigma radius stackProcessingWorkers
+    gaussianFilter<float32> sigma windowSize
+    --> ChunkFunctions.gradientVectorFromSmoothed ()
+    --> vectorMagnitudeSquaredFloat32
 let gradientMagnitudeSquaredXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    gaussianFilterXYZ<float32> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ
+    --> ChunkFunctions.gradientVectorFromSmoothed ()
+    --> vectorMagnitudeSquaredFloat32
 let hessianUpper sigma radius =
     ChunkFunctions.hessianUpperNativeParallelCollect sigma radius stackProcessingWorkers
 let hessianUpperXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ =
     ChunkFunctions.hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
 let laplacian sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.laplacianNativeParallelCollect sigma radius stackProcessingWorkers
+    gaussianFilter<float32> sigma windowSize
+    --> ChunkFunctions.laplacianFromSmoothed stackProcessingWorkers
 let laplacianXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    gaussianFilterXYZ<float32> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ
+    --> ChunkFunctions.laplacianFromSmoothed stackProcessingWorkers
 let sobelMagnitude () =
     ChunkFunctions.sobelMagnitudeNativeParallelCollect stackProcessingWorkers
 let sobelX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =

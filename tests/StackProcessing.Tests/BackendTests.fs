@@ -258,6 +258,86 @@ let suite =
                 compareVolume (gaussianFilterXYZ 1. None 1.3 (Some 5u) 1. (Some 3u)) 7 3 5 true (reference k)
                 checkCalls before 15L)
 
+        testCase "zero Gaussian forwards the original owner without rentals or arithmetic" <| fun _ ->
+            balanced (fun () ->
+                let c = Chunk.create<float32> (3UL,1UL,1UL)
+                        |> Chunk.withIndex (0,0,9) |> Chunk.withSourceDepth 23u
+                try
+                    c.Bytes.AsSpan().Fill 77uy
+                    (Chunk.span c)[0] <- -0.f
+                    (Chunk.span c)[1] <- BitConverter.Int32BitsToSingle 0x7fc00123
+                    let saved = Array.copy c.Bytes
+                    let before = (KernelBackend.snapshot()).Calls
+                    let rentals = (Chunk.stats()).Created
+                    for stage in [gaussianFilter 0. None; gaussianFilterXYZ -0. (Some 7u) 0. None 0. (Some 1u)] do
+                        let output = AsyncSeq.singleton (Chunk.incRef c) |> apply stage
+                                     |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                        try
+                            Expect.equal output.Length 1 "No dropped or padded planes"
+                            Expect.isTrue (obj.ReferenceEquals(output[0],c)) "Same chunk including metadata"
+                            Expect.sequenceEqual c.Bytes saved "Signed zero, NaN payload and tail"
+                        finally Array.iter Chunk.decRef output
+                    Expect.equal (Chunk.stats()).Created rentals "No temporary planes"
+                    Expect.equal (KernelBackend.snapshot()).Calls before "No kernels"
+                finally Chunk.decRef c)
+
+        testCase "Gaussian validates skipped axes and runs only active passes" <| fun _ ->
+            for sigma,width in [0.,Some 0u; -0.,Some 2u; 0.,Some UInt32.MaxValue; -1.,None; nan,None; infinity,None] do
+                Expect.throwsT<ArgumentException>
+                    (fun () -> gaussianFilterXYZ<float32> 0. None sigma width 0. None |> ignore) "Invalid plan"
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let taps = StackConvolve.gaussianKernel 1. 1
+                let k = Array3D.init 1 3 1 (fun _ y _ -> taps[y])
+                compareVolume (gaussianFilterXYZ 0. None 1. None 0. (Some 9u)) 7 3 5 true (reference k)
+                compareVolume (gaussianFilterXYZ 0. None 1. (Some 1u) 0. None) 1 1 1 true
+                    (fun src _ _ _ -> float ((Chunk.span src[0])[0]))
+                checkCalls before 6L)
+
+        testCase "UInt16 Gaussian uses the dedicated three-tap rounding profile" <| fun _ ->
+            checkUInt16 (gaussianFilterXYZ 1. None 1. (Some 1u) 1. (Some 1u)) 3 1 1 3 1
+                [|46155us;32012us;29087us|] [|29629us;35087us;21917us|]
+
+        testCase "typed medians match full sorted cubes with zero exterior" <| fun _ ->
+            let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (convert:int -> 'T) radius w h d =
+                balanced (fun () ->
+                    let before = (KernelBackend.snapshot()).Calls
+                    let value x y z =
+                        if x<0 || y<0 || z<0 || x>=w || y>=h || z>=d then Unchecked.defaultof<'T>
+                        else convert ((x*13+y*23+z*37)%201)
+                    let sources = Array.init d (fun z ->
+                        let c = Chunk.create<'T> (uint64 w,uint64 h,1UL)
+                        c.Bytes.AsSpan().Fill 91uy
+                        for i = 0 to w*h-1 do (Chunk.span c)[i] <- value (i%w) (i/w) z
+                        c)
+                    let saved = sources |> Array.map (fun c -> Array.copy c.Bytes)
+                    try
+                        let mutable z = 0
+                        sources |> AsyncSeq.ofSeq |> AsyncSeq.map Chunk.incRef |> apply stage
+                        |> AsyncSeq.iter (fun c ->
+                            try
+                                Expect.equal (c.Size,c.ByteLength) (sources[z].Size,sources[z].ByteLength) "Active plane"
+                                for i = 0 to w*h-1 do
+                                    let cube = [| for dz in -radius..radius do
+                                                      for dy in -radius..radius do
+                                                          for dx in -radius..radius do
+                                                              yield value (i%w+dx) (i/w+dy) (z+dz) |]
+                                    Array.sortInPlace cube
+                                    Expect.equal ((Chunk.span c)[i]) cube[cube.Length/2] $"z={z} i={i}"
+                                z <- z+1
+                            finally Chunk.decRef c)
+                        |> Async.RunSynchronously
+                        Expect.equal z d "Final partial batch"
+                        sources |> Array.iteri (fun i c -> Expect.sequenceEqual c.Bytes saved[i] "Source and tails")
+                        checkCalls before (int64 d)
+                    finally Array.iter Chunk.decRef sources)
+            check (medianUInt8 1) byte 1 5 3 5
+            check (medianUInt16 1) (fun n -> uint16 (n*311)) 1 5 3 5
+            check (medianInt32 1) (fun n -> n-115) 1 5 3 5
+            check (medianFloat32 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
+            check (StackMedian.medianNativeNthElementUInt16 2) uint16 2 1 1 1
+            check (StackMedian.medianNativeNthElementUInt8 0) byte 0 3 1 2
+
         testCase "UInt16 ties, saturation and signed fractional convolution" <| fun _ ->
             let point weight = convolve<uint16> (Array3D.create 1 1 1 weight)
             let row = [|1us;3us;5us;32768us;65535us|]
@@ -375,11 +455,11 @@ let suite =
                 vector (gradientVector 1. 3u) 3u
                 vector (hessianUpper 0. 1) 6u
                 vector (structureTensor 0. 1 1. 1) 6u
-                for stage in [laplacian 0. (Some 3u); sobelMagnitude ()] do
+                for stage in [laplacian 0. (Some 3u); laplacian 0. None; sobelMagnitude ()] do
                     input 5 3 5 |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
                 // Gradient: 3 smoothing + 3 derivatives. Hessian: 3 pure + 2 + 4 + 4 mixed.
                 // Tensor: 3 derivatives + 6 XYZ passes. Sobel: 3 + 3 + 7.
-                checkCalls before (5L * (6L+13L+21L+3L+13L)))
+                checkCalls before (5L * (6L+13L+21L+3L+3L+13L)))
 
         testCase "ordered Float32 reductions reset between runs" <| fun _ ->
             balanced (fun () ->
@@ -420,16 +500,19 @@ let suite =
             reject (fun () -> gaussianFilter<uint16> 1. (Some 65u) |> ignore)
             reject (fun () -> convolve<int16> kernel |> ignore)
             reject (fun () -> gaussianFilter<byte> 1. None |> ignore)
+            reject (fun () -> medianUInt8 32 |> ignore)
             reject (fun () -> binaryDilate 3u |> ignore)
             reject (fun () -> binaryErode 3u |> ignore)
             if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk" then
-                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 9L "Explicit fallback"
+                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 10L "Explicit fallback"
 
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
                 let before = KernelBackend.snapshot()
                 let selections =
                     [ (fun () -> convolve<float32> kernel |> ignore)
+                      (fun () -> gaussianFilter<float32> 0. None |> ignore)
+                      (fun () -> medianInt32 1 |> ignore)
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
                 for select in selections do

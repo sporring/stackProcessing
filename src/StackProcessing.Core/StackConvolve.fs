@@ -1013,30 +1013,54 @@ let boxFilterNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T
     : Stage<Chunk<'T>, Chunk<'T>> =
     boxFilterNativeParallelCollectXYZ<'T> radius radius radius workers
 
+let internal gaussianWidth radius =
+    if radius < 0 || radius > Int32.MaxValue / 2 then
+        invalidArg "radius" "Gaussian radius must describe a positive Int32 width."
+    Some (uint (2 * radius + 1))
+
+// Only the original backend needs to resolve defaults locally.
+let private originalGaussianAxis sigma width =
+    if not (Double.IsFinite sigma) || sigma < 0. then
+        invalidArg "sigma" "Expected a finite non-negative Gaussian sigma."
+    let length =
+        match width with
+        | Some n -> n
+        | None ->
+            let n = Math.Ceiling(2. * sigma + 1.)
+            if n > float Int32.MaxValue then invalidArg "sigma" "Gaussian width is too large."
+            uint n ||| 1u
+    if length > uint Int32.MaxValue || length % 2u = 0u then
+        invalidArg "windowSize" "Expected a positive odd Gaussian width within Int32."
+    if sigma = 0. then None else Some (gaussianKernel sigma (int length / 2))
+
+let internal gaussianPlanner () =
+    if KernelBackend.select "Gaussian planning" true then KernelBackend.planGaussianAxis
+    else originalGaussianAxis
+
+let gaussianFilterWindowedXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    sigmaX widthX sigmaY widthY sigmaZ widthZ workers : Stage<Chunk<'T>, Chunk<'T>> =
+    let plan = gaussianPlanner ()
+    let passes =
+        [ X, plan sigmaX widthX; Y, plan sigmaY widthY; Z, plan sigmaZ widthZ ]
+        |> List.choose (fun (axis,taps) -> taps |> Option.map (fun k -> axis,k))
+    match passes with
+    | [] -> identityStage "chunkGaussian.identity"
+    | _ ->
+        let name = $"Gaussian {typeof<'T>.Name}"
+        let finite = passes |> List.forall (snd >> Array.forall Single.IsFinite)
+        let route =
+            if typeof<'T> = typeof<float32> && passes |> List.forall (fun (a,k) -> a <> Z || k.Length <= 11) then
+                if KernelBackend.select name finite then FixedPlane else Original
+            elif KernelBackend.selectAxis<'T> name
+                    (finite && passes |> List.forall (fun (_,k) -> k.Length <= 63)) mixedAxisRounding then Dedicated
+            else Original
+        passes
+        |> List.map (fun (axis,k) -> convolveAxisStage<'T> route axis k workers)
+        |> List.reduce Stage.compose
+
 let gaussianFilterNativeParallelCollectXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    sigmaX
-    radiusX
-    sigmaY
-    radiusY
-    sigmaZ
-    radiusZ
-    workers
-    : Stage<Chunk<'T>, Chunk<'T>> =
-    let xKernel = gaussianKernel sigmaX radiusX
-    let yKernel = gaussianKernel sigmaY radiusY
-    let zKernel = gaussianKernel sigmaZ radiusZ
-    let name = $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
-    let kernels = [xKernel;yKernel;zKernel]
-    let finite = kernels |> List.forall (Array.forall Single.IsFinite)
-    let route =
-        if typeof<'T> = typeof<float32> && zKernel.Length <= 11 then
-            if KernelBackend.select name finite then FixedPlane else Original
-        elif KernelBackend.selectAxis<'T> name
-                (finite && kernels |> List.forall (fun k -> k.Length <= 63)) mixedAxisRounding then Dedicated
-        else Original
-    convolveAxisStage<'T> route X xKernel workers
-    --> convolveAxisStage<'T> route Y yKernel workers
-    --> convolveAxisStage<'T> route Z zKernel workers
+    sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers =
+    gaussianFilterWindowedXYZ<'T> sigmaX (gaussianWidth radiusX) sigmaY (gaussianWidth radiusY) sigmaZ (gaussianWidth radiusZ) workers
 
 let gaussianFilterNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigma

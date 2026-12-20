@@ -144,6 +144,49 @@ let convolve kx ky kz weights (items:Chunk<'T>[]) =
 
 type Direction = AlongX | AlongY | AlongZ
 
+// Planning does not process a plane and must not inflate kernel call counts.
+let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
+#if CHUNKPROCESSING
+    let pass = Native.PlanGaussianAxis(sigma, Option.toNullable width)
+    if pass.IsIdentity then None else Some (pass.Taps.ToArray())
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let medianScratchLength (radius:int) : int =
+#if CHUNKPROCESSING
+    let struct (_,_,length) = Native.MedianRequirements(uint64 (2*radius+1),uint64 radius,uint radius)
+    length
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let median scratchLength width height radius (items:Chunk<'T>[]) : Chunk<'T> =
+    compute (uint64 width,uint64 height,1UL) (fun dst ->
+#if CHUNKPROCESSING
+        let shape = Shape3(uint64 items.Length,uint64 height,uint64 width)
+        let planes = ReadOnlySpan<Plane>(localPlanes items)
+        let z,r = uint64 radius,uint radius
+        let output = dst.Bytes.AsSpan(0,dst.ByteLength)
+        let scratchBytes = scratchLength * sizeof<'T>
+        let pool = Buffers.ArrayPool<byte>.Shared
+        let rental = pool.Rent scratchBytes
+        try
+            let work = rental.AsSpan(0,scratchBytes)
+            if typeof<'T> = typeof<byte> then
+                Native.MedianPlaneInto(shape,z,planes,r,output,work)
+            elif typeof<'T> = typeof<uint16> then
+                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,uint16>(output),MemoryMarshal.Cast<byte,uint16>(work))
+            elif typeof<'T> = typeof<int32> then
+                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,int32>(output),MemoryMarshal.Cast<byte,int32>(work))
+            elif typeof<'T> = typeof<float32> then
+                Native.MedianPlaneInto(shape,z,planes,r,MemoryMarshal.Cast<byte,float32>(output),MemoryMarshal.Cast<byte,float32>(work))
+            else invalidArg "items" "Unsupported median type."
+        finally pool.Return rental)
+#else
+        invalidOp "No ChunkProcessing binding.")
+#endif
+
 let axisPass direction (taps:float32[]) (items:Chunk<'T>[]) : Chunk<'T> =
     compute items[0].Size (fun dst ->
 #if CHUNKPROCESSING
