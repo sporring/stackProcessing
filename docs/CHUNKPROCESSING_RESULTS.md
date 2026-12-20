@@ -1,4 +1,50 @@
-# ChunkProcessing experiment, 19 December 2026
+# ChunkProcessing experiments
+
+## UInt16 extension, 20 December 2026
+
+[Raw results](../benchmarks/ChunkBackend/results/uint16.csv), using the
+[updated binding and Zarr.NET](CHUNKPROCESSING.md#uint16-extension-20-december-2026).
+Release macOS arm64, one launch per mode, seven steady trials after three
+initial runs. The 33x64x131 ZYX volume is uniform random UInt16 (seed
+20261219), with a tail beyond the Rust 128-sample block. Signed normalized
+fixed kernels and sigma 1 Gaussian. Compare all output voxels to C++, not
+an FFT approximation. **All 15 pairs matched byte for byte**, including
+TIFF and Zarr readback. Separate unit tests check intermediate rounding.
+
+W = host workers. Candidate is strict Rust except Gaussian 7, which uses
+C++ X/Y and Rust Z with exactly one reported partial selection per trial.
+The benchmark checks the Rust call count each trial. The first UInt16
+selection includes a cached arithmetic check using tiny pooled C++ fixtures.
+Rentals below are from the last trial; all were returned. The two parallel
+resident Gaussian candidates reached one more simultaneously live plane
+(16,768 bytes) with unchanged total rentals. No extra conversion plane
+was allocated. The I/O cases have identical peak live bytes; do not infer
+a Zarr.NET version speedup from differently sized experiments.
+
+| Scope | Op and width | W | C++ ms | Candidate ms | Speedup | Peak live bytes C++ / candidate | Rents | Rust calls |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| memory | convolve16 3 | 1 | 16.53 | 1.76 | 9.38 | 586880 / 586880 | 35 | 33 |
+| memory | convolve16 5 | 1 | 41.20 | 5.65 | 7.29 | 603648 / 603648 | 37 | 33 |
+| memory | convolve16 7 | 1 | 117.28 | 13.06 | 8.98 | 620416 / 620416 | 39 | 33 |
+| memory | convolve16 11 | 1 | 455.46 | 48.25 | 9.44 | 653952 / 653952 | 43 | 33 |
+| memory | gaussian16 3 | 1 | 26.23 | 2.65 | 9.90 | 620416 / 620416 | 101 | 99 |
+| memory | gaussian16 7 | 1 | 27.16 | 20.00 | 1.36 | 687488 / 687488 | 105 | 33 |
+| memory | convolve16 5 | 3 | 21.87 | 3.00 | 7.29 | 637184 / 637184 | 37 | 33 |
+| memory | gaussian16 3 | 3 | 26.89 | 2.48 | 10.86 | 704256 / 721024 | 101 | 99 |
+| memory | gaussian16 7 | 3 | 27.98 | 20.25 | 1.38 | 737792 / 754560 | 105 | 33 |
+| tiff | convolve16 5 | 3 | 39.08 | 21.16 | 1.85 | 167680 / 167680 | 70 | 33 |
+| tiff | gaussian16 3 | 3 | 44.41 | 20.68 | 2.15 | 167680 / 167680 | 134 | 99 |
+| tiff | gaussian16 7 | 3 | 42.65 | 38.07 | 1.12 | 201216 / 201216 | 138 | 33 |
+| zarr | convolve16 5 | 3 | 132.20 | 120.07 | 1.10 | 167680 / 167680 | 70 | 33 |
+| zarr | gaussian16 3 | 3 | 179.89 | 174.60 | 1.03 | 167680 / 167680 | 134 | 99 |
+| zarr | gaussian16 7 | 3 | 187.93 | 185.01 | 1.02 | 201216 / 201216 | 138 | 33 |
+
+Release StackProcessing.Tests: 84/84 with the original backend and 84/84
+in preferred mode, 12/12 focused checks in strict mode. The full Rust
+7-tap Gaussian originally failed the exact comparison. See the [axis
+rounding request](CHUNKPROCESSING_REQUIREMENTS.md) before extending it.
+
+## Initial experiment, 19 December 2026
 
 **Keep the current default.** The Rust kernels are viable for finite Float32
 convolution, Float32 Gaussian passes and UInt16 masks. The resident gains

@@ -40,7 +40,7 @@ let private available () =
     | :? IO.FileNotFoundException | :? IO.FileLoadException | :? BadImageFormatException -> false
 
 // Resolve at construction, before taking ownership of any stream elements.
-let select operation supported =
+let private selectChecked operation supported compatible =
     match Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") with
     | null | "" | "stack" -> false
     | ("chunk" | "require") as mode ->
@@ -56,8 +56,28 @@ let select operation supported =
             if mode = "require" then raise (PlatformNotSupportedException reason)
             eprintfn "%s Using StackProcessing." reason
             false
+        elif not (compatible ()) then
+            Interlocked.Increment(&unsupported) |> ignore
+            let reason = $"Incompatible UInt16 multiply-add rounding for {operation}."
+            if mode = "require" then raise (NotSupportedException reason)
+            eprintfn "%s Using StackProcessing." reason
+            false
         else true
     | value -> invalidArg "STACKPROCESSING_BACKEND" $"Expected stack, chunk or require, got '{value}'."
+
+let select operation supported = selectChecked operation supported (fun () -> true)
+
+let selectConvolution<'T> operation supported (uint16Compatible:Lazy<bool>) =
+    selectChecked operation
+        (supported && (typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16>))
+        (fun () -> typeof<'T> <> typeof<uint16> || uint16Compatible.Value)
+
+let reportPartialGaussian () =
+    let reason = "UInt16 Gaussian X/Y passes wider than three taps require StackProcessing rounding."
+    Interlocked.Increment(&unsupported) |> ignore
+    if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "require" then
+        raise (NotSupportedException reason)
+    eprintfn "%s Using ChunkProcessing for the remaining axes." reason
 
 let thresholdInto (level:uint16) (src:Chunk<'T>) (dst:Chunk<byte>) : unit =
 #if CHUNKPROCESSING
@@ -75,9 +95,16 @@ let convolveInto (kx:int) (ky:int) (kz:int) (weights:float32[]) (items:Chunk<'T>
     let planes = Array.init items.Length (fun i ->
         let c = items[i]
         Plane(uint64 i, c.Bytes, c.ByteLength))
-    Native.ConvolvePlaneInto(uint64 kz,h,w,uint64 (kz/2), ReadOnlySpan<Plane>(planes),
-        uint64 kz,uint64 ky,uint64 kx, ReadOnlySpan<float32>(weights),
-        MemoryMarshal.Cast<byte,float32>(dst.Bytes.AsSpan(0,dst.ByteLength)))
+    let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+    if typeof<'T> = typeof<uint16> then
+        Native.ConvolvePlaneInto(uint64 kz,h,w,uint64 (kz/2), ReadOnlySpan<Plane>(planes),
+            uint64 kz,uint64 ky,uint64 kx, ReadOnlySpan<float32>(weights),
+            MemoryMarshal.Cast<byte,uint16>(active))
+    elif typeof<'T> = typeof<float32> then
+        Native.ConvolvePlaneInto(uint64 kz,h,w,uint64 (kz/2), ReadOnlySpan<Plane>(planes),
+            uint64 kz,uint64 ky,uint64 kx, ReadOnlySpan<float32>(weights),
+            MemoryMarshal.Cast<byte,float32>(active))
+    else invalidArg "dst" "Expected a UInt16 or Float32 destination."
 #else
     invalidOp "No ChunkProcessing binding."
 #endif

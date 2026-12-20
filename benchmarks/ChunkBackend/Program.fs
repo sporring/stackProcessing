@@ -27,7 +27,8 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
                            and 'U:equality and 'U:struct and 'U:(new:unit -> 'U) and 'U :> ValueType>
     dir scope w h d passes (makeStage:unit -> Stage<Chunk<'T>,Chunk<'U>>) =
     let mode = Environment.GetEnvironmentVariable "STACKPROCESSING_BACKEND"
-    if mode <> "stack" && mode <> "require" then failwith "Specify stack or require"
+    let mixed = mode="chunk" && passes=3 && typeof<'T> = typeof<uint16>
+    if mode <> "stack" && mode <> "require" && not mixed then failwith "Specify stack or require"
     let path name = Path.Combine(dir,name)
     let resident = scope="memory"
     let input =
@@ -42,10 +43,12 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
         stream() |> apply (writer scope (path "input") d) |> consume ignore
         Array.iter C.decRef input
 
-    let checkCalls before =
+    let checkCalls (before:KernelBackend.Counters) =
         let counters = KernelBackend.snapshot()
-        let expected = if mode="require" then int64 (passes*d) else 0L
-        if counters.Calls-before <> expected || counters.Unsupported+ counters.Unavailable+counters.Errors <> 0L then
+        let expected = if mixed then int64 d elif mode="require" then int64 (passes*d) else 0L
+        let fallback = if mixed then 1L else 0L
+        if counters.Calls-before.Calls <> expected || counters.Unsupported-before.Unsupported <> fallback ||
+           counters.Unavailable+counters.Errors <> 0L then
             failwithf "Expected %d Rust calls per trial: %A" expected counters
 
     let mutable peak = 0L
@@ -59,7 +62,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
     if not resident then C.resetStats()
     for i = 0 to 9 do
         let initial = C.stats()
-        let before = (KernelBackend.snapshot()).Calls
+        let before = KernelBackend.snapshot()
         let allocated = GC.GetTotalAllocatedBytes(true)
         let start = Stopwatch.GetTimestamp()
         let stage = makeStage()
@@ -77,7 +80,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
         peak <- max peak s.PeakLiveBytes
         rentals <- s.Created - initial.Created
         returns <- s.Released - initial.Released
-        calls <- (KernelBackend.snapshot()).Calls-before
+        calls <- (KernelBackend.snapshot()).Calls-before.Calls
 
     let rss = Process.GetCurrentProcess().PeakWorkingSet64
     use output = File.Create(path "result")
@@ -85,7 +88,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
         try output.Write(c.Bytes,0,c.ByteLength)
         finally C.decRef c
     if resident then
-        let before = (KernelBackend.snapshot()).Calls
+        let before = KernelBackend.snapshot()
         stream() |> apply (makeStage()) |> consume save
         checkCalls before
         for c in input do
@@ -107,11 +110,13 @@ let private paired (args: string[]) =
     match op with
     | "threshold" -> measure<uint16,byte> dir scope w h d 1 (fun () -> threshold 32767.2)
     | "gaussian" -> measure<float32,float32> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
-    | "convolve" ->
+    | "gaussian16" -> measure<uint16,uint16> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
+    | "convolve" | "convolve16" ->
         use f = new BinaryReader(File.OpenRead(Path.Combine(dir,"weights")))
         let weights = Array.init (k*k*k) (fun _ -> f.ReadSingle())
         let kernel = Array3D.init k k k (fun x y z -> weights[(z*k+y)*k+x])
-        measure<float32,float32> dir scope w h d 1 (fun () -> convolve kernel)
+        if op="convolve16" then measure<uint16,uint16> dir scope w h d 1 (fun () -> convolve kernel)
+        else measure<float32,float32> dir scope w h d 1 (fun () -> convolve kernel)
     | _ -> invalidArg "operation" op
     0
 

@@ -580,6 +580,30 @@ let private convolveNativeFixedKernelSlices<'T when 'T: equality and 'T: (new: u
         for i in 0 .. retainedInputHandles - 1 do
             inputHandles[i].Free()
 
+// The Rust UInt16 kernel fuses each multiply-add. The C++ compiler may not:
+// 7 * float32(1/7) - 0.5 rounds to 1 when fused, otherwise to 0.
+let private uint16Contraction = lazy (
+    let taps = [|-0.5f; 1.f/7.f; 0.f|]
+    let plan = createKernelPlan (Array3D.init 3 1 1 (fun x _ _ -> taps[x]))
+    let planes = Array.init 3 (fun _ -> Chunk.create<uint16> (3UL,3UL,1UL))
+    let check (c:Chunk<uint16>) =
+        try (Chunk.span c)[4] = 1us
+        finally Chunk.decRef c
+    try
+        (Chunk.span planes[0]).Fill 1us
+        (Chunk.span planes[1]).Fill 10us
+        (Chunk.span planes[2]).Fill 10us
+        (Chunk.span planes[1])[1] <- 1us
+        (Chunk.span planes[1])[3] <- 1us
+        (Chunk.span planes[1])[4] <- 7us
+        let fixedOutput = convolveNativeFixedKernelSlices 3 3 plan taps 0 1 [|planes[1]|]
+        check fixedOutput.Head &&
+        check (ChunkKernel.convolveNativeX taps planes[1]) &&
+        check (ChunkKernel.convolveNativeY taps planes[1]) &&
+        check (ChunkKernel.convolveNativeZ taps planes)
+    finally
+        Array.iter Chunk.decRef planes)
+
 let private chunkConvolveFixedKernelStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (kernel: float32[,,])
     batchSize
@@ -662,8 +686,8 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
     let plan = createKernelPlan kernel
     let nativeKernel = flattenKernelForNative kernel
     let useChunkProcessing =
-        KernelBackend.select $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
-            (typeof<'T> = typeof<float32> && plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel)
+        KernelBackend.selectConvolution<'T> $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
+            (plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel) uint16Contraction
     let outputBatchSize = batchSize
     let windowLength = plan.Depth
     let elementSize = uint64 (Marshal.SizeOf<'T>())
@@ -952,11 +976,16 @@ let gaussianFilterNativeParallelCollectXYZ<'T when 'T: equality and 'T: (new: un
     let xKernel = gaussianKernel sigmaX radiusX
     let yKernel = gaussianKernel sigmaY radiusY
     let zKernel = gaussianKernel sigmaZ radiusZ
-    if KernelBackend.select $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
-        (typeof<'T> = typeof<float32> && zKernel.Length <= 11 &&
-         [xKernel;yKernel;zKernel] |> List.forall (Array.forall Single.IsFinite)) then
-        convolveAxisStage<'T> true X xKernel workers
-        --> convolveAxisStage<'T> true Y yKernel workers
+    if KernelBackend.selectConvolution<'T> $"Gaussian {typeof<'T>.Name} Z={zKernel.Length}"
+        (zKernel.Length <= 11 && [xKernel;yKernel;zKernel] |> List.forall (Array.forall Single.IsFinite))
+        uint16Contraction then
+        // Wide C++ X/Y reductions can round vector products separately from
+        // the sum. The v1 UInt16 binding always fuses, including at half ties.
+        let useX = typeof<'T> <> typeof<uint16> || xKernel.Length <= 3
+        let useY = typeof<'T> <> typeof<uint16> || yKernel.Length <= 3
+        if not (useX && useY) then KernelBackend.reportPartialGaussian ()
+        convolveAxisStage<'T> useX X xKernel workers
+        --> convolveAxisStage<'T> useY Y yKernel workers
         --> convolveAxisStage<'T> true Z zKernel workers
     else
         separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel workers

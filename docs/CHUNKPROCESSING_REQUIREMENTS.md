@@ -1,7 +1,8 @@
 # Requests for the ChunkProcessing development thread
 
-Against private v1 at 639aeebe. These are proposed .NET interfaces, not current
-exports. Mirror them in a versioned C ABI with checked element counts, status
+Initially against private v1 at 639aeebe. The UInt16 plane overload is now
+available at 75ed471. Remaining requests below are proposals. Mirror them
+in a versioned C ABI with checked element counts, status
 codes and feature detection. Don't change existing v1 semantics. Provide
 64-bit Windows, Linux and macOS builds. Rust remains synchronous, single
 threaded, without IO, pool management or callbacks. Host supplies all memory.
@@ -17,7 +18,7 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing 27da9d61 behavior, not a translation of unreviewed C++.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
-## 1. UInt16 fixed kernel
+## 1. UInt16 fixed kernel (implemented)
 
 ```csharp
 void ConvolvePlaneInto(ulong depth, ulong height, ulong width, ulong z,
@@ -25,7 +26,7 @@ void ConvolvePlaneInto(ulong depth, ulong height, ulong width, ulong z,
     ReadOnlySpan<float> weights, Span<ushort> output);
 ```
 
-Add the u16 source and output specialization, not a cast around the f32
+Keep the u16 source and output specialization, not a cast around the f32
 interface. Support positive odd lengths including 1 and at least kz through
 11. Advertise the actual limit. Match the fixed native StackProcessing
 cross-correlation in Z,Y,X iteration order. Use Float32 products and sum.
@@ -37,11 +38,28 @@ dispatch on that configuration. Test negative taps, both saturation limits,
 seam impulses, nonsymmetric and non-cubic kernels, and 3,5,7,11 cubes.
 Only the clipped radius kz/2 and WH output are needed.
 
-## 2. Axis passes for streaming Gaussian
+## 2. Axis passes for streaming Gaussian (rounding blocker)
 
-No new whole-volume Gaussian call is needed. First use the above overload
-and existing Float32 operation with two singleton dimensions. If benchmarks
-justify specialization, offer overloads for float and ushort:
+The fused UInt16 plane overload works for fixed 3D and Z and the tested
+short X/Y passes. Do not silently change its arithmetic. The optimized
+Apple arm64 C++ axis kernels can round a vector block's products separately
+and fuse the tail. A fused-only replacement differs by one at some voxels.
+For sigma 1, seven StackProcessing taps, check the following center samples
+against the actual X and Y passes (before further smoothing):
+
+- X row [12070,64950,5757,24685,29366,62365,49555]: 25500 vs fused 25501.
+- Y column, width 1, [41578,18487,40871,38259,12279,44097,27252]:
+  31817 vs fused 31816.
+
+Add a tested compatibility profile for the axis interface below, including
+truncated rows at both physical borders. Compare every intermediate byte
+against the target C++ release across widths 1, 3, 128 and 131, lengths
+3, 5, 7, 9 and 11 and mixed supports. Document compiler/CPU limits and
+decline unsupported cases before writing. Until then StackProcessing uses
+the original X/Y stage for each UInt16 axis wider than three taps.
+
+No new whole-volume Gaussian call is needed. Keep using plane convolution
+with two singleton dimensions for compatible axes. Prioritize ushort for:
 
 ```csharp
 void ConvolveAxisPlaneInto(ulong depth, ulong height, ulong width, ulong z,

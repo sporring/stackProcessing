@@ -108,6 +108,42 @@ equate allocation with RSS. Only address/descriptor traffic is allowed at
 interop. Recheck TIFF and Zarr separately from resident stages. Keep timings
 out of routine tests.
 
+## UInt16 extension, 20 December 2026
+
+Starting StackProcessing 597b5a66, ChunkProcessing 75ed471 (including
+the working tree with its untracked Zarr optimization note), Zarr.NET
+4375831. This supersedes the original missing-binding note in item 3.
+Rebuild **both** wrapper and Rust library: older ABI v1 pairs lack
+`cp_v1_convolve_u16`. The current `Native.ConvolvePlaneInto` overload
+takes the same arguments as Float32 except for a `Span<ushort>` destination.
+
+Use the existing fixed and axis stage paths for UInt16 with the same
+odd finite taps, depth limit, order, halo, physical borders and metadata.
+ZYX tap order, fused Float32 multiply-add, then saturating nearest-even
+conversion to UInt16 (NaN maps to zero). Gaussian uses exactly the original
+normalized taps and writes a pooled UInt16 plane **after each axis**.
+No Float32 image, extra halo storage or full-volume scratch. The Rust kernel
+uses at most 128 Float32 partial sums on the stack per worker.
+
+Before dispatch, check the installed C++ arithmetic once per process using
+the ChunkProcessing contraction witness: [1,7,10] with taps [-0.5,1/7,0]
+must give center 1 (separate rounding yields 0). Check fixed and each axis.
+An incompatible build keeps the original implementation or rejects strict
+selection. Require exact whole-volume comparison with C++ including signed
+fractional kernels, half ties, row tails, short windows and singleton axes.
+Check X, XY and XYZ separately and count all three native calls per slice.
+
+**Compatibility correction after the first full-volume test:** a 7-tap
+Gaussian differed by one despite matching the three-tap probe. The local
+optimized C++ X pass uses separately rounded vector products and a fused
+tail. Y can do so on a one-column image. Fixed 3D and Z did not exhibit
+this difference. V1 cannot request the axis-specific rounding. Therefore
+in preferred mode keep any UInt16 X or Y pass longer than three taps in
+C++, with the remaining eligible passes in Rust. Strict mode must reject
+such a stage before input, even if Z is supported. Preserve the existing
+whole-stage fallback for Z > 11 or invalid taps. Never change taps, tolerate
+a one-unit discrepancy or round only the final volume.
+
 ## What is wired up
 
 The public DSL has no new parameters. Set the environment variable **before**
@@ -117,9 +153,9 @@ the binding, `chunk` and `require` dispatch:
 | DSL | Eligible | Successful calls |
 |---|---|---|
 | threshold | UInt16 to byte, slices or thick chunks | One per input |
-| convolve | Float32 slices, finite odd kernel, Z length up to 11 | One per output |
-| gaussianFilter, gaussianFilterXYZ | Float32 slices, finite taps, Z length up to 11 | Three per output, one per axis |
-| convolve on UInt16, integer Gaussian, binaryErode, binaryDilate | No compatible binding | Explicit fallback or strict rejection |
+| convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
+| gaussianFilter, gaussianFilterXYZ | UInt16 or Float32 slices, finite taps, Z length up to 11 | Three per output, minus one per UInt16 X/Y axis wider than three taps in preferred mode |
+| Other convolution and Gaussian types, binaryErode, binaryDilate | No compatible binding | Explicit fallback or strict rejection |
 
 The Gaussian route uses Rust **convolution**, not Rust's whole Gaussian plan.
 Keep `stack` for nonfinite samples or potentially overflowing sums. The
@@ -190,6 +226,7 @@ STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequ
 STACKPROCESSING_BACKEND=require dotnet "$tests/StackProcessing.Tests.dll" --sequenced --filter-test-case "matches managed float32 convolution"
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/paired.csv"
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/reverse.csv" --reverse
+.venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py "$bench/ChunkBackend.dll" "$out/uint16.csv" --uint16
 DOTNET_TieredCompilation=0 dotnet "$bench/ChunkBackend.dll" batch
 ```
 

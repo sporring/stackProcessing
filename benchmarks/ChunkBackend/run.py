@@ -14,7 +14,18 @@ import tempfile
 import numpy as np
 
 
-def cases():
+def cases(uint16=False):
+    if uint16:
+        shape = (33, 64, 131)
+        for k in (3, 5, 7, 11):
+            yield "memory", "convolve16", shape, k, 1
+        for k in (3, 7):
+            yield "memory", "gaussian16", shape, k, 1
+        for scope in ("memory", "tiff", "zarr"):
+            yield scope, "convolve16", shape, 5, 3
+            yield scope, "gaussian16", shape, 3, 3
+            yield scope, "gaussian16", shape, 7, 3
+        return
     for shape in [(17, 32, 48), (64, 96, 128), (48, 256, 320)]:
         yield "memory", "threshold", shape, 0, 1
         yield "memory", "convolve", shape, 3, 1
@@ -35,14 +46,21 @@ def fixture(op, shape, k):
     if op == "threshold":
         src = rng.integers(65536, size=shape, dtype=np.uint16)
         return src, np.empty(0, np.float32), (src >= 32768).astype(np.uint8)
-    src = rng.uniform(-1, 1, shape).astype(np.float32)
-    if op == "convolve":
+    if op.endswith("16"):
+        src = rng.integers(65536, size=shape, dtype=np.uint16)
+    else:
+        src = rng.uniform(-1, 1, shape).astype(np.float32)
+    if op.startswith("convolve"):
         weights = np.random.default_rng(20261219+k).uniform(-1, 1, (k, k, k))
         weights = (weights / np.abs(weights).sum()).astype(np.float32)
     else:
         taps = np.exp(-0.5 * (np.arange(k) - k//2)**2)
         taps /= taps.sum()
         weights = np.einsum("i,j,k->ijk", taps, taps, taps)
+    if op.endswith("16"):
+        # Exact integer oracle: run the existing C++ pipeline on identical input.
+        # Float64 FFT would not model per-tap FMA or rounded axis intermediates.
+        return src, weights, None
     size = tuple(n + k - 1 for n in shape)
     a = np.fft.rfftn(src.astype(float), s=size, axes=(0, 1, 2))
     b = np.fft.rfftn(np.flip(weights).astype(float), s=size, axes=(0, 1, 2))
@@ -72,14 +90,14 @@ def run(dll, mode, scope, op, src, weights, workers, k):
             report = json.loads(log.read().splitlines()[-1])
             if hasattr(os, "wait4"):
                 report["rss"] = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-        dtype = np.uint8 if op == "threshold" else np.float32
+        dtype = np.uint8 if op == "threshold" else src.dtype
         output = np.fromfile(path / "result", dtype=dtype).reshape(src.shape)
         return output, report
 
 
 def check(output, expected):
     err = np.abs(output.astype(float) - expected)
-    tol = 0 if output.dtype == np.uint8 else 1e-6 * (1 + np.abs(expected))
+    tol = 0 if output.dtype.kind == "u" else 1e-6 * (1 + np.abs(expected))
     if not np.all(err <= tol):
         raise ValueError(f"Failed full-volume validation, max error {err.max()}")
     return err.max()
@@ -90,6 +108,7 @@ def main():
     parser.add_argument("dll", type=Path)
     parser.add_argument("csv", type=Path)
     parser.add_argument("--scope", choices=["memory", "tiff", "zarr"])
+    parser.add_argument("--uint16", action="store_true", help="UInt16 convolution and Gaussian vs C++")
     parser.add_argument("--reverse", action="store_true", help="Reverse each backend pair")
     args = parser.parse_args()
     with args.csv.open("x", newline="") as stream:
@@ -99,15 +118,18 @@ def main():
                          "rents", "returns", "rust_calls", "max_error", "pair_error",
                          "output_sha256", "first_ms", "warm1_ms", "warm2_ms",
                          *[f"run{i}_ms" for i in range(1, 8)]])
-        for i, (scope, op, shape, k, workers) in enumerate(cases()):
+        for i, (scope, op, shape, k, workers) in enumerate(cases(args.uint16)):
             if args.scope and scope != args.scope:
                 continue
             src, weights, ref = fixture(op, shape, k)
-            modes = ("stack", "require") if i % 2 == 0 else ("require", "stack")
+            candidate = "chunk" if op == "gaussian16" and k > 3 else "require"
+            modes = ("stack", candidate) if i % 2 == 0 else (candidate, "stack")
             if args.reverse:
                 modes = modes[::-1]
             pair = {m: run(args.dll, m, scope, op, src, weights, workers, k) for m in modes}
-            delta = check(pair["require"][0], pair["stack"][0])
+            delta = check(pair[candidate][0], pair["stack"][0])
+            if ref is None:
+                ref = pair["stack"][0]
             errors = {m: check(pair[m][0], ref) for m in modes}
             for m, (out, r) in pair.items():
                 ms = statistics.median(r["samples"][3:])
