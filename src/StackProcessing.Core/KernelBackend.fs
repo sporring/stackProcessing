@@ -170,6 +170,48 @@ let threshold<'T when 'T:equality> level =
 let convolve kx ky kz weights (items:Chunk<'T>[]) =
     compute items[0].Size (convolveInto kx ky kz weights items)
 
+// The dense overload accumulates in Float64. Only use it where every
+// Float32 product and partial sum is exact, with or without contraction.
+let exactIntegerXY<'T> (weights:float32[]) =
+    let maxPixel =
+        if typeof<'T> = typeof<byte> then 255.
+        elif typeof<'T> = typeof<sbyte> then 128.
+        elif typeof<'T> = typeof<int16> then 32768.
+        else 0.
+    let limit = 16777216. // 2^24
+    let mutable scale = 1.
+    let mutable total = 0.
+    let mutable valid = maxPixel > 0.
+    for tap in weights do
+        if valid then
+            let weight = Math.Abs(float tap)
+            while scale < limit && weight * scale <> Math.Truncate(weight * scale) do
+                scale <- scale * 2.
+                total <- total * 2.
+            let units = weight * scale
+            total <- total + units
+            valid <- units = Math.Truncate units && total * maxPixel <= limit
+    valid
+
+let correlateXY (kx:int) (ky:int) (weights:float32[]) (src:Chunk<'T>) : Chunk<'T> =
+#if CHUNKPROCESSING
+    let w,h,_ = src.Size
+    let shape = Shape3(1UL,h,w)
+    let kernel = Shape3(1UL,uint64 ky,uint64 kx)
+    compute src.Size (fun dst ->
+        let taps = ReadOnlySpan<float32>(weights)
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then
+            Native.CorrelateInto(shape,samples<byte> src.Bytes src.ByteLength,kernel,taps,active)
+        elif typeof<'T> = typeof<sbyte> then
+            Native.CorrelateInto(shape,samples<sbyte> src.Bytes src.ByteLength,kernel,taps,MemoryMarshal.Cast<byte,sbyte>(active))
+        elif typeof<'T> = typeof<int16> then
+            Native.CorrelateInto(shape,samples<int16> src.Bytes src.ByteLength,kernel,taps,MemoryMarshal.Cast<byte,int16>(active))
+        else invalidArg "src" "Unsupported integer XY convolution type.")
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
 type Direction = AlongX | AlongY | AlongZ
 
 // Planning does not process a plane and must not inflate kernel call counts.
@@ -354,6 +396,235 @@ let inline private invoke f =
     with _ ->
         Interlocked.Increment(&errors) |> ignore
         reraise()
+
+let selectGeometry<'T> name =
+    let t = typeof<'T>
+    // Interpolation and Euler coordinates depend on the target's FMA profile.
+    let verified = OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture = Architecture.Arm64
+    select $"{name}.{t.Name}" (verified &&
+        (t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> ||
+         t = typeof<int16> || t = typeof<int32> || t = typeof<float32>))
+
+#if CHUNKPROCESSING
+let private geometryShape (src:Chunk<'T>) =
+    let w,h,d = src.Size
+    if d <> 1UL || w = 0UL || h = 0UL || w > uint64 Int32.MaxValue || h > uint64 Int32.MaxValue then
+        invalidArg "src" "Expected a nonempty XY plane."
+    Shape2(h,w)
+
+let private geometrySize (w:uint) (h:uint) =
+    if w = 0u || h = 0u || w > uint Int32.MaxValue || h > uint Int32.MaxValue then
+        invalidArg "size" "Expected positive output dimensions fitting Int32."
+    uint64 w,uint64 h,1UL
+
+let private sampling nearest = if nearest then Interpolation.Nearest else Interpolation.Linear
+#endif
+
+let resample2D nearest (width:uint) (height:uint) (sx:float) (sy:float) (src:Chunk<'T>) : Chunk<'T> =
+#if CHUNKPROCESSING
+    let input = geometryShape src
+    let output = Shape2(uint64 height,uint64 width)
+    let mode = sampling nearest
+    compute (geometrySize width height) (fun dst ->
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<byte> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,byte>(active))
+        elif typeof<'T> = typeof<sbyte> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<sbyte> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,sbyte>(active))
+        elif typeof<'T> = typeof<uint16> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<uint16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,uint16>(active))
+        elif typeof<'T> = typeof<int16> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<int16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int16>(active))
+        elif typeof<'T> = typeof<int32> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<int32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<float32> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<float32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        else invalidArg "src" "Unsupported resampling type.")
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let resizePair nearest (width:uint) (height:uint) (sx:float) (sy:float) (fraction:float)
+               (lower:Chunk<'T>) (upper:Chunk<'T>) : Chunk<'T> =
+#if CHUNKPROCESSING
+    let input = geometryShape lower
+    if lower.Size <> upper.Size then invalidArg "upper" "Expected equal source plane sizes."
+    let output = Shape2(uint64 height,uint64 width)
+    let mode = sampling nearest
+    compute (geometrySize width height) (fun dst ->
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<byte> lower.Bytes lower.ByteLength,samples<byte> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,byte>(active))
+        elif typeof<'T> = typeof<sbyte> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<sbyte> lower.Bytes lower.ByteLength,samples<sbyte> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,sbyte>(active))
+        elif typeof<'T> = typeof<uint16> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<uint16> lower.Bytes lower.ByteLength,samples<uint16> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,uint16>(active))
+        elif typeof<'T> = typeof<int16> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<int16> lower.Bytes lower.ByteLength,samples<int16> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,int16>(active))
+        elif typeof<'T> = typeof<int32> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<int32> lower.Bytes lower.ByteLength,samples<int32> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<float32> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<float32> lower.Bytes lower.ByteLength,samples<float32> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        else invalidArg "lower" "Unsupported resize type.")
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let euler2D (inverse:bool) (cx:float,cy:float,angle:float) (dx:float,dy:float) (src:Chunk<'T>) : Chunk<'T> =
+#if CHUNKPROCESSING
+    let shape = geometryShape src
+    compute src.Size (fun dst ->
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<byte> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,byte>(active))
+        elif typeof<'T> = typeof<sbyte> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<sbyte> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,sbyte>(active))
+        elif typeof<'T> = typeof<uint16> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<uint16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,uint16>(active))
+        elif typeof<'T> = typeof<int16> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<int16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int16>(active))
+        elif typeof<'T> = typeof<int32> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<int32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<float32> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<float32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        else invalidArg "src" "Unsupported Euler type.")
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : Chunk<float32> list =
+#if CHUNKPROCESSING
+    // Drop only our empty padding markers. A complete interior halo puts
+    // the local virtual background strictly outside the emitted band.
+    let mutable first = 0
+    let mutable last = items.Length
+    while first < start && items[first].Size = (0UL,0UL,0UL) do first <- first+1
+    while last > start+count && items[last-1].Size = (0UL,0UL,0UL) do last <- last-1
+    let size = items[start].Size
+    let w,h,d = size
+    if d <> 1UL || w = 0UL || h = 0UL then invalidArg "items" "Expected nonempty mask planes."
+    let masks = Array.init (last-first) (fun i ->
+        let c = items[first+i]
+        if c.Size <> size then invalidArg "items" "Expected equal mask plane sizes."
+        Plane(uint64 i,c.Bytes,c.ByteLength))
+    let shape = Shape3(uint64 masks.Length,h,w)
+    let scratch = Native.DistanceScratchFor(shape,uint count,radius)
+    let fieldPool = Buffers.ArrayPool<double>.Shared
+    let linePool = Buffers.ArrayPool<byte>.Shared
+    let outputs = Array.zeroCreate<Chunk<float32>> count
+    let mutable rented = 0
+    let run (field:double[]) (line:byte[]) =
+        try
+            let destinations = Array.init count (fun i ->
+                let c = Chunk.create<float32> size
+                outputs[i] <- c
+                rented <- rented+1
+                Plane(uint64 (start-first+i),c.Bytes,c.ByteLength))
+            invoke (fun () ->
+                Native.SignedDistanceSlabInto(shape,radius,ReadOnlySpan<Plane>(masks),
+                    ReadOnlySpan<Plane>(destinations),field.AsSpan(0,scratch.FieldLength),line.AsSpan(0,scratch.LineBytes)))
+            Array.toList outputs
+        with _ ->
+            for i = 0 to rented-1 do Chunk.decRef outputs[i]
+            reraise()
+    let field = fieldPool.Rent scratch.FieldLength
+    try
+        let line = linePool.Rent scratch.LineBytes
+        try run field line
+        finally linePool.Return line
+    finally
+        fieldPool.Return field
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+type VectorStencil = Gradient | Hessian
+type ScalarStencil = Laplacian | SobelMagnitude
+
+#if CHUNKPROCESSING
+let private stencilShape (items:Chunk<float32>[]) =
+    if items.Length <> 3 then invalidArg "items" "Expected three planes."
+    let w,h,d = items[1].Size
+    for c in items do
+        if d <> 1UL || c.Size <> items[1].Size then
+            invalidArg "items" "Expected equal XY planes of depth one."
+    Shape3(3UL,h,w)
+#endif
+
+let vectorStencil (op:VectorStencil) (items:Chunk<float32>[]) : VectorChunk<float32> =
+#if CHUNKPROCESSING
+    let shape = stencilShape items
+    let center = items[1]
+    let outputs = Array.zeroCreate<Chunk<float32>> (match op with Gradient -> 3 | Hessian -> 6)
+    let mutable rented = 0
+    try
+        while rented < outputs.Length do
+            outputs[rented] <- Chunk.create<float32> center.Size |> Chunk.withSameIndex center
+            rented <- rented + 1
+        invoke (fun () ->
+            let planes = ReadOnlySpan<Plane>(localPlanes items)
+            match op with
+            | Gradient ->
+                Native.GradientPlaneInto(shape,1UL,planes,
+                    Chunk.span outputs[0],Chunk.span outputs[1],Chunk.span outputs[2])
+            | Hessian ->
+                Native.HessianPlaneInto(shape,1UL,planes,
+                    Chunk.span outputs[0],Chunk.span outputs[1],Chunk.span outputs[2],
+                    Chunk.span outputs[3],Chunk.span outputs[4],Chunk.span outputs[5]))
+        { SpatialSize = center.Size; Components = outputs }
+    with _ ->
+        for i = 0 to rented-1 do Chunk.decRef outputs[i]
+        reraise()
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let scalarStencil (op:ScalarStencil) (items:Chunk<float32>[]) : Chunk<float32> =
+#if CHUNKPROCESSING
+    let shape = stencilShape items
+    compute items[1].Size (fun dst ->
+        let planes = ReadOnlySpan<Plane>(localPlanes items)
+        match op with
+        | Laplacian -> Native.LaplacianPlaneInto(shape,1UL,planes,Chunk.span dst)
+        | SobelMagnitude -> Native.SobelMagnitudePlaneInto(shape,1UL,planes,Chunk.span dst))
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let accumulateHistogram (counts:uint64[]) (src:Chunk<'T>) : unit =
+#if CHUNKPROCESSING
+    invoke (fun () ->
+        if typeof<'T> = typeof<byte> then
+            Native.AccumulateHistogramInto(samples<byte> src.Bytes src.ByteLength,counts.AsSpan())
+        elif typeof<'T> = typeof<sbyte> then
+            Native.AccumulateHistogramInto(samples<sbyte> src.Bytes src.ByteLength,counts.AsSpan())
+        elif typeof<'T> = typeof<uint16> then
+            Native.AccumulateHistogramInto(samples<uint16> src.Bytes src.ByteLength,counts.AsSpan())
+        elif typeof<'T> = typeof<int16> then
+            Native.AccumulateHistogramInto(samples<int16> src.Bytes src.ByteLength,counts.AsSpan())
+        else invalidArg "src" "Expected 8-bit or 16-bit integers.")
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
+
+let mergeHistogram (target:uint64[]) (source:uint64[]) : unit =
+#if CHUNKPROCESSING
+    invoke (fun () -> Native.MergeCounts(target.AsSpan(),ReadOnlySpan<uint64>(source)))
+#else
+    invalidOp "No ChunkProcessing binding."
+#endif
 
 type ProjectionOp = Identity | Abs | Squared | SqrtAbs | LogAbs
 

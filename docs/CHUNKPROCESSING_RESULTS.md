@@ -1,5 +1,70 @@
 # ChunkProcessing experiments
 
+## Integer XY convolution (ChunkProcessing 0ec7362)
+
+Release, macOS arm64. StackProcessing.Tests passed **107/107** in each
+of unbound `stack`, bound `stack` and bound `chunk`; strict `require`
+passed **38/38** Backend tests. Both integer convolution cases passed
+without lowlevel in strict mode. Missing-library checks passed in both
+preferred and required modes.
+
+Tested asymmetric signed XY taps, zero exterior, half ties, saturation,
+metadata, active spans, immutable input, one result rental per plane,
+one and three workers and an uneven final batch. Strict mode rejects
+unsafe weights, Int32 and unsupported multi-plane input; preferred mode
+retains the Float32 tie result for byte 5 times 0.1f. These are correctness
+results only. No throughput improvement is assumed for the wide accumulator.
+
+## Geometry and banded distance (ChunkProcessing a782057)
+
+Release, macOS arm64, same baseline and scratch build setup as below.
+StackProcessing.Tests passed **105/105** in each of unbound `stack`,
+bound `stack` and bound `chunk`. Strict `require` passed **36/36** Backend
+tests with the C++ reference available. The four standalone geometry and
+distance tests passed in strict mode with no lowlevel library. Missing
+Rust library checks passed in both preferred and required modes.
+
+- Fractional geometry: all six reference types, 7x3 input, both Euler
+  directions, anisotropic sampling, nearest and linear paired resize.
+  Exact integers, Float32 within 1e-6 absolute plus relative tolerance.
+  The DSL checks include Z ties and repeated end planes. Stopping at
+  `take 2u` previously left one input live; both routes now release it.
+- Distance: independent brute-force oracle for sign, virtual Z background,
+  no XY frame, exact NaN support and strict radius. Includes one to three
+  workers, stride 1/2/4, partial tails, singleton and 67-plane cases.
+  Errors with a short active buffer release unpublished destinations.
+  The memory model bounds the longest XY line by the plane area because
+  the stage receives area only. Actual scratch uses the binding's shape
+  query. Budget figures are logical bytes, not ArrayPool bucket sizes.
+
+These are correctness and dispatch results, not pipeline benchmarks.
+
+## Fused planes and dense image counts (ChunkProcessing a782057)
+
+Release, macOS arm64, StackProcessing based on `b6fcde8d`. Built the
+matching .NET and Rust binaries in scratch storage. Ran the sequenced
+StackProcessing.Tests executable in separate processes.
+
+| Configuration | Passed |
+|---|---:|
+| No binding, original implementation | 102/102 |
+| Bound, `stack` | 102/102 |
+| Bound, `chunk` | 102/102 |
+| Bound, `require`, Backend suite | 31/31 |
+| Without lowlevel, `require`, fused and dense histogram cases | 5/5 |
+| Without the Rust library, missing-library case, `chunk` and `require` | 1/1 each |
+
+Before wiring, the four new or updated strict dispatch checks failed
+against the composed paths. After wiring, the derivative part alone takes
+one call per plane instead of 3 (gradient), 13 (Hessian), 3 (Laplacian)
+or 13 (Sobel). Gaussian calls are counted separately. The vector tests
+check exact components, center metadata and rentals (inputs, two pads
+and final outputs only). The scalar tests check every output against
+independent stencils. Both include singleton dimensions and uneven batches.
+Short planes exercise destination cleanup. All four dense integer domains
+check active lengths, repeated bins and serial vs two-worker results.
+These are dispatch and correctness results, not pipeline speedups.
+
 ## Scalar thresholds (ChunkProcessing 34aff6c)
 
 Release, macOS arm64, StackProcessing based on `0bc45a1e`. Built the
@@ -33,25 +98,27 @@ inputs, or untested platforms. No new performance measurements in this run.
 
 ## Dependency check without lowlevel
 
-Using the same macOS arm64 Release build as above, copy the test output
+With ChunkProcessing `a782057` on macOS arm64, copy the Release test output
 to an isolated directory without `liblowlevel.dylib`, retain the Rust
 library and wrapper, and run the entire StackProcessing.Tests executable
 with `STACKPROCESSING_BACKEND=chunk` and `--sequenced`.
 
-**88 of 97 passed; 9 errored because the native helper was missing.**
+**99 of 107 passed; 8 errored because the native helper was missing.**
+The two stage exposure tests that previously failed now pass.
 
 | Tests | Dependency exercised |
 |---:|---|
-| 2 | Native 2D resampling and Euler identity, including stage exposure |
-| 2 | Banded signed distance, direct and streamed |
+| 1 | Direct C++ 2D resampling and Euler identity reference |
+| 1 | Direct C++ banded signed distance reference |
 | 3 | Fixed UInt8 and direct native axis convolution checks |
-| 1 | Derivative test using native axes |
+| 1 | Derivative reference explicitly using native axes, not the fused stage |
 | 1 | C++ reference for wide UInt16 Gaussian |
+| 1 | Deliberate unsupported UInt8 convolution fallback |
 
-These are not nine missing Rust kernels. Some tests deliberately call the
+These are not eight missing Rust kernels. Some tests deliberately call the
 original implementation. Conversely, a passing test does not establish
-that every public route is independent of C++. The result predates the
-shape-aware median update. See the [host migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls).
+that every public route is independent of C++. In particular this suite
+does not exercise all FFTW routes. See the [host migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls).
 
 ## Dedicated axis binding, macOS arm64
 

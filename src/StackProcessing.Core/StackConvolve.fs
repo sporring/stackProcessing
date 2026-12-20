@@ -699,9 +699,16 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
 
     let plan = createKernelPlan kernel
     let nativeKernel = flattenKernelForNative kernel
-    let useChunkProcessing =
-        KernelBackend.selectConvolution<'T> $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
-            (plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel) uint16Contraction
+    let operation = $"convolve {typeof<'T>.Name} {plan.Width}x{plan.Height}x{plan.Depth}"
+    let run =
+        if typeof<'T> = typeof<float32> || typeof<'T> = typeof<uint16> then
+            if KernelBackend.selectConvolution<'T> operation
+                    (plan.Depth <= 11 && Array.forall Single.IsFinite nativeKernel) uint16Contraction then
+                Some (KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel)
+            else None
+        elif KernelBackend.select operation (plan.Depth = 1 && KernelBackend.exactIntegerXY<'T> nativeKernel) then
+            Some (fun (items:Chunk<'T>[]) -> KernelBackend.correlateXY plan.Width plan.Height nativeKernel items[0])
+        else None
     let outputBatchSize = batchSize
     let windowLength = plan.Depth
     let elementSize = uint64 (Marshal.SizeOf<'T>())
@@ -747,11 +754,12 @@ let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (ne
             for chunk in chunks do
                 validateTypedSliceChunk "native convolution" width height chunk
 
-            if useChunkProcessing then
+            match run with
+            | Some compute ->
                 if emitStart <> uint plan.PadZ || emitCount <> 1u || chunks.Length <> plan.Depth then
                     invalidOp "Expected one centered output from a full convolution window."
-                [ KernelBackend.convolve plan.Width plan.Height plan.Depth nativeKernel chunks ]
-            else
+                [ compute chunks ]
+            | None ->
                 convolveNativeFixedKernelSlices<'T> width height plan nativeKernel (int emitStart) (int emitCount) chunks
 
     let convolveAndRelease _debug (window: Window<Chunk<'T>>) =
@@ -788,7 +796,7 @@ let gaussianKernel sigma radius =
     let sum = kernel |> Array.sum
     kernel |> Array.map (fun value -> value / sum)
 
-type private AxisRoute = Original | FixedPlane | Dedicated
+type private AxisRoute = Original | FixedPlane | Dedicated | IntegerXY
 
 let private mixedAxisRounding = lazy (
     let taps = gaussianKernel 1. 3
@@ -886,6 +894,9 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
         if route <> Original then
             let run =
                 match axis with
+                | _ when route = IntegerXY ->
+                    let kx,ky = if axis = Y then 1,kernel.Length else kernel.Length,1
+                    fun (items:Chunk<'T>[]) -> KernelBackend.correlateXY kx ky kernel items[0]
                 | X when route = FixedPlane -> KernelBackend.convolve kernel.Length 1 1 kernel
                 | Y when route = FixedPlane -> KernelBackend.convolve 1 kernel.Length 1 kernel
                 | Z when route = FixedPlane -> KernelBackend.convolve 1 1 kernel.Length kernel
@@ -947,11 +958,16 @@ let private convolveAxisStage<'T when 'T: equality and 'T: (new: unit -> 'T) and
 
 let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers =
     validateAxisKernel kernel |> ignore
-    let eligible = kernel.Length <= 63 && Array.forall Single.IsFinite kernel
-    let route =
-        if KernelBackend.selectAxis<'T> $"convolve{axis} {typeof<'T>.Name}" eligible mixedAxisRounding
-        then Dedicated else Original
-    convolveAxisStage<'T> route axis kernel workers
+    let name = $"convolve{axis} {typeof<'T>.Name}"
+    if typeof<'T> = typeof<byte> || typeof<'T> = typeof<sbyte> then
+        let taps = Array.copy kernel
+        let supported = (axis <> Z || taps.Length = 1) && KernelBackend.exactIntegerXY<'T> taps
+        if KernelBackend.select name supported then convolveAxisStage<'T> IntegerXY axis taps workers
+        else convolveAxisStage<'T> Original axis kernel workers
+    else
+        let eligible = kernel.Length <= 63 && Array.forall Single.IsFinite kernel
+        let route = if KernelBackend.selectAxis<'T> name eligible mixedAxisRounding then Dedicated else Original
+        convolveAxisStage<'T> route axis kernel workers
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers

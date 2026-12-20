@@ -15,6 +15,7 @@
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="StackProcessing.Tests" />
+        <InternalsVisibleTo Include="StackProcessing" />
         <InternalsVisibleTo Include="ChunkBackend" />
     </ItemGroup>
 

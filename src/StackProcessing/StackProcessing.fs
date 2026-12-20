@@ -237,7 +237,7 @@ let euler2DTransform<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: stru
     rotation
     translation
     chunk =
-    ChunkCore.ChunkFunctions.euler2DTransformNativeChunk<'T> rotation translation chunk
+    ChunkFunctions.euler2DTransformChunk<'T> rotation translation chunk
 let mapi<'T, 'U when 'T: equality and 'U: equality
                   and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType
                   and 'U: (new: unit -> 'U) and 'U: struct and 'U :> ValueType>

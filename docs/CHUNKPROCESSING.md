@@ -131,6 +131,76 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   profile. Keep the existing streamed paths; do not pack a volume, treat
   internal seams as exterior or infer new plane support from dense overloads.
 
+## Integer convolution on a single plane (a782057)
+
+Use the dense `Native.CorrelateInto` overload only where no packing or
+precision change is needed. A single streamed XY slice is already a dense
+volume of depth one. Keep the existing centered, unflipped Float32 taps
+and zero exterior. Use active spans and one pooled result per call.
+
+- Fixed XY: UInt8, Int8, Int16. Axis passes: UInt8 and Int8 X/Y and
+  one-tap Z. There is no Int16 axis reference. Preserve center metadata
+  for axis calls only. Do not change the existing UInt16/Float32 routes.
+- At construction find a common power-of-two denominator S (up to 2^24)
+  making every tap times S integral. Require
+  `maxAbsPixel * sum(abs(tap * S)) <= 2^24`. Every product and partial
+  sum, including clipped support, is then exactly representable in Float32
+  and Float64. Both implementations saturate and round ties to even.
+  Keep the checked taps immutable for the lifetime of the stage.
+- Otherwise fall back or reject before enumeration. For example, Float32
+  rounds 5 times 0.1f to exactly 0.5, while Float64 retains the excess.
+  Never use the dense call to read across independently allocated slices
+  or for Int32 samples, which may lose precision before multiplication.
+
+## Fused planes and accumulating histograms (a782057)
+
+- After any scheduled Gaussian passes, borrow the same three Float32 XY
+  chunks, including the host's exterior zero padding. Pass local shape
+  `(3,height,width)`, Z=1 to `Native.GradientPlaneInto` (X,Y,Z),
+  `HessianPlaneInto` (XX,XY,XZ,YY,YZ,ZZ) or `LaplacianPlaneInto` (trace).
+  `SobelMagnitudePlaneInto` takes the unsmoothed window. One synchronous
+  call per output position; rent only 3, 6, 1 or 1 final planes respectively.
+  Vector components inherit center metadata; scalar results stay unindexed.
+  Return partial outputs on failure; the scheduler still owns input release.
+  Compare finite differences exactly on representable fixtures, including
+  mixed terms, and Sobel within 1e-6 absolute plus 1e-6 relative.
+- For serial and parallel dense image histograms, call
+  `Native.AccumulateHistogramInto(activeSamples, counts)` once per chunk.
+  UInt8/Int8 and UInt16/Int16 use 256 and 65536 UInt64 bins respectively,
+  indexed from the type minimum. Preserve existing counters, worker-private
+  tables, merge order and exact nonzero map entries. Use `Native.MergeCounts`
+  once per additional worker at completion. Propagate overflow;
+  never reuse a failed table. No per-chunk count array or pixel copies.
+  Sparse, estimated and user-binned histograms have different contracts.
+- Original implementations remain the default. Use a matched wrapper and
+  native build with these entry points for the opt-in backend.
+
+## Geometry and banded distance (a782057)
+
+- Use `Native.Resample2DInto` on a borrowed plane and `ResizePairInto`
+  on the scheduler's lower and upper planes (possibly identical). Keep
+  explicit XY spacing, Z fractions, endpoint repetition and interpolation
+  mode. `Euler2DInto` uses linear sampling, inverse mapping for transforms
+  (including the public chunk function), forward mapping for rotation.
+  Supply H,W, radians and XY coordinates. Rent one unindexed result per
+  call; do not copy, preconvert, or retain sources. Gate the six existing
+  types (UInt8, Int8, UInt16, Int16, Int32, Float32) on verified macOS
+  arm64 rounding. Integer results must be exact; use 1e-6 absolute plus
+  relative error for finite Float32. Keep other targets on the reference
+  route or reject in strict mode.
+- Keep the radius r, stride B and shared-window ownership for
+  `signedDistanceBand`. Represent exterior Z slots with empty markers on
+  the Rust route only. Exclude them from the descriptors: Rust supplies
+  virtual Z background, not an XY frame. Rebase real planes locally;
+  internal edges have r real neighbors, so local exterior cannot affect
+  the strict cutoff. Use `Native.DistanceScratchFor` and one
+  `Native.SignedDistanceSlabInto` per nonempty emit range. Borrow UInt8
+  mask planes, rent independent Float32 outputs and private pooled field
+  and line scratch per concurrent call. Return scratch even on failure.
+  Allow for up to B+2r planes of doubles per worker plus line and table
+  storage. Check nonzero foreground, negative inside, exact NaN mask at
+  distance >= r, finite tolerance as above, short slabs and uneven tails.
+
 ## Operation contracts (before implementation)
 
 1. `threshold (level:double) : Stage<Chunk<'T>,Chunk<byte>>` in StackProcessing
@@ -253,9 +323,15 @@ the binding, `chunk` and `require` dispatch:
 | threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64 to byte | One per input |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
 | convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
+| convolve | UInt8, Int8 or Int16, depth-one kernels passing the [exactness check](#integer-convolution-on-a-single-plane-a782057) | One per output |
+| convolveX/Y, finiteDiffX/Y, one-tap convolveZ | UInt8 or Int8, same exactness check | One per output per axis |
 | gaussianFilter, gaussianFilterXYZ | Float32 fixed-plane for Z up to 11; otherwise verified Float32 and UInt16 dedicated axes up to 63 taps each | One per active axis per output, zero for identity |
 | medianUInt8, medianUInt16, medianInt32, medianFloat32 | Radius 0-31, finite Float32 | One per output |
 | Axis convolution and finite differences | Verified Float32 and UInt16 axes, odd finite kernels up to 63 taps | One per output per axis |
+| gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
+| imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
+| resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 on macOS arm64 | One per emitted plane, including repeated end pairs |
+| signedDistanceBand | UInt8 mask to Float32 | One per nonempty slab, including a partial final slab |
 | Pointwise arithmetic, comparisons, ranges and casts | Compatible typed spans (see KernelBackend) | One per operation per chunk |
 | Statistics, projections and three-component covariance | Finite Float32 inputs | Ordered accumulation plus applicable merges or finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
@@ -269,8 +345,9 @@ the resident XYZ kernel.
 Keep `stack` for nonfinite samples or potentially overflowing sums. The
 Float32 v1 precondition is not checked pixel by pixel. The selector applies
 to the listed stage entry points and callers that compose them, not every
-operation in the library. Raw kernels and e.g. binary opening are not
-converted. Strict mode is not proof of dispatch
+operation in the library. The DSL's direct Euler function selects on
+invocation. The underlying Chunk.Core reference kernels and e.g. binary
+opening are not converted. Strict mode is not proof of dispatch
 for an arbitrary graph: check the per-trial call delta as well.
 
 [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs) resolves

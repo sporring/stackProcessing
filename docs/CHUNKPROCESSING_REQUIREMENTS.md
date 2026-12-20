@@ -1,7 +1,7 @@
 # Requests for the ChunkProcessing development thread
 
-Handover baseline: ChunkProcessing `34aff6c` and the StackProcessing
-working tree based on `0bc45a1e`. Check the current bindings before adding
+Handover baseline: ChunkProcessing `0ec7362` and the StackProcessing
+working tree based on `b6fcde8d`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
 for the host side. TIFF I/O and FFTW are out of scope; section 9 is on hold.
 Mirror new calls in a versioned
@@ -24,37 +24,20 @@ Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
 ## Next requests: replace computational C++ calls
 
-The [eight-type dense update](CHUNKPROCESSING.md#scalar-binding-update-34aff6c)
-covers flat thresholding. It does not replace the calls below: `ResizeInto`
-requires a contiguous volume and derives endpoints, and `CorrelateInto`
-uses a wider accumulator for integer samples. We need the independent
-plane interfaces and numerical profiles, not more dense overloads.
-
-Priority order for the ChunkProcessing thread. Provide both the Rust
-implementation and matching C/.NET bindings. Do not port scheduling or IO.
+**Outstanding: integer convolution** (section 1), starting with UInt8.
+Extend the independent fixed and axis plane calls. Dense `CorrelateInto`
+uses a wider accumulator; do not stage a Float32 image to convert input.
+Provide both the Rust implementation and matching C/.NET bindings.
+Do not port scheduling or IO.
 Use dense views, singleton lists (dense fast path) and independent slabs
 where applicable, disjoint outputs and caller scratch. Never treat a storage
 seam as a physical boundary. Test the same logical input with all layouts.
 
-The first three items replace direct calls to `lowlevel`. Reuse existing
-Rust kernels where compatible. The rest improve paths that can already run.
-
-1. **Geometry**: expose `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
-   (section 8). These correspond to `sp_resample_2d`,
-   `sp_resize_3d_pair_slice` and `sp_euler_2d`. General affine and full
-   resize queries are separate extensions, not prerequisites.
-2. **Banded signed distance**: expose `DistanceScratchFor` and
-   `SignedDistanceSlabInto` (section 8) for `sp_signed_distance_band_uint8_slices`.
-   Accept independent output planes and reuse caller-owned scratch.
-3. **Integer convolution**: extend fixed and axis bindings, starting with
-   UInt8 (section 1). Do not stage a Float32 image to convert the input.
-4. **Expose Float32 Sobel magnitude** (section 7).
-5. **Add fused gradient, Hessian and Laplacian plane kernels** (section 7).
-   The axis binding already permits composition. Improve on that baseline
-   by eliminating intermediate planes and repeated pins, not by introducing
-   a second Gaussian or worker pool. Measure full stages before switching.
-6. **Add accumulating dense counts** (section 6). No new histogram
-   representation or scheduler required.
+**Delivered and integrated:** explicit-scale 2D
+resampling, paired resize, Euler transforms and banded signed distance
+(section 8), accumulating dense counts and checked merges (section 6),
+Float32 Sobel magnitude and fused derivatives (section 7). General affine
+and full resize queries remain separate extensions.
 
 Vector fields already have independent components. Reuse scalar axis calls
 per component first. Only request a batched component binding if measurements
@@ -81,6 +64,25 @@ seam impulses, nonsymmetric and non-cubic kernels, and 3,5,7,11 cubes.
 Only the clipped radius kz/2 and WH output are needed.
 
 ### Additional integer overloads requested
+
+StackProcessing now uses `CorrelateInto` for [provably exact XY kernels](CHUNKPROCESSING.md#integer-convolution-on-a-single-plane-a782057).
+This does not cover general Float32 weights or disjoint Z slices.
+Keep the wide operation unchanged. A useful regression case is byte
+input 5 with a single 0.1f tap: the native Float32 path yields 0, whereas
+the wider sum yields 1. Also check Int32 input 16777217 with tap 1.f:
+the reference converts the input to Float32 before multiplication.
+
+Use the same argument order and plane descriptors as the existing UInt16
+overloads, e.g. for byte:
+
+```csharp
+void ConvolvePlaneInto(ulong depth, ulong height, ulong width, ulong z,
+    ReadOnlySpan<Plane> planes, ulong kz, ulong ky, ulong kx,
+    ReadOnlySpan<float> weights, Span<byte> output);
+void ConvolveAxisPlaneInto(ulong depth, ulong height, ulong width, ulong z,
+    ReadOnlySpan<Plane> planes, Axis axis, ReadOnlySpan<float> taps,
+    Span<byte> output);
+```
 
 Extend ConvolvePlaneInto with matching input and output T for byte, sbyte,
 Int16 and Int32. Extend ConvolveAxisPlaneInto for byte, sbyte and Int32.
@@ -234,10 +236,10 @@ against the actual cast path. Keep incompatible combinations on the host.
 A later StretchInto(src, inLo, inHi, outLo, outHi, dst) should use one loop,
 including inverted output ranges, not three calls with image temporaries.
 
-## 6. Ordered reductions (delivered except additive counts)
+## 6. Ordered reductions (delivered)
 
-**New request:** AccumulateHistogramInto(ReadOnlySpan<T> src, Span<ulong>
-bins) for byte, sbyte, ushort and short. Increment existing bins directly
+**Integrated:** `AccumulateHistogramInto(ReadOnlySpan<T> src, Span<ulong> bins)`
+for byte, sbyte, ushort and short. Increment existing bins directly
 in sample order; no clearing, partial histogram, allocation or parallelism.
 Preserve HistogramInto's overwrite semantics separately. Same offsets and
 length checks. Reject aliases before mutation. Check count overflow; discard
@@ -245,6 +247,13 @@ the accumulator on execution failure. Test seeded nonzero bins, repeated
 calls, empty spans, signed minima, short tails, overflow and equality to
 HistogramInto on the concatenated samples. Benchmark many small slices
 against the current F# in-place loop, especially 65536 bins.
+
+**Binding follow-up (a782057):** `cp_v1_merge_counts` maps every core
+error to INVALID, so checked overflow reaches .NET as ArgumentException,
+unlike AccumulateHistogramInto's OverflowException. Preserve rejection
+before mutation; distinguish ImageError::Overflow as status 4 if compatible
+with the ABI. Test an overflowing last bin with a nonzero first increment:
+the whole target must remain unchanged.
 
 ```csharp
 Statistics StatisticsOf(ReadOnlySpan<float> src);
@@ -279,7 +288,7 @@ Do not use the dense policy for sparse interpolation.
 
 ## 7. Stencils on borrowed planes
 
-For the proposed signatures below, Shape3 is three UInt64 extents (D,H,W).
+For the implemented signatures below, Shape3 is three UInt64 extents (D,H,W).
 Planes are independent, with explicit Z. Restrict these initial calls to
 full XY and a single output Z, unless explicitly returning a slab.
 
@@ -294,11 +303,11 @@ void LaplacianPlaneInto(Shape3 shape, ulong z, ReadOnlySpan<Plane> smoothed, Spa
 
 **Delivered:** typed median. No further ChunkProcessing work requested.
 
-**Requested:** bind filters::sobel_into. Sobel magnitude needs radius one
+**Integrated:** Float32 Sobel magnitude needs radius one
 and constant scratch. Compare all faces and edges, support larger than the
 image, missing interior planes and the current composed implementation.
 
-The last three are proposed **new compositions** of derivatives. Input has
+The last three are integrated fused derivatives. Input has
 already been smoothed once. Use radius one, Float32, zero exterior, the
 host's [sign, mixed-derivative order and component order](../src/Chunk/ChunkFunctions.fs#L3378).
 Return components separately; avoid temporary images for mixed derivatives
@@ -311,6 +320,9 @@ target one call and six final planes with bounded line scratch only.
 Do not start a scale-space scheduler in Rust.
 
 ## 8. Bounded workspaces and geometry
+
+The two distance calls in `Planes.cs` are integrated. The resize and affine
+region queries and plane calls below remain proposals.
 
 ```csharp
 DistanceScratch DistanceScratchFor(Shape3 shape, uint maxOutputDepth, uint radius);
@@ -325,8 +337,8 @@ void AffinePlaneInto(Shape3 input, Shape3 output, ulong z, ReadOnlySpan<double> 
 ```
 
 DistanceScratch gives checked element count for the field, byte count and
-alignment for the line. This needs a borrowed-workspace variant of
-DistanceWorkspace and disjoint Float32 output planes (descriptor order
+alignment for the line. Use the returned LineBytes including descriptor
+storage for large plane tables, and disjoint Float32 output planes (descriptor order
 defines consecutive output Z). For B outputs the field uses at most
 min(D,B+2r)*H*W doubles, plus one line sized to the longest working axis.
 No copy from a contiguous destination. Test stride 1 and B>1, short tail,
@@ -341,7 +353,7 @@ duplicate interpolation math in F#. Global XYZ output-to-input affine rows
 last coordinates, singleton axes, half ties, nonzero origins, oblique
 transforms and out-of-bounds fill. Keep physical metadata in the host.
 
-### Additional geometry kernels requested
+### Explicit geometry kernels (integrated on macOS arm64)
 
 Match [the native sampling rules](../lowlevel/lowlevel.cpp#L2684) for
 Float32, byte, sbyte, UInt16, Int16 and Int32. Concrete overloads:

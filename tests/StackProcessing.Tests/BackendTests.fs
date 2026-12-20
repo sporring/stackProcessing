@@ -112,6 +112,104 @@ let private checkUInt16 (stage:Stage<Chunk<uint16>,Chunk<uint16>>) w h d passes 
 
 let suite =
     testList "Backend" [
+        testCase "geometry uses active spans and preserves Euler directions and sampling rules" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:int -> 'T) =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let c = Chunk.create<'T> (3UL,2UL,1UL) |> Chunk.withIndex (0,0,9)
+                    try
+                        c.Bytes.AsSpan().Fill 77uy
+                        let pixels = [|2;4;6;8;10;12|] |> Array.map convert
+                        pixels.AsSpan().CopyTo(Chunk.span c)
+                        let saved = Array.copy c.Bytes
+                        let start = (Chunk.stats()).Created
+                        let verify w expected (result:Chunk<'T>) =
+                            try
+                                Expect.equal result.Size (w,2UL,1UL) "Result shape"
+                                Expect.equal (result.Index,result.SourceDepth) (None,None) "Unindexed output"
+                                Expect.sequenceEqual ((Chunk.span result).ToArray()) (Array.map convert expected) "Pixels"
+                            finally Chunk.decRef result
+                        let run stage =
+                            AsyncSeq.singleton (Chunk.incRef c) |> apply stage
+                            |> AsyncSeq.toListAsync |> Async.RunSynchronously |> List.exactlyOne
+                        run (ChunkFunctions.resample2DNative<'T> "nearest neighbour" 6u 2u 0.5 1.)
+                        |> verify 6UL [|2;4;4;6;6;0;8;10;10;12;12;0|]
+                        run (ChunkFunctions.resample2DNative<'T> "Linear" 6u 2u 0.5 1.)
+                        |> verify 6UL [|2;3;4;5;6;0;8;9;10;11;12;0|]
+                        euler2DTransform<'T> (0.,0.,0.) (1.,0.) c |> verify 3UL [|0;2;4;0;8;10|]
+                        run (ChunkFunctions.euler2DTransformNative<'T> (0.,0.,0.) (1.,0.))
+                        |> verify 3UL [|0;2;4;0;8;10|]
+                        run (ChunkFunctions.euler2DRotateNative<'T> (0.,0.) (Math.PI/2.))
+                        |> verify 3UL [|2;8;0;0;0;0|]
+                        Expect.sequenceEqual c.Bytes saved "Source and guard unchanged"
+                        Expect.equal ((Chunk.stats()).Created-start) 5L "Only final outputs"
+                        checkCalls before 5L
+                    finally Chunk.decRef c
+                check byte
+                check sbyte
+                check uint16
+                check int16
+                check int32
+                check float32)
+
+        testCase "geometry resize and resample keep Z ties and repeated end planes" <| fun _ ->
+            balanced (fun () ->
+                let check transform expected =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let results =
+                        source (1UL <<< 26) |> coordinateZ<int16> 1u 1u 3u
+                        |> transform |> SlimPipeline.Plan.drainList "resize"
+                    try
+                        Expect.equal (results |> List.map (fun c -> (Chunk.span<int16> c)[0])) expected "Z samples"
+                        checkCalls before (int64 expected.Length)
+                    finally List.iter Chunk.decRef results
+                check (resize 1u 1u 5u "nearest") [0s;1s;1s;2s;2s]
+                check (resize 1u 1u 5u "linear") [0s;0s;1s;2s;2s]
+                check (resample 1. 1. 2. "linear") [0s;0s;1s;2s;2s;2s]
+                source (1UL <<< 26) |> coordinateZ<int16> 1u 1u 3u
+                |> resize 1u 1u 9u "linear" >=> take 2u |> sink)
+
+        testCase "distance slabs respect physical Z backgrounds, strict bands and partial workers" <| fun _ ->
+            balanced (fun () ->
+                let check w h d workers r stride mask =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let mutable z = 0
+                    let expected x y z =
+                        let inside = mask x y z
+                        let mutable best = if inside then min (z+1) (d-z) |> float else infinity
+                        for k = 0 to d-1 do
+                            for j = 0 to h-1 do
+                                for i = 0 to w-1 do
+                                    if mask i j k <> inside then
+                                        let sq a = a*a
+                                        best <- min best (Math.Sqrt(float (sq (i-x)+sq (j-y)+sq (k-z))))
+                        if best >= float r then Single.NaN
+                        elif inside then -float32 best else float32 best
+                    AsyncSeq.init (int64 d) (fun k ->
+                        let c = Chunk.create<byte> (uint64 w,uint64 h,1UL) |> Chunk.withIndex (0,0,100+int k*2)
+                        c.Bytes.AsSpan().Fill 77uy
+                        for i = 0 to w*h-1 do c.Bytes[i] <- if mask (i%w) (i/w) (int k) then 255uy else 0uy
+                        c)
+                    |> apply (ChunkFunctions.signedDistanceBandNativeParallelCollect workers r stride)
+                    |> AsyncSeq.iter (fun c ->
+                        try
+                            Expect.equal (c.Size,c.Index,c.SourceDepth) ((uint64 w,uint64 h,1UL),None,None) "Output"
+                            for i = 0 to w*h-1 do
+                                let e,a = expected (i%w) (i/w) z, (Chunk.span c)[i]
+                                if Single.IsNaN e then Expect.isTrue (Single.IsNaN a) "Strict band"
+                                else Expect.isTrue (MathF.Abs(e-a) <= 1e-6f*(1.f+MathF.Abs e)) "Signed distance"
+                            z <- z+1
+                        finally Chunk.decRef c)
+                    |> Async.RunSynchronously
+                    Expect.equal z d "Emit every real plane once"
+                    checkCalls before ((int64 d + int64 stride - 1L)/int64 stride)
+                for workers,stride in [1,1u; 3,2u; 2,4u] do
+                    check 5 3 9 workers 3u stride (fun x y z -> x=2 && y=1 && z=4)
+                    check 2 3 9 workers 3u stride (fun _ _ _ -> true)
+                check 1 1 1 3 2u 4u (fun _ _ _ -> true)
+                check 1 1 4 2 2u 2u (fun _ _ _ -> false)
+                check 1 1 67 1 2u 67u (fun _ _ z -> z%4=0))
+
         testCase "byte logic uses active spans and bitwise operands" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
@@ -393,6 +491,66 @@ let suite =
             check (StackMedian.medianNativeNthElementUInt16 2) uint16 2 1 1 1
             check (StackMedian.medianNativeNthElementUInt8 0) byte 0 3 1 2
 
+        testCase "integer convolution on XY planes preserves exact taps, clipping and saturation" <| fun _ ->
+            let check (values:'T[]) lo hi =
+                balanced (fun () ->
+                    let before = (KernelBackend.snapshot()).Calls
+                    let k = Array3D.zeroCreate<float32> 3 3 1
+                    k[1,0,0] <- -0.5f
+                    k[1,1,0] <- 2.f
+                    k[2,2,0] <- 0.25f
+                    let sample x y =
+                        if x<0 || x>=5 || y<0 || y>=3 then 0.
+                        else Convert.ToDouble(box values[y*5+x])
+                    let expected = Array.init 15 (fun i ->
+                        let x,y = i%5,i/5
+                        let sum = 2.*sample x y - 0.5*sample x (y-1) + 0.25*sample (x+1) (y+1)
+                        Math.Clamp(Math.Round sum,lo,hi))
+                    let src = Chunk.create<'T> (5UL,3UL,1UL) |> Chunk.withIndex (0,0,8)
+                    try
+                        src.Bytes.AsSpan().Fill 77uy
+                        values.AsSpan().CopyTo(Chunk.span src)
+                        let saved = Array.copy src.Bytes
+                        let start = (Chunk.stats()).Created
+                        for workers in [1;3] do
+                            let stage = StackConvolve.convolveFixedKernelNativeParallel<'T> k workers
+                            AsyncSeq.init 5L (fun _ -> Chunk.incRef src) |> apply stage
+                            |> AsyncSeq.iter (fun c ->
+                                try
+                                    Expect.equal (c.Size,c.ByteLength,c.Index) (src.Size,src.ByteLength,None) "Fixed output"
+                                    for i = 0 to 14 do
+                                        Expect.equal (Convert.ToDouble(box ((Chunk.span c)[i]))) expected[i] "Exact XY result"
+                                finally Chunk.decRef c)
+                            |> Async.RunSynchronously
+                        Expect.sequenceEqual src.Bytes saved "Input and inactive tail"
+                        Expect.equal ((Chunk.stats()).Created-start) 10L "Only output rentals"
+                        checkCalls before 10L
+                    finally Chunk.decRef src)
+            let data = [|0;1;2;3;4;5;7;9;11;13;255;0;1;2;255|]
+            check (Array.map byte data) 0. 255.
+            check (Array.map (fun x -> sbyte (x-128)) data) -128. 127.
+            check (Array.map (fun x -> int16 (x*257-32768)) data) -32768. 32767.
+
+        testCase "integer convolution axes round each pass and preserve metadata" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let run (values:'T[]) (stage:Stage<Chunk<'T>,Chunk<'T>>) expected =
+                    let c = Chunk.create<'T> (3UL,2UL,1UL) |> Chunk.withIndex (0,0,7) |> Chunk.withSourceDepth 10u
+                    values.AsSpan().CopyTo(Chunk.span c)
+                    AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun dst ->
+                        try
+                            Expect.equal (dst.Index,dst.SourceDepth) (Some (0,0,7),Some 10u) "Center metadata"
+                            Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Axis output"
+                        finally Chunk.decRef dst)
+                    |> Async.RunSynchronously
+                let taps = [|-0.5f;0.f;0.5f|]
+                let xy = convolveX<byte> taps
+                if required then taps[1] <- 0.1f
+                run [|1uy;3uy;8uy;7uy;5uy;9uy|] xy [|2uy;4uy;0uy;2uy;1uy;0uy|]
+                run [|1y;3y;5y;-1y;-3y;-5y|] (convolveY [|0.5f;0.f;-0.5f|]) [|0y;2y;2y;0y;2y;2y|]
+                run [|1uy;3uy;5uy;7uy;9uy;11uy|] (convolveZ [|0.5f|]) [|0uy;2uy;2uy;4uy;4uy;6uy|]
+                checkCalls before 3L)
+
         testCase "UInt16 ties, saturation and signed fractional convolution" <| fun _ ->
             let point weight = convolve<uint16> (Array3D.create 1 1 1 weight)
             let row = [|1us;3us;5us;32768us;65535us|]
@@ -500,7 +658,84 @@ let suite =
                 run notEqual [|Single.NaN;3.f|] [|Single.NaN;3.f|] [|1uy;0uy|]
                 checkCalls before 5L)
 
-        testCase "compound derivatives use the selected axes without extra smoothing" <| fun _ ->
+        testCase "fused derivatives preserve mixed terms, boundaries and component metadata" <| fun _ ->
+            balanced (fun () ->
+                for w,h,d in [5,3,5; 1,3,2; 3,1,1; 1,1,1] do
+                    let value x y z =
+                        if x<0 || y<0 || z<0 || x>=w || y>=h || z>=d then 0.f
+                        else float32 (x*x + 2*y*y + 3*z*z + 4*x*y - 5*x*z + 6*y*z + 1)
+                    let dx f x y z = (f (x-1) y z - f (x+1) y z)*0.5f
+                    let dy f x y z = (f x (y-1) z - f x (y+1) z)*0.5f
+                    let dz f x y z = (f x y (z-1) - f x y (z+1))*0.5f
+                    let xx x y z = value (x-1) y z - 2.f*value x y z + value (x+1) y z
+                    let yy x y z = value x (y-1) z - 2.f*value x y z + value x (y+1) z
+                    let zz x y z = value x y (z-1) - 2.f*value x y z + value x y (z+1)
+                    let check stage (expected:(int -> int -> int -> float32)[]) =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let rentals = (Chunk.stats()).Created
+                        let mutable z = 0
+                        AsyncSeq.init (int64 d) (fun k ->
+                            let c = Chunk.create<float32> (uint64 w,uint64 h,1UL)
+                            for i = 0 to w*h-1 do (Chunk.span c)[i] <- value (i%w) (i/w) (int k)
+                            c |> Chunk.withIndex (0,0,int k+10) |> Chunk.withSourceDepth 100u)
+                        |> apply stage |> AsyncSeq.iter (fun (v:VectorChunk<float32>) ->
+                            try
+                                Expect.equal v.Components.Length expected.Length "Component count"
+                                v.Components |> Array.iteri (fun j c ->
+                                    Expect.equal (c.Index,c.SourceDepth) (Some (0,0,z+10),Some 100u) "Center"
+                                    for i = 0 to w*h-1 do
+                                        Expect.equal ((Chunk.span c)[i]) (expected[j] (i%w) (i/w) z) "Component")
+                                z <- z+1
+                            finally Chunk.decRefVector v)
+                        |> Async.RunSynchronously
+                        Expect.equal z d "Final partial batch"
+                        checkCalls before (int64 d)
+                        if required then
+                            Expect.equal ((Chunk.stats()).Created-rentals) (int64 (2+d*(1+expected.Length))) "Only inputs, padding and results"
+                    check (gradientVector 0. 1u) [|dx value; dy value; dz value|]
+                    check (hessianUpper 0. 1) [|xx; dy (dx value); dz (dx value); yy; dz (dy value); zz|])
+
+        testCase "fused Sobel and Laplacian match zero exterior stencils" <| fun _ ->
+            balanced (fun () ->
+                let sobel axis =
+                    Array3D.init 3 3 3 (fun x y z ->
+                        let smooth i = if i=1 then 0.5f else 0.25f
+                        match axis with
+                        | 0 -> float32 (x-1)*smooth y*smooth z
+                        | 1 -> smooth x*float32 (y-1)*smooth z
+                        | _ -> smooth x*smooth y*float32 (z-1))
+                let kernels = Array.init 3 sobel
+                let trace = Array3D.init 3 3 3 (fun x y z ->
+                    match Math.Abs(x-1) + Math.Abs(y-1) + Math.Abs(z-1) with
+                    | 0 -> -6.f | 1 -> 1.f | _ -> 0.f)
+                for w,h,d in [5,3,5; 1,3,2; 3,1,1; 1,1,1] do
+                    let before = (KernelBackend.snapshot()).Calls
+                    compareVolume (laplacian 0. None) w h d false (reference trace)
+                    compareVolume (sobelMagnitude ()) w h d false (fun src x y z ->
+                        kernels |> Array.sumBy (fun k -> let a = reference k src x y z in a*a) |> Math.Sqrt)
+                    checkCalls before (2L*int64 d))
+
+        testCase "dense histograms accumulate active signed and unsigned samples across batches" <| fun _ ->
+            balanced (fun () ->
+                let check (values:'T[]) =
+                    for stage,merges in [imageHistogramDense<'T> (),0L; ChunkFunctions.histogramDenseReducerParallel<'T> 2,1L] do
+                        let before = (KernelBackend.snapshot()).Calls
+                        let results =
+                            AsyncSeq.init 5L (fun _ ->
+                                let c = Chunk.create<'T> (3UL,1UL,1UL)
+                                c.Bytes.AsSpan().Fill 77uy
+                                values.AsSpan().CopyTo(Chunk.span c)
+                                c)
+                            |> apply stage |> AsyncSeq.toListAsync |> Async.RunSynchronously
+                        let expected = Map.ofList [values[0],10UL; values[1],5UL]
+                        Expect.equal (List.exactlyOne results).Counts expected "Accumulate, do not overwrite"
+                        checkCalls before (5L+merges)
+                check [|0uy;255uy;0uy|]
+                check [|SByte.MinValue;SByte.MaxValue;SByte.MinValue|]
+                check [|0us;65535us;0us|]
+                check [|Int16.MinValue;Int16.MaxValue;Int16.MinValue|])
+
+        testCase "compound derivatives use fused planes without extra smoothing" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
                 let vector stage count =
@@ -512,9 +747,8 @@ let suite =
                 vector (structureTensor 0. 1 1. 1) 6u
                 for stage in [laplacian 0. (Some 3u); laplacian 0. None; sobelMagnitude ()] do
                     input 5 3 5 |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
-                // Gradient: 3 smoothing + 3 derivatives. Hessian: 3 pure + 2 + 4 + 4 mixed.
-                // Tensor: 3 derivatives + 6 XYZ passes. Sobel: 3 + 3 + 7.
-                checkCalls before (5L * (6L+13L+21L+3L+3L+13L)))
+                // One fused call each, plus XYZ smoothing for gradient and six tensor components.
+                checkCalls before (5L * (4L+1L+19L+1L+1L+1L)))
 
         testCase "ordered Float32 reductions reset between runs" <| fun _ ->
             balanced (fun () ->
@@ -543,12 +777,17 @@ let suite =
                 if required then Expect.throwsT<NotSupportedException> f "Strict rejection"
                 else f ()
             reject (fun () ->
-                let stage = convolve<byte> (Array3D.create 1 1 1 1.f)
+                // Float32 produces a tie here; wide correlation would return 1.
+                let stage = convolve<byte> (Array3D.create 1 1 1 0.1f)
                 let c = Chunk.create<byte> (1UL,1UL,1UL)
-                (Chunk.span c)[0] <- 1uy
+                (Chunk.span c)[0] <- 5uy
                 AsyncSeq.singleton c |> apply stage |> AsyncSeq.iter (fun o ->
-                    try Expect.equal o.Bytes[0] 1uy "Fallback"
+                    try Expect.equal o.Bytes[0] 0uy "Float32 tie"
                     finally Chunk.decRef o) |> Async.RunSynchronously)
+            reject (fun () -> convolve<byte> kernel |> ignore)
+            reject (fun () -> convolve<int32> (Array3D.create 1 1 1 1.f) |> ignore)
+            reject (fun () -> convolveZ<sbyte> [|1.f;0.f;-1.f|] |> ignore)
+            reject (fun () -> convolveX<byte> [|1.f;0.1f;-1.f|] |> ignore)
             reject (fun () -> convolve<uint16> (Array3D.create 1 1 13 1.f) |> ignore)
             reject (fun () -> convolve<float32> (Array3D.create 1 1 13 1.f) |> ignore)
             reject (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
@@ -559,16 +798,22 @@ let suite =
             reject (fun () -> binaryDilate 3u |> ignore)
             reject (fun () -> binaryErode 3u |> ignore)
             if Environment.GetEnvironmentVariable("STACKPROCESSING_BACKEND") = "chunk" then
-                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 10L "Explicit fallback"
+                Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 14L "Explicit fallback"
 
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
                 let before = KernelBackend.snapshot()
                 let selections =
                     [ (fun () -> convolve<float32> kernel |> ignore)
+                      (fun () -> convolve<byte> (Array3D.create 1 1 1 1.f) |> ignore)
+                      (fun () -> convolveX<sbyte> [|0.5f|] |> ignore)
                       (fun () -> threshold<int16> -1.5 |> ignore)
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
                       (fun () -> medianInt32 1 |> ignore)
+                      (fun () -> sobelMagnitude () |> ignore)
+                      (fun () -> imageHistogramDense<byte> () |> ignore)
+                      (fun () -> ChunkFunctions.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)
+                      (fun () -> signedDistanceBand 2u 3u |> ignore)
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
                 for select in selections do
@@ -578,6 +823,95 @@ let suite =
                     (int64 selections.Length) "ABI unavailable"
 
         if required && not missing then
+            testCase "Rust fractional geometry matches the C++ reference on non-square planes" <| fun _ ->
+                balanced (fun () ->
+                    let check (convert:int -> 'T) =
+                        let make offset =
+                            let c = Chunk.create<'T> (7UL,3UL,1UL)
+                            for i = 0 to 20 do (Chunk.span c)[i] <- convert ((offset+i*17)%121)
+                            c
+                        let lower,upper = make 0,make 57
+                        let compare (expected:Chunk<'T>) run =
+                            try
+                                let actual:Chunk<'T> = run ()
+                                try
+                                    Expect.equal actual.Size expected.Size "Shape"
+                                    let a = Chunk.span actual
+                                    let b = Chunk.span expected
+                                    for i = 0 to a.Length-1 do
+                                        if typeof<'T> = typeof<float32> then
+                                            let x,y = Convert.ToDouble(box a[i]),Convert.ToDouble(box b[i])
+                                            Expect.isTrue (Math.Abs(x-y) <= 1e-6*(1.+Math.Abs y)) "Float32 interpolation"
+                                        else Expect.equal a[i] b[i] "Round only after Z"
+                                finally Chunk.decRef actual
+                            finally Chunk.decRef expected
+                        try
+                            let rotation,shift = (1.3,1.1,-0.31),(0.7,-0.23)
+                            compare (ChunkCore.ChunkFunctions.euler2DTransformNativeChunk rotation shift lower)
+                                (fun () -> euler2DTransform rotation shift lower)
+                            compare (ChunkCore.ChunkFunctions.euler2DRotateNativeChunk (1.3,1.1) 0.31 lower)
+                                (fun () -> KernelBackend.euler2D false (1.3,1.1,0.31) (0.,0.) lower)
+                            for nearest,mode in [true,ChunkCore.ChunkFunctions.NearestNeighbor; false,ChunkCore.ChunkFunctions.Linear] do
+                                compare (ChunkCore.ChunkFunctions.resample2DNativeChunk mode 9u 4u 0.8 0.9 lower)
+                                    (fun () -> KernelBackend.resample2D nearest 9u 4u 0.8 0.9 lower)
+                                compare (ChunkCore.ChunkFunctions.resize3DPairSliceNativeChunk mode 9u 4u 0.8 0.9 0.4 lower upper)
+                                    (fun () -> KernelBackend.resizePair nearest 9u 4u 0.8 0.9 0.4 lower upper)
+                        finally
+                            Chunk.decRef lower
+                            Chunk.decRef upper
+                    check byte
+                    check (fun i -> sbyte (i-60))
+                    check (fun i -> uint16 (i*521))
+                    check (fun i -> int16 ((i-60)*521))
+                    check (fun i -> (i-60)*30000001)
+                    check (fun i -> float32 (i-60)/17.f))
+
+            testCase "distance slabs and geometry return rentals on rejected native inputs" <| fun _ ->
+                balanced (fun () ->
+                    let before = KernelBackend.snapshot()
+                    let make () = Chunk.create<byte> (5UL,1UL,1UL)
+                    let short () = { make () with ByteLength = 4 }
+                    let run stage inputs =
+                        AsyncSeq.ofSeq inputs |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
+                    Expect.throws (fun () -> run (ChunkFunctions.resample2DNative<byte> "linear" 3u 1u 1. 1.)
+                                                   [short ()]) "Short XY plane"
+                    Expect.throws (fun () -> run (ChunkFunctions.signedDistanceBandNativeParallelCollect 1 2u 3u)
+                                                   [make (); make (); short (); make (); make ()]) "Short mask"
+                    let after = KernelBackend.snapshot()
+                    Expect.equal (after.Errors-before.Errors,after.Calls-before.Calls) (2L,0L) "No silent retry")
+
+            testCase "fused failures discard output rentals and report histogram overflow" <| fun _ ->
+                balanced (fun () ->
+                    let before = KernelBackend.snapshot()
+                    let src = Chunk.create<float32> (3UL,1UL,1UL)
+                    let data = Chunk.create<byte> (1UL,1UL,1UL)
+                    try
+                        let planes = [|src; src; {src with ByteLength = 8}|]
+                        Expect.throws (fun () -> KernelBackend.vectorStencil KernelBackend.Hessian planes |> ignore) "Short last plane"
+                        Expect.throws (fun () -> KernelBackend.scalarStencil KernelBackend.Laplacian planes |> ignore) "Short last plane"
+                        data.Bytes[0] <- 5uy
+                        let counts = Array.zeroCreate<uint64> 256
+                        counts[5] <- UInt64.MaxValue
+                        Expect.throwsT<OverflowException> (fun () -> KernelBackend.accumulateHistogram counts data) "Seeded bin"
+                        let partial = Array.zeroCreate<uint64> 256
+                        partial[0] <- 1UL
+                        partial[255] <- 1UL
+                        let total = Array.zeroCreate<uint64> 256
+                        total[255] <- UInt64.MaxValue
+                        let original = Array.copy total
+                        // cp_v1_merge_counts currently maps ImageError::Overflow to INVALID.
+                        try
+                            KernelBackend.mergeHistogram total partial
+                            failtest "Expected last-bin overflow"
+                        with
+                        | :? ArgumentException | :? OverflowException -> ()
+                        Expect.sequenceEqual total original "Merge checks the entire table before adding"
+                        let after = KernelBackend.snapshot()
+                        Expect.equal (after.Errors-before.Errors,after.Calls-before.Calls) (4L,0L) "No retry"
+                    finally
+                        Chunk.decRef src
+                        Chunk.decRef data)
+
             testCase "borrowed buffers reach native alias checks and leave guard bytes intact" <| fun _ ->
                 balanced (fun () ->
                     let src = Chunk.create<uint16> (3UL,1UL,1UL)

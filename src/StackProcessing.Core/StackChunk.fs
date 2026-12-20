@@ -342,9 +342,13 @@ let resample2DNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: stru
     spacingY
     : Stage<Chunk<'T>, Chunk<'T>> =
     let interpolation = ChunkKernel.ResampleInterpolation.parse interpolationName
+    let run =
+        if KernelBackend.selectGeometry<'T> "resample2D" then
+            KernelBackend.resample2D (interpolation = ChunkKernel.NearestNeighbor) outputWidth outputHeight spacingX spacingY
+        else ChunkKernel.resample2DNativeChunk<'T> interpolation outputWidth outputHeight spacingX spacingY
     releaseUnaryChunk
         $"chunkResample2DNative.{typeof<'T>.Name}"
-        (ChunkKernel.resample2DNativeChunk<'T> interpolation outputWidth outputHeight spacingX spacingY)
+        run
         (fun n -> 3UL * chunkMemoryNeed<'T> n)
 
 let private roundPositiveToUInt (value: float) =
@@ -388,6 +392,10 @@ let private resize3DNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) a
 
     let interpolation = ChunkKernel.ResampleInterpolation.parse interpolationName
     let name = $"chunkResize3DNative.{typeof<'T>.Name}.{outputWidth}x{outputHeight}x{outputDepth}.{interpolationName}"
+    let resizePair =
+        if KernelBackend.selectGeometry<'T> "resizePair" then
+            KernelBackend.resizePair (interpolation = ChunkKernel.NearestNeighbor) outputWidth outputHeight spacingX spacingY
+        else ChunkKernel.resize3DPairSliceNativeChunk<'T> interpolation outputWidth outputHeight spacingX spacingY
 
     let apply debug (input: AsyncSeq<Chunk<'T>>) =
         asyncSeq {
@@ -421,16 +429,7 @@ let private resize3DNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) a
 
                                 let lowerSlice = if z0 = lowerIndex then lower else upper
                                 let upperSlice = if z1 = upperIndex then upper else lower
-                                let output =
-                                    ChunkKernel.resize3DPairSliceNativeChunk<'T>
-                                        interpolation
-                                        outputWidth
-                                        outputHeight
-                                        spacingX
-                                        spacingY
-                                        zFraction
-                                        lowerSlice
-                                        upperSlice
+                                let output = resizePair zFraction lowerSlice upperSlice
                                 outputIndex <- outputIndex + 1
                                 yield output
                 }
@@ -438,16 +437,7 @@ let private resize3DNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) a
             let emitRemainingFromLast lastChunk =
                 seq {
                     while outputIndex < int outputDepth do
-                        let output =
-                            ChunkKernel.resize3DPairSliceNativeChunk<'T>
-                                interpolation
-                                outputWidth
-                                outputHeight
-                                spacingX
-                                spacingY
-                                0.0
-                                lastChunk
-                                lastChunk
+                        let output = resizePair 0.0 lastChunk lastChunk
                         outputIndex <- outputIndex + 1
                         yield output
                 }
@@ -462,10 +452,12 @@ let private resize3DNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) a
                             for output in emitFromPair 0 chunk 0 chunk do
                                 yield output
                     | Some(prevIndex, prevChunk) ->
-                        for output in emitFromPair prevIndex prevChunk currentIndex chunk do
-                            yield output
-                        Chunk.decRef prevChunk
                         previous <- Some(currentIndex, chunk)
+                        try
+                            for output in emitFromPair prevIndex prevChunk currentIndex chunk do
+                                yield output
+                        finally
+                            Chunk.decRef prevChunk
 
                 match previous with
                 | Some(lastIndex, lastChunk) ->
@@ -545,13 +537,18 @@ let chunkResample<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct 
 
     pl >=> resize3DNativeStage<'T> outputWidth outputHeight outputDepth (1.0 / factorX) (1.0 / factorY) (1.0 / factorZ) interpolationName
 
+let internal euler2DTransformChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    rotation translation : Chunk<'T> -> Chunk<'T> =
+    if KernelBackend.selectGeometry<'T> "euler2DTransform" then KernelBackend.euler2D true rotation translation
+    else ChunkKernel.euler2DTransformNativeChunk<'T> rotation translation
+
 let euler2DTransformNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     rotation
     translation
     : Stage<Chunk<'T>, Chunk<'T>> =
     releaseUnaryChunk
         $"chunkEuler2DTransformNative.{typeof<'T>.Name}"
-        (ChunkKernel.euler2DTransformNativeChunk<'T> rotation translation)
+        (euler2DTransformChunk<'T> rotation translation)
         (fun n -> 2UL * chunkMemoryNeed<'T> n)
 
 let euler2DRotateNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
@@ -560,7 +557,9 @@ let euler2DRotateNative<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
     : Stage<Chunk<'T>, Chunk<'T>> =
     releaseUnaryChunk
         $"chunkEuler2DRotateNative.{typeof<'T>.Name}"
-        (ChunkKernel.euler2DRotateNativeChunk<'T> center angle)
+        (if KernelBackend.selectGeometry<'T> "euler2DRotate" then
+             KernelBackend.euler2D false (fst center,snd center,angle) (0.,0.)
+         else ChunkKernel.euler2DRotateNativeChunk<'T> center angle)
         (fun n -> 2UL * chunkMemoryNeed<'T> n)
 
 let show<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
@@ -599,9 +598,29 @@ let signedDistanceBandNativeParallelCollect workers bandRadius stride : Stage<Ch
         invalidArg "stride" "Chunk signed distance band requires a positive stride."
     if workers < 1 then
         invalidArg "workers" $"Chunk signed distance band expects at least one worker, got {workers}."
-    let winSz = stride + 2u * bandRadius
-    if winSz > uint Int32.MaxValue || stride > uint Int32.MaxValue || bandRadius > uint Int32.MaxValue then
+    let winSz = uint64 stride + 2UL * uint64 bandRadius
+    if winSz > uint64 Int32.MaxValue then
         invalidArg "bandRadius" $"Chunk signed distance band window parameters must fit in Int32, got bandRadius={bandRadius}, stride={stride}."
+
+    let useRust = KernelBackend.select "signedDistanceBand" true
+    let run =
+        if useRust then KernelBackend.distanceSlab bandRadius
+        else ChunkKernel.signedDistanceBandNativeUInt8 bandRadius
+    let padding =
+        if useRust then fun _ _ -> Chunk.create<byte> (0UL,0UL,0UL)
+        else zeroUInt8ChunkLike
+
+    let memoryNeed n =
+        if not useRust then winSz * n * uint64 (chunkElementBytes<uint8> + chunkElementBytes<float32>)
+        else
+            // Only area is known here. Bound the longest XY line by n (one row).
+            let batch = uint64 workers
+            let emitted = uint64 stride
+            let input = (winSz + (batch-1UL)*emitted) * n
+            let descriptors = winSz + emitted
+            let tableBytes = if descriptors > 64UL then 32UL*descriptors else 0UL
+            let scratch = 8UL*winSz*n + 24UL*max winSz n + tableBytes
+            input + batch * (4UL*emitted*n + scratch)
 
     let mapper _debug (window: Window<Chunk<uint8>>) =
         let items = window.Items |> List.toArray
@@ -610,7 +629,7 @@ let signedDistanceBandNativeParallelCollect workers bandRadius stride : Stage<Ch
             if outputCount = 0u then
                 []
             else
-                ChunkKernel.signedDistanceBandNativeUInt8 bandRadius (int outputStart) (int outputCount) items
+                run (int outputStart) (int outputCount) items
         finally
             releaseConsumedUInt8Window window
 
@@ -620,9 +639,9 @@ let signedDistanceBandNativeParallelCollect workers bandRadius stride : Stage<Ch
         workers
         (int stride)
         (int bandRadius)
-        zeroUInt8ChunkLike
+        padding
         mapper
-        (fun n -> uint64 winSz * n * uint64 (chunkElementBytes<uint8> + chunkElementBytes<float32>))
+        memoryNeed
         id
 
 let connectedComponentsSauf3DUInt8UInt32ArrayUf () = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ArrayUf ()
@@ -1695,7 +1714,8 @@ let gradientVectorFromSmoothed () =
         "chunkGradientVectorNative"
         3
         1
-        (ChunkKernel.gradientWith (StackConvolve.floatAxes "gradientVector" true))
+        (if KernelBackend.select "gradientVector" true then KernelBackend.vectorStencil KernelBackend.Gradient
+         else ChunkKernel.gradientVectorFromSmoothedNative)
 
 let gradientVectorNativeParallelCollectXYZ workers sigmaX radiusX sigmaY radiusY sigmaZ radiusZ : Stage<Chunk<float32>, VectorChunk<float32>> =
     StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
@@ -1729,7 +1749,8 @@ let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ ra
             "chunkHessianUpperNative"
             6
             workers
-            (ChunkKernel.hessianWith (StackConvolve.floatAxes "hessianUpper" true))
+            (if KernelBackend.select "hessianUpper" true then KernelBackend.vectorStencil KernelBackend.Hessian
+             else ChunkKernel.hessianUpperFromSmoothedNative)
     smooth --> derivatives
 
 let hessianUpperNativeParallelCollect sigma radius workers : Stage<Chunk<float32>, VectorChunk<float32>> =
@@ -1739,7 +1760,8 @@ let laplacianFromSmoothed workers =
     derivativeScalarFromSmoothedWindow
         "chunkLaplacianNative"
         workers
-        (ChunkKernel.laplacianWith (StackConvolve.floatAxes "laplacian" true))
+        (if KernelBackend.select "laplacian" true then KernelBackend.scalarStencil KernelBackend.Laplacian
+         else ChunkKernel.laplacianFromSmoothedNative)
 
 let laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, Chunk<float32>> =
     StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
@@ -1752,7 +1774,8 @@ let sobelMagnitudeNativeParallelCollect workers : Stage<Chunk<float32>, Chunk<fl
     derivativeScalarFromSmoothedWindow
         "chunkSobelMagnitudeNative"
         workers
-        (ChunkKernel.sobelWith (StackConvolve.floatAxes "sobelMagnitude" true))
+        (if KernelBackend.select "sobelMagnitude" true then KernelBackend.scalarStencil KernelBackend.SobelMagnitude
+         else ChunkKernel.sobelMagnitudeFromNativeFloat32)
 
 let inline map<'T, 'U when 'T: equality and 'U: equality
                          and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType
@@ -2833,7 +2856,21 @@ let histogramEstimateErrorReached (method: string) targetError (estimate: Histog
 
 let histogramEstimateMap estimate = estimate.Histogram
 
+let private denseOperations<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    let t = typeof<'T>
+    let supported = t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16>
+    if KernelBackend.select $"imageHistogramDense.{t.Name}" supported then
+        // All partials are created by emptyDenseCounts<'T> for the same domain.
+        let bins = function
+            | ChunkKernel.UInt8Counts counts | ChunkKernel.Int8Counts counts
+            | ChunkKernel.UInt16Counts counts | ChunkKernel.Int16Counts counts -> counts
+        let add target (chunk:Chunk<'T>) = KernelBackend.accumulateHistogram (bins target) chunk
+        let merge target source = KernelBackend.mergeHistogram (bins target) (bins source)
+        add, merge
+    else addDenseChunkInto<'T>, addDenseInto
+
 let histogramDenseReducer<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    let add, _ = denseOperations<'T> ()
     let reducer _debug (input: AsyncSeq<Chunk<'T>>) =
         async {
             let mutable accumulator: DenseHistogram option = None
@@ -2842,10 +2879,10 @@ let histogramDenseReducer<'T when 'T: equality and 'T: comparison and 'T: (new: 
                     match accumulator with
                     | None ->
                         let counts = emptyDenseCounts<'T> ()
-                        addDenseChunkInto<'T> counts chunk
+                        add counts chunk
                         accumulator <- Some counts
                     | Some target ->
-                        addDenseChunkInto<'T> target chunk
+                        add target chunk
                 finally
                     Chunk.decRef chunk
 
@@ -2865,10 +2902,11 @@ let histogramDenseReducerParallel<'T when 'T: equality and 'T: comparison and 'T
     if windowSize <= 1 then
         histogramDenseReducer<'T> ()
     else
+        let add, merge = denseOperations<'T> ()
         let folder: MonoidFolder<Chunk<'T>, DenseHistogram, Histogram<'T>> =
             { Create = emptyDenseCounts<'T>
-              AddItemInto = fun counts chunk -> addDenseChunkInto<'T> counts chunk
-              MergeInto = addDenseInto
+              AddItemInto = add
+              MergeInto = merge
               Finish =
                 fun counts ->
                     counts

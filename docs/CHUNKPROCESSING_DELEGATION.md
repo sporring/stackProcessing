@@ -1,14 +1,17 @@
 # How much computation can move to ChunkProcessing?
 
 **Current status:** see [routed operations](CHUNKPROCESSING.md#what-is-wired-up).
-ChunkProcessing `34aff6c` supplies all eight numeric threshold overloads.
+ChunkProcessing `a782057` supplies all eight numeric threshold overloads.
 Both the scalar DSL and located byte Zarr stage now use this route.
 The [other dense calls](CHUNKPROCESSING.md#scalar-binding-update-34aff6c)
 are not substitutes for the streaming kernels below.
 The updated working tree adds dedicated axes, pointwise operations,
 ordered reductions, Gaussian planning and all four typed medians.
-Dense histogram accumulation still needs an additive
-binding. The counts and fixed-plane failures below describe earlier snapshots.
+Fused Float32 gradient, Hessian, Laplacian and Sobel magnitude now bypass
+the axis compositions on the Rust route. The dense image reducers use
+additive histograms and checked merges. The Rust backend also handles
+geometry on macOS arm64 and streamed banded signed distance. The counts and fixed-plane
+failures in the historical audit below describe earlier snapshots.
 Run AxisProbe with `--fixed-plane` for that comparison; its default now
 checks the dedicated axis binding. TIFF and FFTW are out of scope.
 
@@ -22,12 +25,21 @@ to ChunkProcessing. The following migration work belongs to StackProcessing.
 
 | Priority | Remaining dependency | StackProcessing action |
 |---|---|---|
-| 1. Geometry | [Resampling, paired resize and Euler transforms](../src/Chunk/ChunkFunctions.fs#L2684) call C++ directly. | Route existing DSL and raw chunk entry points, including rotation. Keep the two-plane scheduler and test repeated end planes, coordinate conventions and integer rounding. |
-| 2. Banded signed distance | [The stage](../src/StackProcessing.Core/StackChunk.fs#L595) calls the native slab kernel. | Keep window retention, stride and output ownership. Budget scratch per worker and test short final slabs, sign and the strict band cutoff. |
-| 3. Convolution | [Fixed](../src/StackProcessing.Core/StackConvolve.fs#L493) and [axis](../src/Chunk/ChunkFunctions.fs#L3029) calls still serve the default backend, unsupported types and unverified targets. | Start with UInt8. Check intermediate bytes, rounding witnesses and real pipelines on each target before retiring a route. |
+| 1. Convolution | [Fixed](../src/StackProcessing.Core/StackConvolve.fs#L493) and [axis](../src/Chunk/ChunkFunctions.fs#L3029) calls still serve the default backend, unsupported types and unverified targets. | Start with UInt8. Check intermediate bytes, rounding witnesses and real pipelines on each target before retiring a route. |
+| 2. Geometry | [Original chunk functions](../src/Chunk/ChunkFunctions.fs#L2684) remain C++ references and fallback. DSL and stage calls route through StackProcessing.Core. | Validate fractional interpolation, integer ties and both Euler directions on additional targets before extending dispatch. |
+| 3. Banded signed distance | [Original chunk function](../src/Chunk/ChunkFunctions.fs#L3288) remains the C++ reference and default. The Rust stage uses clipped real masks and pooled workspace. | Compare peak memory and runtime on representative strides before switching defaults. |
 | Later | C++ median remains the default and fallback. FFTW is called directly. The native build links LibTIFF. | Keep these paths. Do not remove the shared library or its build and packaging rules when individual kernels move. |
 
-The four `sp_convolve_float32_vector_components*` exports have declarations
+For UInt8 and Int8, both fixed XY and X/Y passes now use Rust when
+Float32 and Float64 arithmetic are provably identical. Int16 fixed XY
+also qualifies. This borrows a single plane as a depth-one dense volume.
+For independent multi-plane fixed and axis convolution
+the .NET binding still covers only UInt16 and Float32. UInt8, Int8, Int16
+and Int32 need compatible arithmetic and plane entry points. Even with
+Rust selected, eligibility probes can use C++ when available.
+
+The four `sp_convolve_float32_vector_components*` exports and
+`sp_convolve_float32_slab` have declarations
 but no active managed callers found in this audit. Check external ABI users
 and benchmark callers before removing them. No replacement binding is
 needed just for name parity.
@@ -45,6 +57,23 @@ Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
 [StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)
 reference [Chunk.Core](../src/Chunk/Chunk.Core.fsproj). Replacing numerical
 kernels does not replace the types or their ownership contract.
+
+Direct references to `ChunkCore.ChunkFunctions` (including the `ChunkKernel`
+alias) remain in five production files, all in StackProcessing.Core.
+The DSL now calls the same Euler dispatcher as the stage. This is a source dependency inventory,
+not a count of kernels executed at runtime:
+
+| File | Remaining uses |
+|---|---|
+| StackChunk.fs | Layout, crop, copy, padding, casts, map operations, noise, transforms, distance, reference derivatives, vector convolution, stats, histogram domains, sparse and binned counts, equalization |
+| StackConvolve.fs | Fixed convolution imports, finite difference taps, reference axes, arithmetic probes and fallback |
+| StackMedian.fs | Original four C++ slab kernels and availability check |
+| StackFFT.fs | FFT plan caches, transforms and shifts; FFTW imports themselves are in Chunk.fs |
+| StackIO.fs | Byte-to-Float32 span conversion |
+
+Replacing `lowlevel` alone would not eliminate the need for managed
+storage and layout code. Conversely, moving the managed helpers would
+not eliminate the FFTW dependency.
 
 1. Retain the [chunk representation](../src/Chunk/Chunk.fs), pooled storage,
    active lengths, metadata, spans and reference counting in StackProcessing.
