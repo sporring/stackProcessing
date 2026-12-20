@@ -6,7 +6,8 @@ checkout was clean on main at `639aeebe388c25ec0ba3de93bf9c6280362d7a36`
 (including untracked-file check). Use its working files, not a package or a
 different commit. No qim3d code is needed.
 
-See [measurements and decisions](CHUNKPROCESSING_RESULTS.md) and
+See the [delegation audit and compatibility probes](CHUNKPROCESSING_DELEGATION.md),
+[measurements and decisions](CHUNKPROCESSING_RESULTS.md) and
 [requests for the Rust project](CHUNKPROCESSING_REQUIREMENTS.md).
 
 ## Boundary and selection
@@ -82,7 +83,8 @@ worker pool or backend-owned allocations of image storage.
    repeats XY work and adds a workspace ring per worker.
 5. `binaryErode radius` / `binaryDilate radius` use zonohedralBestLines,
    chunkZonohedralLineStage and erodeLineChunkSlice/dilateLineChunkSlice.
-   Keep the existing SIMD code until BinaryLine.apply_into is bound. Preserve
+   The binding now exists at ChunkProcessing `6b3bec8`; keep the existing
+   SIMD code until the same-scheduler comparison is complete. Preserve
    signed offsets, asymmetric Z halo, exact 0/1 bytes and zero exterior at
    every pass. StackProcessing owns each intermediate and the queues. No
    staged volume. Compare the entire chain, not a single line.
@@ -155,7 +157,8 @@ the binding, `chunk` and `require` dispatch:
 | threshold | UInt16 to byte, slices or thick chunks | One per input |
 | convolve | UInt16 or Float32 slices, finite odd kernel, Z length up to 11 | One per output |
 | gaussianFilter, gaussianFilterXYZ | UInt16 or Float32 slices, finite taps, Z length up to 11 | Three per output, minus one per UInt16 X/Y axis wider than three taps in preferred mode |
-| Other convolution and Gaussian types, binaryErode, binaryDilate | No compatible binding | Explicit fallback or strict rejection |
+| Other convolution and Gaussian types | No compatible binding | Explicit fallback or strict rejection |
+| binaryErode, binaryDilate | Bound upstream, not routed here | Explicit fallback or strict rejection |
 
 The Gaussian route uses Rust **convolution**, not Rust's whole Gaussian plan.
 Keep `stack` for nonfinite samples or potentially overflowing sums. The
