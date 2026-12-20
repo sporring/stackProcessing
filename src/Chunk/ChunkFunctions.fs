@@ -34,10 +34,6 @@ module ChunkFunctions =
             | "linear" -> Linear
             | _ -> failwith $"Unknown chunk resampling interpolation '{value}'. Use NearestNeighbor, nearest neighbour, or Linear."
 
-        let toNative = function
-            | NearestNeighbor -> 0
-            | Linear -> 1
-
     let finiteDiffKernel1D order =
         // Coefficients mirror ImageFunctions.finiteDiffFilter*.
         if order = 1u then [| 0.5f; 0.0f; -0.5f |]
@@ -49,85 +45,8 @@ module ChunkFunctions =
         else
             invalidArg "order" "Chunk finite-difference kernels are implemented for derivative order 1 <= order <= 6."
 
-    let finiteDiffKernel = finiteDiffKernel1D
-
-    let inline private nextGaussian (rng: Random) mean stddev =
-        let u1 = max Double.Epsilon (rng.NextDouble())
-        let u2 = rng.NextDouble()
-        mean + stddev * sqrt (-2.0 * log u1) * cos (2.0 * Math.PI * u2)
-
-    let private nextPoisson (rng: Random) lambda =
-        if lambda <= 0.0 then
-            0.0
-        elif lambda < 30.0 then
-            let threshold = exp (-lambda)
-            let mutable k = 0
-            let mutable p = 1.0
-            while p > threshold do
-                k <- k + 1
-                p <- p * rng.NextDouble()
-            float (k - 1)
-        else
-            let sample = nextGaussian rng lambda (sqrt lambda)
-            max 0.0 (Math.Round sample)
-
-    let private checkedIntDimension name value =
-        if value > uint64 Int32.MaxValue then
-            invalidArg name $"Chunk dimension must fit in Int32 for managed indexing, got {value}."
-        int value
-
-    let private checkedUIntToInt name value =
-        if value > uint Int32.MaxValue then
-            invalidArg name $"Chunk extent must fit in Int32 for managed indexing, got {value}."
-        int value
-
-    let private axisSize axis (width, height, depth) =
-        match axis with
-        | 0 -> width
-        | 1 -> height
-        | 2 -> depth
-        | _ -> invalidArg "axis" $"Chunk axis must be 0, 1, or 2, got {axis}."
-
-    let private setAxisSize axis value (width, height, depth) =
-        match axis with
-        | 0 -> value, height, depth
-        | 1 -> width, value, depth
-        | 2 -> width, height, value
-        | _ -> invalidArg "axis" $"Chunk axis must be 0, 1, or 2, got {axis}."
-
-    let private validatePermutation (order: int[]) =
-        if isNull order then
-            nullArg "order"
-        if order.Length <> 3 then
-            invalidArg "order" $"Chunk axis permutation expects exactly three axes, got {order.Length}."
-        let seen = Array.zeroCreate<bool> 3
-        for axis in order do
-            if axis < 0 || axis > 2 then
-                invalidArg "order" $"Chunk axis permutation entries must be 0, 1, or 2, got {axis}."
-            if seen[axis] then
-                let orderText = String.Join(", ", order)
-                invalidArg "order" $"Chunk axis permutation must contain each axis exactly once, got [{orderText}]."
-            seen[axis] <- true
-
-    let private chunkDimensionsInt<'T when 'T: equality> (chunk: Chunk<'T>) =
-        let width, height, depth = chunk.Size
-        checkedIntDimension "width" width,
-        checkedIntDimension "height" height,
-        checkedIntDimension "depth" depth
-
-    let private fillSpan value (span: Span<'T>) =
-        for i in 0 .. span.Length - 1 do
-            span[i] <- value
-
     let copyChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-        let output = create<'T> chunk.Size
-        try
-            chunk.Bytes.AsSpan(0, chunk.ByteLength).CopyTo(output.Bytes.AsSpan(0, output.ByteLength))
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.copyChunk<'T> chunk
 
     let padChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (lowerX: uint)
@@ -139,34 +58,7 @@ module ChunkFunctions =
         (value: 'T)
         (chunk: Chunk<'T>)
         =
-        let width, height, depth = chunkDimensionsInt chunk
-        let lx = checkedUIntToInt "lowerX" lowerX
-        let ly = checkedUIntToInt "lowerY" lowerY
-        let lz = checkedUIntToInt "lowerZ" lowerZ
-        let ux = checkedUIntToInt "upperX" upperX
-        let uy = checkedUIntToInt "upperY" upperY
-        let uz = checkedUIntToInt "upperZ" upperZ
-        let outputWidth = width + lx + ux
-        let outputHeight = height + ly + uy
-        let outputDepth = depth + lz + uz
-        let output = create<'T> (uint64 outputWidth, uint64 outputHeight, uint64 outputDepth)
-        try
-            let inputPixels = span<'T> chunk
-            let outputPixels = span<'T> output
-            fillSpan value outputPixels
-
-            for z in 0 .. depth - 1 do
-                for y in 0 .. height - 1 do
-                    for x in 0 .. width - 1 do
-                        let inputIndex = Chunk.toIndex width height x y z
-                        let outputIndex = Chunk.toIndex outputWidth outputHeight (x + lx) (y + ly) (z + lz)
-                        outputPixels[outputIndex] <- inputPixels[inputIndex]
-
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.padChunk<'T> lowerX upperX lowerY upperY lowerZ upperZ value chunk
 
     let cropChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (lowerX: uint)
@@ -177,132 +69,23 @@ module ChunkFunctions =
         (upperZ: uint)
         (chunk: Chunk<'T>)
         =
-        let width, height, depth = chunkDimensionsInt chunk
-        let lx = checkedUIntToInt "lowerX" lowerX
-        let ly = checkedUIntToInt "lowerY" lowerY
-        let lz = checkedUIntToInt "lowerZ" lowerZ
-        let ux = checkedUIntToInt "upperX" upperX
-        let uy = checkedUIntToInt "upperY" upperY
-        let uz = checkedUIntToInt "upperZ" upperZ
-        if lx + ux >= width then
-            invalidArg "lowerX/upperX" $"Chunk crop removes the full X axis: lower={lowerX}, upper={upperX}, width={width}."
-        if ly + uy >= height then
-            invalidArg "lowerY/upperY" $"Chunk crop removes the full Y axis: lower={lowerY}, upper={upperY}, height={height}."
-        if lz + uz >= depth then
-            invalidArg "lowerZ/upperZ" $"Chunk crop removes the full Z axis: lower={lowerZ}, upper={upperZ}, depth={depth}."
-
-        let outputWidth = width - lx - ux
-        let outputHeight = height - ly - uy
-        let outputDepth = depth - lz - uz
-        let output = create<'T> (uint64 outputWidth, uint64 outputHeight, uint64 outputDepth)
-        try
-            let inputPixels = span<'T> chunk
-            let outputPixels = span<'T> output
-
-            for z in 0 .. outputDepth - 1 do
-                for y in 0 .. outputHeight - 1 do
-                    for x in 0 .. outputWidth - 1 do
-                        let inputIndex = Chunk.toIndex width height (x + lx) (y + ly) (z + lz)
-                        let outputIndex = Chunk.toIndex outputWidth outputHeight x y z
-                        outputPixels[outputIndex] <- inputPixels[inputIndex]
-
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.cropChunk<'T> lowerX upperX lowerY upperY lowerZ upperZ chunk
 
     let squeezeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-        let width, height, depth = chunk.Size
-        let compacted = ResizeArray<uint64>(3)
-        if width <> 1UL then compacted.Add width
-        if height <> 1UL then compacted.Add height
-        if depth <> 1UL then compacted.Add depth
-        while compacted.Count < 3 do
-            compacted.Add 1UL
-        let outputSize = compacted[0], compacted[1], compacted[2]
-        let output = create<'T> outputSize
-        try
-            chunk.Bytes.AsSpan(0, chunk.ByteLength).CopyTo(output.Bytes.AsSpan(0, output.ByteLength))
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.squeezeChunk<'T> chunk
 
     let concatenateChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         axis
         (a: Chunk<'T>)
         (b: Chunk<'T>)
         =
-        let aWidth, aHeight, aDepth = chunkDimensionsInt a
-        let bWidth, bHeight, bDepth = chunkDimensionsInt b
-        let aSize = aWidth, aHeight, aDepth
-        let bSize = bWidth, bHeight, bDepth
-
-        for checkAxis in 0 .. 2 do
-            if checkAxis <> axis && axisSize checkAxis aSize <> axisSize checkAxis bSize then
-                invalidArg "b" $"Chunk concatenate along axis {axis} expects equal non-concatenated dimensions, got {a.Size} and {b.Size}."
-
-        let outputAxisSize = axisSize axis aSize + axisSize axis bSize
-        let outputWidth, outputHeight, outputDepth = setAxisSize axis outputAxisSize aSize
-        let output = create<'T> (uint64 outputWidth, uint64 outputHeight, uint64 outputDepth)
-        try
-            let aPixels = span<'T> a
-            let bPixels = span<'T> b
-            let outputPixels = span<'T> output
-            let aAxisSize = axisSize axis aSize
-
-            for z in 0 .. outputDepth - 1 do
-                for y in 0 .. outputHeight - 1 do
-                    for x in 0 .. outputWidth - 1 do
-                        let outputIndex = Chunk.toIndex outputWidth outputHeight x y z
-                        let coordinate = [| x; y; z |]
-                        if coordinate[axis] < aAxisSize then
-                            let inputIndex = Chunk.toIndex aWidth aHeight coordinate[0] coordinate[1] coordinate[2]
-                            outputPixels[outputIndex] <- aPixels[inputIndex]
-                        else
-                            coordinate[axis] <- coordinate[axis] - aAxisSize
-                            let inputIndex = Chunk.toIndex bWidth bHeight coordinate[0] coordinate[1] coordinate[2]
-                            outputPixels[outputIndex] <- bPixels[inputIndex]
-
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.concatenateChunk<'T> axis a b
 
     let permuteAxesChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (order: int[])
         (chunk: Chunk<'T>)
         =
-        validatePermutation order
-        let inputWidth, inputHeight, inputDepth = chunkDimensionsInt chunk
-        let inputSize = [| inputWidth; inputHeight; inputDepth |]
-        let outputWidth = inputSize[order[0]]
-        let outputHeight = inputSize[order[1]]
-        let outputDepth = inputSize[order[2]]
-        let output = create<'T> (uint64 outputWidth, uint64 outputHeight, uint64 outputDepth)
-        try
-            let inputPixels = span<'T> chunk
-            let outputPixels = span<'T> output
-
-            for z in 0 .. outputDepth - 1 do
-                for y in 0 .. outputHeight - 1 do
-                    for x in 0 .. outputWidth - 1 do
-                        let outputCoord = [| x; y; z |]
-                        let inputCoord = Array.zeroCreate<int> 3
-                        for outputAxis in 0 .. 2 do
-                            inputCoord[order[outputAxis]] <- outputCoord[outputAxis]
-                        let inputIndex = Chunk.toIndex inputWidth inputHeight inputCoord[0] inputCoord[1] inputCoord[2]
-                        let outputIndex = Chunk.toIndex outputWidth outputHeight x y z
-                        outputPixels[outputIndex] <- inputPixels[inputIndex]
-
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkLayoutOps.permuteAxesChunk<'T> order chunk
 
     let fftXYFloat32ToComplex64InterleavedChunk (input: Chunk<float32>) =
         let width64, height64, depth64 = input.Size
@@ -1025,8 +808,6 @@ module ChunkFunctions =
             i <- i + 1
         mn, mx
 
-    let inline getMinMax chunk = minMax chunk
-
     type ChunkStats =
         { NumPixels: uint64
           Mean: float
@@ -1109,134 +890,6 @@ module ChunkFunctions =
                     i <- i + 1
                 statsFromMoments count mean m2 minimum maximum sum
 
-    let inline private clampRoundDoubleToSByte (value: double) =
-        if Double.IsNaN value then
-            0y
-        elif value <= double SByte.MinValue then
-            SByte.MinValue
-        elif value >= double SByte.MaxValue then
-            SByte.MaxValue
-        else
-            sbyte (Math.Round value)
-
-    let inline private clampRoundDoubleToByte (value: double) =
-        if Double.IsNaN value || value <= 0.0 then
-            0uy
-        elif value >= double Byte.MaxValue then
-            Byte.MaxValue
-        else
-            byte (Math.Round value)
-
-    let inline private clampRoundDoubleToInt16 (value: double) =
-        if Double.IsNaN value then
-            0s
-        elif value <= double Int16.MinValue then
-            Int16.MinValue
-        elif value >= double Int16.MaxValue then
-            Int16.MaxValue
-        else
-            int16 (Math.Round value)
-
-    let inline private clampRoundDoubleToUInt16 (value: double) =
-        if Double.IsNaN value || value <= 0.0 then
-            0us
-        elif value >= double UInt16.MaxValue then
-            UInt16.MaxValue
-        else
-            uint16 (Math.Round value)
-
-    let inline private clampRoundDoubleToInt32 (value: double) =
-        if Double.IsNaN value then
-            0
-        elif value <= double Int32.MinValue then
-            Int32.MinValue
-        elif value >= double Int32.MaxValue then
-            Int32.MaxValue
-        else
-            int32 (Math.Round value)
-
-    let inline private clampRoundDoubleToUInt32 (value: double) =
-        if Double.IsNaN value || value <= 0.0 then
-            0u
-        elif value >= double UInt32.MaxValue then
-            UInt32.MaxValue
-        else
-            uint32 (Math.Round value)
-
-    let inline private clampRoundDoubleToInt64 (value: double) =
-        if Double.IsNaN value then
-            0L
-        elif value <= double Int64.MinValue then
-            Int64.MinValue
-        elif value >= double Int64.MaxValue then
-            Int64.MaxValue
-        else
-            int64 (Math.Round value)
-
-    let inline private clampRoundDoubleToUInt64 (value: double) =
-        if Double.IsNaN value || value <= 0.0 then
-            0UL
-        elif value >= double UInt64.MaxValue then
-            UInt64.MaxValue
-        else
-            uint64 (Math.Round value)
-
-    let private thresholdUInt8Vector (threshold: byte) (inputPixels: Span<byte>) (outputPixels: Span<byte>) =
-        let width = Vector<byte>.Count
-        let vectorEnd = inputPixels.Length - inputPixels.Length % width
-        let thresholdVector = Vector<byte>(threshold)
-        let oneVector = Vector<byte>(1uy)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let values = Vector<byte>(inputPixels.Slice(i, width))
-            let mask = Vector.GreaterThanOrEqual(values, thresholdVector)
-            let selected: Vector<byte> = Vector.BitwiseAnd(mask, oneVector)
-            let mutable lane = 0
-            while lane < width do
-                outputPixels[i + lane] <- selected[lane]
-                lane <- lane + 1
-            i <- i + width
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- if inputPixels[i] >= threshold then 1uy else 0uy
-            i <- i + 1
-
-    let private thresholdUInt16Vector (threshold: uint16) (inputPixels: Span<uint16>) (outputPixels: Span<uint16>) =
-        let width = Vector<uint16>.Count
-        let vectorEnd = inputPixels.Length - inputPixels.Length % width
-        let thresholdVector = Vector<uint16>(threshold)
-        let oneVector = Vector<uint16>(1us)
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let values = Vector<uint16>(inputPixels.Slice(i, width))
-            let mask = Vector.GreaterThanOrEqual(values, thresholdVector)
-            Vector.BitwiseAnd(mask, oneVector).CopyTo(outputPixels.Slice(i, width))
-            i <- i + width
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- if inputPixels[i] >= threshold then 1us else 0us
-            i <- i + 1
-
-    let private thresholdFloat32Vector (threshold: float32) (inputPixels: Span<float32>) (outputPixels: Span<float32>) =
-        let width = Vector<float32>.Count
-        let vectorEnd = inputPixels.Length - inputPixels.Length % width
-        let thresholdVector = Vector<float32>(threshold)
-        let oneVector = Vector<float32>(1.0f)
-        let zeroVector = Vector<float32>.Zero
-        let mutable i = 0
-
-        while i < vectorEnd do
-            let values = Vector<float32>(inputPixels.Slice(i, width))
-            let mask = Vector.GreaterThanOrEqual(values, thresholdVector)
-            Vector.ConditionalSelect(mask, oneVector, zeroVector).CopyTo(outputPixels.Slice(i, width))
-            i <- i + width
-
-        while i < inputPixels.Length do
-            outputPixels[i] <- if inputPixels[i] >= threshold then 1.0f else 0.0f
-            i <- i + 1
-
     let castUInt8SpanToFloat32 (inputPixels: ReadOnlySpan<byte>) (outputPixels: Span<float32>) =
         if outputPixels.Length < inputPixels.Length then
             invalidArg "outputPixels" $"Output span length {outputPixels.Length} is too small for {inputPixels.Length} widened UInt8 values."
@@ -1245,252 +898,23 @@ module ChunkFunctions =
             NativeKernels.widenBytes inputPixels (outputPixels.Slice(0,inputPixels.Length))
 
     let thresholdNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
-        let output = Chunk.create<'T> chunk.Size
-        try
-            let t = typeof<'T>
-            if t = typeof<uint8> then
-                let threshold = byte (Math.Clamp(Math.Ceiling(threshold), 0.0, 255.0))
-                let inputPixels = chunk.Bytes.AsSpan(0, chunk.ByteLength)
-                let outputPixels = output.Bytes.AsSpan(0, output.ByteLength)
-                thresholdUInt8Vector threshold inputPixels outputPixels
-            elif t = typeof<int8> then
-                let threshold = sbyte (Math.Clamp(Math.Ceiling(threshold), float SByte.MinValue, float SByte.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, sbyte>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let outputPixels = MemoryMarshal.Cast<byte, sbyte>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1y else 0y
-                    i <- i + 1
-            elif t = typeof<uint16> then
-                let threshold = uint16 (Math.Clamp(Math.Ceiling(threshold), 0.0, float UInt16.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let outputPixels = MemoryMarshal.Cast<byte, uint16>(output.Bytes.AsSpan(0, output.ByteLength))
-                thresholdUInt16Vector threshold inputPixels outputPixels
-            elif t = typeof<int16> then
-                let threshold = int16 (Math.Clamp(Math.Ceiling(threshold), float Int16.MinValue, float Int16.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let outputPixels = MemoryMarshal.Cast<byte, int16>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1s else 0s
-                    i <- i + 1
-            elif t = typeof<int32> then
-                let threshold = int32 (Math.Clamp(Math.Ceiling(threshold), float Int32.MinValue, float Int32.MaxValue))
-                let inputPixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let outputPixels = MemoryMarshal.Cast<byte, int32>(output.Bytes.AsSpan(0, output.ByteLength))
-                let mutable i = 0
-                while i < inputPixels.Length do
-                    outputPixels[i] <- if inputPixels[i] >= threshold then 1 else 0
-                    i <- i + 1
-            elif t = typeof<float32> then
-                let threshold = float32 threshold
-                let inputPixels = MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-                let outputPixels = MemoryMarshal.Cast<byte, float32>(output.Bytes.AsSpan(0, output.ByteLength))
-                thresholdFloat32Vector threshold inputPixels outputPixels
-            else
-                invalidArg "T" $"ChunkFunctions.thresholdNative supports Int8, UInt8, Int16, UInt16, Int32, and Float32 chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            Chunk.decRef output
-            reraise()
+        ChunkScalarOps.thresholdNativeChunk<'T> threshold chunk
 
     let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
         NativeKernels.threshold<'T> threshold chunk
 
 
-    let private readRealAsDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (chunk: Chunk<'T>)
-        index
-        =
-        let t = typeof<'T>
-        if t = typeof<uint8> then
-            double chunk.Bytes[index]
-        elif t = typeof<int8> then
-            let pixels = MemoryMarshal.Cast<byte, sbyte>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<uint16> then
-            let pixels = MemoryMarshal.Cast<byte, uint16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<int16> then
-            let pixels = MemoryMarshal.Cast<byte, int16>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<uint32> then
-            let pixels = MemoryMarshal.Cast<byte, uint32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<int32> then
-            let pixels = MemoryMarshal.Cast<byte, int32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<uint64> then
-            let pixels = MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<int64> then
-            let pixels = MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<float32> then
-            let pixels = MemoryMarshal.Cast<byte, float32>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            double pixels[index]
-        elif t = typeof<float> then
-            let pixels = MemoryMarshal.Cast<byte, float>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-            pixels[index]
-        else
-            invalidArg "T" $"ChunkFunctions.cast supports real numeric chunks, got {t.Name}."
-
-    let private writeNumericValue<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (output: Chunk<'T>)
-        index
-        real
-        =
-        let t = typeof<'T>
-        if t = typeof<uint8> then
-            output.Bytes[index] <- clampRoundDoubleToByte real
-        elif t = typeof<int8> then
-            let pixels = MemoryMarshal.Cast<byte, sbyte>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToSByte real
-        elif t = typeof<uint16> then
-            let pixels = MemoryMarshal.Cast<byte, uint16>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToUInt16 real
-        elif t = typeof<int16> then
-            let pixels = MemoryMarshal.Cast<byte, int16>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToInt16 real
-        elif t = typeof<uint32> then
-            let pixels = MemoryMarshal.Cast<byte, uint32>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToUInt32 real
-        elif t = typeof<int32> then
-            let pixels = MemoryMarshal.Cast<byte, int32>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToInt32 real
-        elif t = typeof<uint64> then
-            let pixels = MemoryMarshal.Cast<byte, uint64>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToUInt64 real
-        elif t = typeof<int64> then
-            let pixels = MemoryMarshal.Cast<byte, int64>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- clampRoundDoubleToInt64 real
-        elif t = typeof<float32> then
-            let pixels = MemoryMarshal.Cast<byte, float32>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- float32 real
-        elif t = typeof<float> then
-            let pixels = MemoryMarshal.Cast<byte, float>(output.Bytes.AsSpan(0, output.ByteLength))
-            pixels[index] <- real
-        else
-            invalidArg "T" $"ChunkFunctions.cast supports real numeric chunks, got {t.Name}."
-
     let castChunk<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                             and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (chunk: Chunk<'S>)
         =
-        if typeof<'S> = typeof<'T> then
-            unbox (box (copyChunk chunk))
-        elif NativeKernels.isScalar<'S> && NativeKernels.isScalar<'T> then
-            if chunk.ByteLength = 0 then Chunk.create<'T> chunk.Size
-            else NativeKernels.cast chunk
-        else
-            let output = Chunk.create<'T> chunk.Size
-            try
-                // A Float64 intermediate can round a 64-bit integer onto a Float32 midpoint.
-                if typeof<'T> = typeof<float32> && typeof<'S> = typeof<int64> then
-                    let src = NativeKernels.samples<int64> chunk.Bytes chunk.ByteLength
-                    let dst = MemoryMarshal.Cast<byte,float32>(output.Bytes.AsSpan(0, output.ByteLength))
-                    for i = 0 to src.Length - 1 do dst[i] <- float32 src[i]
-                elif typeof<'T> = typeof<float32> && typeof<'S> = typeof<uint64> then
-                    let src = NativeKernels.samples<uint64> chunk.Bytes chunk.ByteLength
-                    let dst = MemoryMarshal.Cast<byte,float32>(output.Bytes.AsSpan(0, output.ByteLength))
-                    for i = 0 to src.Length - 1 do dst[i] <- float32 src[i]
-                else
-                    let count = chunk.ByteLength / Marshal.SizeOf<'S>()
-                    for i in 0 .. count - 1 do
-                        writeNumericValue output i (readRealAsDouble chunk i)
-                output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
-
-    let castChunkToUInt8<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
-        castChunk<'T,uint8> chunk
+        ChunkScalarOps.castChunk<'S,'T> chunk
 
     let castChunkToFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<'T>) =
         castChunk<'T,float32> chunk
 
     let castFloat32ToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunk: Chunk<float32>) =
         castChunk<float32,'T> chunk
-
-    let private defaultSaltAndPepperValues<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-        let t = typeof<'T>
-        if t = typeof<float32> then double -Single.MaxValue, double Single.MaxValue
-        elif t = typeof<float> then -Double.MaxValue, Double.MaxValue
-        elif t = typeof<uint8> then 0.0, 255.0
-        elif t = typeof<int8> then double SByte.MinValue, double SByte.MaxValue
-        elif t = typeof<uint16> then 0.0, 65535.0
-        elif t = typeof<int16> then double Int16.MinValue, double Int16.MaxValue
-        elif t = typeof<int32> then double Int32.MinValue, double Int32.MaxValue
-        elif t = typeof<uint32> then 0.0, double UInt32.MaxValue
-        else invalidArg "T" $"Unsupported salt-and-pepper sample type {t.Name}."
-
-    let internal saltPepper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =
-        let low, high = if probability <= 0. then 0., 0. else defaultSaltAndPepperValues<'T>
-        NativeKernels.SaltPepper(probability, defaultArg pepper low, defaultArg salt high)
-
-    let internal validateNoise op =
-        let finite name value =
-            if not (Double.IsFinite value) then invalidArg name "Noise parameters must be finite."
-        match op with
-        | NativeKernels.Normal(mean, stddev) ->
-            finite "mean" mean
-            finite "stddev" stddev
-        | NativeKernels.Poisson lambda ->
-            finite "lambda" lambda
-            if lambda > 1099511627776. then invalidArg "lambda" "Poisson lambda must not exceed 2^40."
-        | NativeKernels.SaltPepper(probability, pepper, salt) ->
-            finite "probability" probability
-            finite "pepper" pepper
-            finite "salt" salt
-
-    // Only the two unbound 64-bit integer types still use the host sampler.
-    let private noise64 op (chunk: Chunk<'T>) =
-        let rng = Random.Shared
-        let draw =
-            match op with
-            | NativeKernels.Normal(mean, stddev) -> fun () -> nextGaussian rng mean stddev
-            | NativeKernels.Poisson lambda -> fun () -> nextPoisson rng lambda
-            | _ -> invalidArg "op" "Unsupported Int64/UInt64 noise operation."
-        let output = Chunk.create<'T> chunk.Size
-        try
-            for i = 0 to chunk.ByteLength / 8 - 1 do
-                writeNumericValue output i (readRealAsDouble chunk i + draw ())
-            output
-        with _ ->
-            Chunk.decRef output
-            reraise()
-
-    let internal noiseAt op seed first (chunk: Chunk<'T>) =
-        let result =
-            match op with
-            | _ when chunk.ByteLength = 0 -> copyChunk chunk
-            | NativeKernels.Normal(_, strength)
-            | NativeKernels.Poisson strength
-            | NativeKernels.SaltPepper(strength, _, _) when strength <= 0. -> copyChunk chunk
-            | _ when NativeKernels.isScalar<'T> -> NativeKernels.noise op seed first chunk
-            | _ when typeof<'T> = typeof<int64> || typeof<'T> = typeof<uint64> -> noise64 op chunk
-            | _ -> invalidArg "T" $"Unsupported noise sample type {typeof<'T>.Name}."
-        Chunk.withSameIndex chunk result
-
-    let internal noiseSeed () = uint64 (Random.Shared.NextInt64())
-
-    let private noiseChunk op chunk =
-        validateNoise op
-        noiseAt op (noiseSeed ()) 0UL chunk
-
-    let addNormalNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        mean stddev (chunk: Chunk<'T>) =
-        noiseChunk (NativeKernels.Normal(mean, stddev)) chunk
-
-    let addSaltAndPepperNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        probability pepper salt (chunk: Chunk<'T>) =
-        noiseChunk (saltPepper<'T> probability pepper salt) chunk
-
-    let addPoissonNoiseChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        lambda (chunk: Chunk<'T>) =
-        noiseChunk (NativeKernels.Poisson lambda) chunk
 
     let resample2DNativeChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         interpolation
@@ -1540,318 +964,68 @@ module ChunkFunctions =
         =
         NativeKernels.euler2D false (centerX,centerY,angle) (0.,0.) chunk
 
-    let private validateOddKernel name (kernel: float32[]) =
-        if isNull kernel then
-            nullArg name
-        if kernel.Length = 0 || kernel.Length % 2 = 0 then
-            invalidArg name $"Chunk convolution expects a non-empty odd-length kernel, got {kernel.Length}."
-        kernel.Length / 2
-
-    let private flattenKernel (kernel: float32[,,]) =
-        let width = kernel.GetLength(0)
-        let height = kernel.GetLength(1)
-        let depth = kernel.GetLength(2)
-        if width < 1 || height < 1 || depth < 1 then
-            invalidArg "kernel" $"Chunk convolution expects a non-empty kernel, got {width}x{height}x{depth}."
-        let values = Array.zeroCreate<float32> (width * height * depth)
-        let mutable i = 0
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    values[i] <- kernel[x, y, z]
-                    i <- i + 1
-        width, height, depth, values
-
-    let convolveNativeUInt8Kernel (kernel: float32[,,]) outputStart outputCount (window: Chunk<uint8>[]) =
-        if outputStart < 0 then
-            invalidArg "outputStart" $"Chunk native convolution expects non-negative outputStart, got {outputStart}."
-        if outputCount < 1 then
-            invalidArg "outputCount" $"Chunk native convolution expects positive outputCount, got {outputCount}."
-
-        if isNull window || outputStart > window.Length - outputCount then
-            invalidArg "window" "The convolution output range must lie inside the supplied window."
-        let kx,ky,kz,taps = flattenKernel kernel
-        if kx%2=0 || ky%2=0 || kz%2=0 then invalidArg "kernel" "Expected odd kernel extents."
-        let outputs = ResizeArray<Chunk<byte>>(outputCount)
-        try
-            for z = outputStart to outputStart+outputCount-1 do
-                let first = max 0 (z-kz/2)
-                let last = min (window.Length-1) (z+kz/2)
-                let region : NativeKernels.PlaneRegion = {Depth=uint64 window.Length; Z=uint64 z; First=uint64 first}
-                let items = if last-first+1=window.Length then window else window[first..last]
-                outputs.Add(NativeKernels.convolve kx ky kz taps region items)
-            List.ofSeq outputs
-        with _ ->
-            Seq.iter decRef outputs
-            reraise()
-
-    let private kernelX (kernel: float32[]) =
-        let values = Array3D.zeroCreate<float32> kernel.Length 1 1
-        for i in 0 .. kernel.Length - 1 do
-            values[i, 0, 0] <- kernel.[i]
-        values
-
-    let private kernelY (kernel: float32[]) =
-        let values = Array3D.zeroCreate<float32> 1 kernel.Length 1
-        for i in 0 .. kernel.Length - 1 do
-            values[0, i, 0] <- kernel.[i]
-        values
-
-    let private kernelZ (kernel: float32[]) =
-        let values = Array3D.zeroCreate<float32> 1 1 kernel.Length
-        for i in 0 .. kernel.Length - 1 do
-            values[0, 0, i] <- kernel.[i]
-        values
-
     let convolveNativeXUInt8 (kernel: float32[]) (chunk: Chunk<uint8>) =
-        validateOddKernel "kernel" kernel |> ignore
-        match convolveNativeUInt8Kernel (kernelX kernel) 0 1 [| chunk |] with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native X convolution unexpectedly returned {outputs.Length} outputs."
+        ChunkFilters.convolveNativeXUInt8 kernel chunk
 
     let convolveNativeYUInt8 (kernel: float32[]) (chunk: Chunk<uint8>) =
-        validateOddKernel "kernel" kernel |> ignore
-        match convolveNativeUInt8Kernel (kernelY kernel) 0 1 [| chunk |] with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native Y convolution unexpectedly returned {outputs.Length} outputs."
+        ChunkFilters.convolveNativeYUInt8 kernel chunk
 
     let convolveNativeZUInt8 (kernel: float32[]) (window: Chunk<uint8>[]) =
-        let radius = validateOddKernel "kernel" kernel
-        if window.Length <> kernel.Length then
-            invalidArg "window" $"Native Z convolution expects one window slice per kernel tap, got {window.Length} slices and {kernel.Length} taps."
-        match convolveNativeUInt8Kernel (kernelZ kernel) radius 1 window with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRef
-            invalidOp $"Native Z convolution unexpectedly returned {outputs.Length} outputs."
-
-    let private singlePlane : NativeKernels.PlaneRegion = {Depth=1UL; Z=0UL; First=0UL}
+        ChunkFilters.convolveNativeZUInt8 kernel window
 
     let convolveNativeX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (chunk: Chunk<'T>) =
-        validateOddKernel "kernel" kernel |> ignore
-        NativeKernels.axisPass NativeKernels.AlongX kernel singlePlane [|chunk|]
+        ChunkFilters.convolveNativeX<'T> kernel chunk
 
     let convolveNativeY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (chunk: Chunk<'T>) =
-        validateOddKernel "kernel" kernel |> ignore
-        NativeKernels.axisPass NativeKernels.AlongY kernel singlePlane [|chunk|]
+        ChunkFilters.convolveNativeY<'T> kernel chunk
 
     let convolveNativeZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (kernel: float32[]) (window: Chunk<'T>[]) =
-        let radius = validateOddKernel "kernel" kernel
-        if window.Length <> kernel.Length then
-            invalidArg "window" $"Native specialized Z convolution expects one window slice per kernel tap, got {window.Length} slices and {kernel.Length} taps."
-        let region = {singlePlane with Depth=uint64 window.Length; Z=uint64 radius}
-        NativeKernels.axisPass NativeKernels.AlongZ kernel region window
+        ChunkFilters.convolveNativeZ<'T> kernel window
 
     let convolveNativeXUInt8Specialized (kernel: float32[]) (chunk: Chunk<uint8>) =
-        convolveNativeX<uint8> kernel chunk
+        ChunkFilters.convolveNativeXUInt8Specialized kernel chunk
 
     let convolveNativeYUInt8Specialized (kernel: float32[]) (chunk: Chunk<uint8>) =
-        convolveNativeY<uint8> kernel chunk
+        ChunkFilters.convolveNativeYUInt8Specialized kernel chunk
 
     let convolveNativeZUInt8Specialized (kernel: float32[]) (window: Chunk<uint8>[]) =
-        convolveNativeZ<uint8> kernel window
-
-    let private validateVectorSliceFloat32 name (vector: VectorChunk<float32>) =
-        let components = vectorComponentCount vector
-        if components = 0u then
-            invalidArg name "Native vector-component convolution expects at least one vector component."
-        if components > uint32 Int32.MaxValue then
-            invalidArg name $"Native vector-component convolution component count must fit Int32, got {components}."
-        let width, height, depth = vector.SpatialSize
-        if depth <> 1UL then
-            invalidArg name $"Native vector-component convolution expects 2D vector slices with depth 1, got {vector.SpatialSize}."
-        if width > uint64 Int32.MaxValue || height > uint64 Int32.MaxValue then
-            invalidArg name $"Native vector-component convolution dimensions must fit Int32, got {vector.SpatialSize}."
-        vector.Components
-        |> Array.iteri (fun i chunk ->
-            if chunk.Size <> vector.SpatialSize then
-                invalidArg name $"Native vector-component convolution component {i} size {chunk.Size} does not match spatial size {vector.SpatialSize}.")
-        int width, int height, int components
-
-    let private validateVectorWindowFloat32 name (window: VectorChunk<float32>[]) =
-        if isNull window then
-            nullArg name
-        if window.Length = 0 then
-            invalidArg name "Native vector-component convolution expects at least one input slice."
-
-        let width, height, components = validateVectorSliceFloat32 $"{name}[0]" window[0]
-        let spatialSize = window[0].SpatialSize
-        let componentCount = vectorComponentCount window[0]
-        for i in 1 .. window.Length - 1 do
-            let otherWidth, otherHeight, otherComponents = validateVectorSliceFloat32 $"{name}[{i}]" window[i]
-            if otherWidth <> width || otherHeight <> height || otherComponents <> components ||
-               window[i].SpatialSize <> spatialSize || vectorComponentCount window[i] <> componentCount then
-                invalidArg name $"Native vector-component convolution expects matching vector slice sizes and component counts, got {window[i].SpatialSize} with {vectorComponentCount window[i]} components at index {i}."
-        width, height, components
-
-    type internal FloatAxes =
-        { X: float32[] -> Chunk<float32> -> Chunk<float32>
-          Y: float32[] -> Chunk<float32> -> Chunk<float32>
-          Z: float32[] -> Chunk<float32>[] -> Chunk<float32> }
-
-    let internal nativeAxes = { X=convolveNativeX; Y=convolveNativeY; Z=convolveNativeZ }
-
-    let internal convolveVectorComponentsWith (axes: FloatAxes)
-        axis
-        (kernel: float32[])
-        outputStart
-        outputCount
-        (window: VectorChunk<float32>[])
-        =
-        validateOddKernel "kernel" kernel |> ignore
-        if outputStart < 0 then
-            invalidArg "outputStart" $"Native vector-component convolution expects non-negative outputStart, got {outputStart}."
-        if outputCount < 1 then
-            invalidArg "outputCount" $"Native vector-component convolution expects positive outputCount, got {outputCount}."
-        if axis < 0 || axis > 2 then
-            invalidArg "axis" $"Native vector-component convolution axis must be 0, 1, or 2, got {axis}."
-
-        let _width, _height, components = validateVectorWindowFloat32 "window" window
-        let spatialSize = window[0].SpatialSize
-        let componentOutputs =
-            Array.init outputCount (fun _ -> Array.zeroCreate<Chunk<float32>> components)
-
-        try
-            match axis with
-            | 0 ->
-                if window.Length <> 1 || outputStart <> 0 || outputCount <> 1 then
-                    invalidArg "window" "Vector component X convolution expects one input slice and one output slice."
-                for c in 0 .. components - 1 do
-                    componentOutputs[0][c] <- axes.X kernel window[0].Components[c]
-            | 1 ->
-                if window.Length <> 1 || outputStart <> 0 || outputCount <> 1 then
-                    invalidArg "window" "Vector component Y convolution expects one input slice and one output slice."
-                for c in 0 .. components - 1 do
-                    componentOutputs[0][c] <- axes.Y kernel window[0].Components[c]
-            | 2 ->
-                for c in 0 .. components - 1 do
-                    let componentWindow = Array.init window.Length (fun i -> window[i].Components[c])
-                    if outputStart <> kernel.Length/2 || outputCount <> 1 then
-                        invalidArg "outputStart" "Expected one centered vector slice."
-                    let result = axes.Z kernel componentWindow
-                    componentOutputs[0][c] <- { result with Index=None; SourceDepth=None }
-            | _ ->
-                invalidArg "axis" $"Native vector-component convolution axis must be 0, 1, or 2, got {axis}."
-
-            componentOutputs
-            |> Array.map (fun chunks ->
-                { SpatialSize = spatialSize
-                  Components = chunks })
-            |> Array.toList
-        with
-        | _ ->
-            componentOutputs
-            |> Array.iter (fun chunks ->
-                chunks
-                |> Array.iter (fun chunk ->
-                    if not (isNull (box chunk)) then
-                        decRef chunk))
-            reraise()
-
-    let private convolveVectorComponentsNativeAxisFloat32 = convolveVectorComponentsWith nativeAxes
-
-    let convolveVectorComponentsNativeXFloat32 (kernel: float32[]) (vector: VectorChunk<float32>) =
-        match convolveVectorComponentsNativeAxisFloat32 0 kernel 0 1 [| vector |] with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRefVector
-            invalidOp $"Native vector-component X convolution unexpectedly returned {outputs.Length} outputs."
-
-    let convolveVectorComponentsNativeYFloat32 (kernel: float32[]) (vector: VectorChunk<float32>) =
-        match convolveVectorComponentsNativeAxisFloat32 1 kernel 0 1 [| vector |] with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRefVector
-            invalidOp $"Native vector-component Y convolution unexpectedly returned {outputs.Length} outputs."
-
-    let convolveVectorComponentsNativeZFloat32 (kernel: float32[]) (window: VectorChunk<float32>[]) =
-        let radius = validateOddKernel "kernel" kernel
-        if window.Length <> kernel.Length then
-            invalidArg "window" $"Native vector-component Z convolution expects one window slice per kernel tap, got {window.Length} slices and {kernel.Length} taps."
-        match convolveVectorComponentsNativeAxisFloat32 2 kernel radius 1 window with
-        | [ output ] -> output
-        | outputs ->
-            outputs |> List.iter decRefVector
-            invalidOp $"Native vector-component Z convolution unexpectedly returned {outputs.Length} outputs."
+        ChunkFilters.convolveNativeZUInt8Specialized kernel window
 
     let signedDistanceBandNativeUInt8 (bandRadius: uint) outputStart outputCount (window: Chunk<uint8>[]) =
-        if bandRadius = 0u then
-            invalidArg "bandRadius" "Chunk signed distance band requires a positive band radius."
-        if isNull window || window.Length = 0 then
-            invalidArg "window" "Chunk signed distance band requires a non-empty window."
-        if outputStart < 0 || outputCount < 0 || outputStart > window.Length - outputCount then
-            invalidArg "outputStart" $"Chunk signed distance band emit range ({outputStart}, {outputCount}) exceeds window length {window.Length}."
-
-        if outputCount = 0 then []
-        else NativeKernels.distanceSlab bandRadius outputStart outputCount window
-
-    let private stencil run (window:Chunk<float32>[]) =
-        if window.Length <> 3 then invalidArg "window" "Expected a three-slice derivative window."
-        run {singlePlane with Depth=3UL; Z=1UL} window
+        ChunkFilters.signedDistanceBandNativeUInt8 bandRadius outputStart outputCount window
 
     let gradientVectorFromSmoothedNative window =
-        stencil (NativeKernels.vectorStencilAt NativeKernels.Gradient) window
+        ChunkFilters.gradientVectorFromSmoothedNative window
 
     let hessianUpperFromSmoothedNative window =
-        stencil (NativeKernels.vectorStencilAt NativeKernels.Hessian) window
+        ChunkFilters.hessianUpperFromSmoothedNative window
 
     let laplacianFromSmoothedNative window =
-        stencil (NativeKernels.scalarStencilAt NativeKernels.Laplacian) window
+        ChunkFilters.laplacianFromSmoothedNative window
 
     let sobelMagnitudeFromNativeFloat32 window =
-        stencil (NativeKernels.scalarStencilAt NativeKernels.SobelMagnitude) window
+        ChunkFilters.sobelMagnitudeFromNativeFloat32 window
 
     let addCountsInto (target: uint64[]) (source: uint64[]) =
-        if target.Length <> source.Length then
-            invalidArg "source" $"Cannot add count arrays with different lengths: target has {target.Length}, source has {source.Length}."
-
-        let width = Vector<uint64>.Count
-        let vectorEnd = target.Length - (target.Length % width)
-        let mutable i = 0
-        while i < vectorEnd do
-            let targetVector = Vector<uint64>(target.AsSpan(i, width))
-            let sourceVector = Vector<uint64>(source.AsSpan(i, width))
-            (targetVector + sourceVector).CopyTo(target.AsSpan(i, width))
-            i <- i + width
-        while i < target.Length do
-            target[i] <- target[i] + source[i]
-            i <- i + 1
+        ChunkHistogram.addCountsInto target source
 
     let histogramDictionaryBytes<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (bytes: byte[])
         byteLength
         =
-        let values = MemoryMarshal.Cast<byte, 'T>(bytes.AsSpan(0, byteLength))
-        let counts = Dictionary<'T, uint64>()
-        let mutable i = 0
-        while i < values.Length do
-            let mutable exists = false
-            let count = &CollectionsMarshal.GetValueRefOrAddDefault(counts, values[i], &exists)
-            count <- count + 1UL
-            i <- i + 1
-        counts
+        ChunkHistogram.histogramDictionaryBytes<'T> bytes byteLength
 
     let addDictionaryInto<'T when 'T: equality> (target: Dictionary<'T, uint64>) (source: Dictionary<'T, uint64>) =
-        for pair in source do
-            let mutable exists = false
-            let count = &CollectionsMarshal.GetValueRefOrAddDefault(target, pair.Key, &exists)
-            count <- count + pair.Value
+        ChunkHistogram.addDictionaryInto<'T> target source
 
     let dictionaryToMap<'T when 'T: comparison> (counts: Dictionary<'T, uint64>) =
-        counts
-        |> Seq.map (fun pair -> pair.Key, pair.Value)
-        |> Map.ofSeq
+        ChunkHistogram.dictionaryToMap<'T> counts
 
     let histogramBytes<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (bytes: byte[])
         byteLength
         =
-        histogramDictionaryBytes<'T> bytes byteLength
-        |> dictionaryToMap
+        ChunkHistogram.histogramBytes<'T> bytes byteLength
 
     let private denseHistogramMap<'T when 'T: comparison> (counts: uint64[]) (keyOfIndex: int -> 'T) =
         let mutable histogram = Map.empty<'T, uint64>
@@ -1933,39 +1107,8 @@ module ChunkFunctions =
         histogramDenseCountsBytes<'T> bytes byteLength
         |> denseToMap<'T>
 
-    let private leftEdgeBin (edges: float[]) value =
-        let search = Array.BinarySearch(edges, value)
-        if search >= 0 then
-            search
-        else
-            let insertion = ~~~search
-            if insertion = 0 then 0
-            elif insertion >= edges.Length then edges.Length - 1
-                else insertion - 1
-
     let validateLeftEdges (leftEdges: float seq) =
-        let edges = leftEdges |> Seq.toArray
-        if edges.Length = 0 then
-            invalidArg "leftEdges" "Histogram left edges must contain at least one edge."
-
-        for i in 0 .. edges.Length - 1 do
-            if Double.IsNaN edges[i] || Double.IsInfinity edges[i] then
-                invalidArg "leftEdges" "Histogram left edges must be finite values."
-            if i > 0 && edges[i] <= edges[i - 1] then
-                invalidArg "leftEdges" "Histogram left edges must be strictly increasing."
-        edges
-
-    let internal accumulateLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (edges: float[]) (counts: uint64[]) (bytes: byte[]) byteLength =
-        if NativeKernels.isScalar<'T> then
-            NativeKernels.accumulateBinned<'T> bytes byteLength edges counts
-        else
-            let values = MemoryMarshal.Cast<byte, 'T>(bytes.AsSpan(0, byteLength))
-            for i = 0 to values.Length - 1 do
-                let value = Convert.ToDouble(box values[i])
-                if Double.IsFinite value then
-                    let bin = leftEdgeBin edges value
-                    counts[bin] <- counts[bin] + 1UL
+        ChunkHistogram.validateLeftEdges leftEdges
 
     let histogramLeftEdgeCountsBytes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (leftEdges: float seq)
@@ -1974,7 +1117,7 @@ module ChunkFunctions =
         =
         let edges = validateLeftEdges leftEdges
         let counts = Array.zeroCreate<uint64> edges.Length
-        accumulateLeftEdges<'T> edges counts bytes byteLength
+        ChunkHistogram.accumulateLeftEdges<'T> edges counts bytes byteLength
         { LeftEdges = edges; Counts = counts }
 
     let private leftEdgesEqual (left: float[]) (right: float[]) =
@@ -2016,13 +1159,7 @@ module ChunkFunctions =
         (counts: Dictionary<'T, uint64>)
         (chunk: Chunk<'T>)
         =
-        let values = MemoryMarshal.Cast<byte, 'T>(chunk.Bytes.AsSpan(0, chunk.ByteLength))
-        let mutable i = 0
-        while i < values.Length do
-            let mutable exists = false
-            let count = &CollectionsMarshal.GetValueRefOrAddDefault(counts, values[i], &exists)
-            count <- count + 1UL
-            i <- i + 1
+        ChunkHistogram.addChunkIntoDictionary<'T> counts chunk
 
     let histogram<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (chunk: Chunk<'T>)
@@ -2059,288 +1196,17 @@ module ChunkFunctions =
         | Int16Counts c when typeof<'T> = typeof<int16> && c.Length = 65536 -> c
         | _ -> invalidArg "dense" $"Expected a full dense histogram for {typeof<'T>.Name}."
 
-    // Avoid validating 65,536 bins per short plane. Use the checked prefix
-    // and exactly the same rank representation as EqualizeDenseInto.
-    let private shortDense16 (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) =
-        let dst = Chunk.create<'T> src.Size
-        try
-            let x = MemoryMarshal.Cast<byte,uint16>(src.Bytes.AsSpan(0,src.ByteLength))
-            let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
-            let sign = if typeof<'T> = typeof<int16> then 32768 else 0
-            let low = float -sign
-            let scale = 65535. / float prefix[65536]
-            for i = 0 to x.Length - 1 do
-                let bin = int x[i] ^^^ sign
-                let first = prefix[bin]
-                let count = prefix[bin+1] - first
-                let mass =
-                    if count = 0UL then float first
-                    else
-                        let r = rank[bin]
-                        rank[bin] <- if r+1UL = count then 0UL else r+1UL
-                        float (first+r) + 0.5
-                y[i] <- uint16 (int (Math.Round(Math.FusedMultiplyAdd(mass, scale, low))))
-            dst
-        with _ ->
-            Chunk.decRef dst
-            reraise()
-
-    let private replayMapper (model: NativeKernels.Replay<'T>) counts =
-        let prefix, rank = NativeKernels.prepareReplay counts
-        fun (chunk: Chunk<'T>) ->
-            match model with
-            | _ when chunk.ByteLength = 0 -> Chunk.create<'T> chunk.Size
-            | NativeKernels.Dense when counts.Length = 65536 && chunk.ByteLength < 8192 * 2 ->
-                shortDense16 prefix rank chunk
-            | _ -> NativeKernels.replay model counts prefix rank chunk
-            |> Chunk.withSameIndex chunk
-
-    // Sparse and left-edge helpers below retain the unbound Int64/UInt64 paths.
-    let private totalCounts (counts: uint64[]) =
-        counts |> Array.fold (fun acc count -> acc + count) 0UL
-
-    type private ExactEqualizationModel<'T when 'T: comparison> =
-        ('T * uint64)[] * Dictionary<'T, int> * uint64[] * uint64[] * float[] * float[] * float * float
-
-    let private exactEqualizationModel<'T when 'T: comparison> (counts: Map<'T, uint64>) : ExactEqualizationModel<'T> =
-        if counts.IsEmpty then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let ordered = counts |> Seq.map (fun pair -> pair.Key, pair.Value) |> Seq.sortBy fst |> Seq.toArray
-        let total = ordered |> Array.sumBy snd
-        if total = 0UL then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let minimum = ordered[0] |> fst |> box |> Convert.ToDouble
-        let maximum = ordered[ordered.Length - 1] |> fst |> box |> Convert.ToDouble
-        let scale =
-            if maximum = minimum then
-                0.0
-            else
-                (maximum - minimum) / float total
-
-        let indexByValue = Dictionary<'T, int>()
-        let cdfBefore = Array.zeroCreate<uint64> ordered.Length
-        let keys = Array.zeroCreate<float> ordered.Length
-        let representativeValues = Array.zeroCreate<float> ordered.Length
-        let mutable cumulative = 0UL
-        for index in 0 .. ordered.Length - 1 do
-            let value, count = ordered[index]
-            keys[index] <- Convert.ToDouble(value)
-            cdfBefore[index] <- cumulative
-            cumulative <- cumulative + count
-            representativeValues[index] <- minimum + (float cdfBefore[index] + 0.5 * float count) * scale
-            indexByValue[value] <- index
-        ordered, indexByValue, cdfBefore, Array.zeroCreate<uint64> ordered.Length, keys, representativeValues, minimum, scale
-
-    let private leftEdgeEqualizationModel (histogram: LeftEdgeHistogram) =
-        let edges = validateLeftEdges histogram.LeftEdges
-        if histogram.Counts.Length <> edges.Length then
-            invalidArg "histogram" $"Left-edge histogram has {edges.Length} edges but {histogram.Counts.Length} counts."
-        let total = totalCounts histogram.Counts
-        if total = 0UL then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let outputMinimum = edges[0]
-        let outputMaximum = edges[edges.Length - 1]
-        let scale =
-            if outputMaximum = outputMinimum then
-                0.0
-            else
-                (outputMaximum - outputMinimum) / float total
-        let cdfBefore = Array.zeroCreate<uint64> edges.Length
-        let cdfEnd = Array.zeroCreate<float> edges.Length
-        let mutable cumulative = 0UL
-        for i in 0 .. edges.Length - 1 do
-            cdfBefore[i] <- cumulative
-            cumulative <- cumulative + histogram.Counts[i]
-            cdfEnd[i] <- outputMinimum + float cumulative * scale
-        edges, histogram.Counts, cdfBefore, cdfEnd, Array.zeroCreate<uint64> edges.Length, outputMinimum, scale
-
-    let inline private equalizedSubIntensity
-        (counts: uint64[])
-        (cdfBefore: uint64[])
-        (cdfEnd: float[])
-        (seen: uint64[])
-        outputMinimum
-        scale
-        bin
-        =
-        let count = counts[bin]
-        if count = 0UL then
-            cdfEnd[bin]
-        else
-            let rank = seen[bin]
-            seen[bin] <- rank + 1UL
-            let subRank = float (rank % count) + 0.5
-            outputMinimum + (float cdfBefore[bin] + subRank) * scale
-
-    let inline private equalizeLeftEdgesTyped
-        (edges: float[])
-        (counts: uint64[])
-        (cdfBefore: uint64[])
-        (cdfEnd: float[])
-        (seen: uint64[])
-        outputMinimum
-        scale
-        (inputPixels: Span< ^T>)
-        (outputPixels: Span< ^T>)
-        (convert: float -> ^T)
-        =
-        let mutable i = 0
-        while i < inputPixels.Length do
-            let value = float inputPixels[i]
-            if Double.IsNaN value || Double.IsInfinity value then
-                outputPixels[i] <- inputPixels[i]
-            else
-                let bin = leftEdgeBin edges value
-                outputPixels[i] <- convert (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale bin)
-            i <- i + 1
-
-    let private convertEqualizedGeneric<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: float) =
-        let t = typeof<'T>
-        if t = typeof<uint8> then
-            box (clampRoundDoubleToByte value) :?> 'T
-        elif t = typeof<int8> then
-            box (clampRoundDoubleToSByte value) :?> 'T
-        elif t = typeof<uint16> then
-            box (clampRoundDoubleToUInt16 value) :?> 'T
-        elif t = typeof<int16> then
-            box (clampRoundDoubleToInt16 value) :?> 'T
-        elif t = typeof<int32> then
-            box (clampRoundDoubleToInt32 value) :?> 'T
-        elif t = typeof<uint32> then
-            box (clampRoundDoubleToUInt32 value) :?> 'T
-        elif t = typeof<int64> then
-            box (clampRoundDoubleToInt64 value) :?> 'T
-        elif t = typeof<uint64> then
-            box (clampRoundDoubleToUInt64 value) :?> 'T
-        elif t = typeof<float32> then
-            box (float32 value) :?> 'T
-        elif t = typeof<float> then
-            box value :?> 'T
-        else
-            Convert.ChangeType(value, t) :?> 'T
-
-    let private interpolateExactEqualization (keys: float[]) (representativeValues: float[]) value =
-        if keys.Length = 0 then
-            value
-        elif value <= keys[0] then
-            representativeValues[0]
-        elif value >= keys[keys.Length - 1] then
-            representativeValues[representativeValues.Length - 1]
-        else
-            let mutable lo = 0
-            let mutable hi = keys.Length - 1
-            while hi - lo > 1 do
-                let mid = lo + (hi - lo) / 2
-                if keys[mid] <= value then
-                    lo <- mid
-                else
-                    hi <- mid
-
-            let leftKey = keys[lo]
-            let rightKey = keys[hi]
-            if rightKey = leftKey then
-                representativeValues[lo]
-            else
-                let t = (value - leftKey) / (rightKey - leftKey)
-                representativeValues[lo] + t * (representativeValues[hi] - representativeValues[lo])
-
     let histogramEqualizationDenseMapper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         dense
         =
-        replayMapper (NativeKernels.Dense : NativeKernels.Replay<'T>) (denseCounts<'T> dense)
-
-    let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        dense
-        =
-        histogramEqualizationDenseMapper<'T> dense
-
-    let private histogramEqualizationSparseWithModel<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (model: ExactEqualizationModel<'T>)
-        (chunk: Chunk<'T>)
-        =
-        let ordered, indexByValue, cdfBefore, seen, keys, representativeValues, outputMinimum, scale = model
-        let output = create<'T> chunk.Size
-        try
-            let inputPixels = span<'T> chunk
-            let outputPixels = span<'T> output
-            for i in 0 .. inputPixels.Length - 1 do
-                match indexByValue.TryGetValue inputPixels[i] with
-                | true, index ->
-                    let _, count = ordered[index]
-                    let value =
-                        if count = 0UL then
-                            outputMinimum + float cdfBefore[index] * scale
-                        else
-                            let rank = seen[index]
-                            seen[index] <- rank + 1UL
-                            outputMinimum + (float cdfBefore[index] + float (rank % count) + 0.5) * scale
-                    outputPixels[i] <- convertEqualizedGeneric<'T> value
-                | false, _ ->
-                    let value = Convert.ToDouble(inputPixels[i])
-                    if Double.IsNaN value || Double.IsInfinity value then
-                        outputPixels[i] <- inputPixels[i]
-                    else
-                        outputPixels[i] <- convertEqualizedGeneric<'T> (interpolateExactEqualization keys representativeValues value)
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkReplay.replayMapper (NativeKernels.Dense : NativeKernels.Replay<'T>) (denseCounts<'T> dense)
 
     let histogramEqualizationSparseMapper<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (counts: Map<'T,uint64>)
         =
-        if NativeKernels.isScalar<'T> then
-            let keys = Array.zeroCreate<'T> counts.Count
-            let masses = Array.zeroCreate<uint64> counts.Count
-            let mutable i = 0
-            for KeyValue(key, count) in counts do
-                keys[i] <- key
-                masses[i] <- count
-                i <- i + 1
-            replayMapper (NativeKernels.Keys keys) masses
-        else
-            histogramEqualizationSparseWithModel<'T> (exactEqualizationModel counts)
-
-    let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        counts
-        =
-        histogramEqualizationSparseMapper<'T> counts
-
-    let private histogramEqualizationLeftEdgesWithModel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        model
-        (chunk: Chunk<'T>)
-        =
-        let edges, counts, cdfBefore, cdfEnd, seen, outputMinimum, scale = model
-        let output = create<'T> chunk.Size
-        try
-            let t = typeof<'T>
-            if t = typeof<int64> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, int64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, int64>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToInt64
-            elif t = typeof<uint64> then
-                equalizeLeftEdgesTyped edges counts cdfBefore cdfEnd seen outputMinimum scale (MemoryMarshal.Cast<byte, uint64>(chunk.Bytes.AsSpan(0, chunk.ByteLength))) (MemoryMarshal.Cast<byte, uint64>(output.Bytes.AsSpan(0, output.ByteLength))) clampRoundDoubleToUInt64
-            else
-                invalidArg "T" $"Left-edge histogram equalization supports real numeric chunks, got {t.Name}."
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
+        ChunkReplay.histogramEqualizationSparseMapper<'T> counts
 
     let histogramEqualizationLeftEdgesMapper<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         histogram
         =
-        if NativeKernels.isScalar<'T> then
-            let edges = validateLeftEdges histogram.LeftEdges
-            if histogram.Counts.Length <> edges.Length then invalidArg "histogram" "Edge and count lengths differ."
-            replayMapper (NativeKernels.Bins edges : NativeKernels.Replay<'T>) histogram.Counts
-        else
-            histogramEqualizationLeftEdgesWithModel<'T> (leftEdgeEqualizationModel histogram)
-
-    let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        histogram
-        =
-        histogramEqualizationLeftEdgesMapper<'T> histogram
+        ChunkReplay.histogramEqualizationLeftEdgesMapper<'T> histogram.LeftEdges histogram.Counts

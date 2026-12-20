@@ -31,8 +31,10 @@ reducers, vector images, complex images, Studio lowering, Probe, and samples.
 - `src/Chunk/Chunk.fs` owns the structural payload: allocation, reference
   counting, shape, typed spans, and indexing helpers.
 - `src/Chunk/NativeKernels.fs` adapts borrowed chunks to ChunkProcessing.
-- `src/Chunk/ChunkFunctions.fs` still supplies layout operations, FFTW plans,
-  numerical helpers and public wrappers. See the [caller audit](../docs/CHUNKFUNCTIONS_AUDIT.md).
+- `src/Chunk/ChunkFunctions.fs` keeps the public chunk API, nested types
+  and FFTW plans. Internal modules separate layout, scalar operations,
+  histogram accumulation, replay and filter adapters. See the
+  [responsibility map](../docs/CHUNKFUNCTIONS_AUDIT.md#responsibility-map).
 - `src/StackProcessing.Core` lifts Chunk functions into streaming stages,
   sources, sinks, cost models, graph labels, and Studio-facing APIs.
 

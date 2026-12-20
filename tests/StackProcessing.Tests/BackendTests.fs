@@ -117,6 +117,54 @@ let private plane (values:'T[]) =
 
 let suite =
     testList "Backend" [
+        testCase "layout: direct operations borrow an indexed thick chunk and rent only their results" <| fun _ ->
+            balanced (fun () ->
+                let src = Chunk.create<byte> (3UL,2UL,2UL) |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 8u
+                try
+                    src.Bytes.AsSpan().Fill 193uy
+                    for i = 0 to src.ByteLength-1 do src.Bytes[i] <- byte i
+                    let saved = Array.copy src.Bytes
+                    let before = Chunk.stats()
+                    let check (dst:Chunk<byte>) size pixels =
+                        try
+                            Expect.equal dst.Size size "Shape"
+                            Expect.equal dst.ByteLength (Array.length pixels) "Active bytes"
+                            Expect.sequenceEqual ((Chunk.span dst).ToArray()) pixels "X-fast output"
+                            Expect.isFalse (obj.ReferenceEquals(src.Bytes,dst.Bytes)) "Independent owner"
+                            Expect.equal (dst.Index,dst.SourceDepth) (None,None) "Raw layout results are unlocated"
+                        finally Chunk.decRef dst
+                    check (ChunkCore.ChunkFunctions.copyChunk src) src.Size [|0uy..11uy|]
+                    check (ChunkCore.ChunkFunctions.cropChunk 1u 0u 0u 0u 0u 0u src)
+                        (2UL,2UL,2UL) [|1uy;2uy;4uy;5uy;7uy;8uy;10uy;11uy|]
+                    check (ChunkCore.ChunkFunctions.permuteAxesChunk [|2;0;1|] src)
+                        (2UL,3UL,2UL) [|0uy;6uy;1uy;7uy;2uy;8uy;3uy;9uy;4uy;10uy;5uy;11uy|]
+                    Expect.throwsT<ArgumentException> (fun () ->
+                        ChunkCore.ChunkFunctions.cropChunk 1u 2u 0u 0u 0u 0u src |> Chunk.decRef) "Empty axis"
+                    Expect.equal ((Chunk.stats()).Created-before.Created) 3L "No intermediate rentals"
+                    Expect.sequenceEqual src.Bytes saved "Source and inactive bytes"
+                    Expect.equal src.RefCount.Value 1 "Caller still owns source"
+                finally Chunk.decRef src)
+
+        testCase "replay: unbound 64-bit integers keep sparse interpolation and binned occurrence ranks" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let sparse = Map.ofList [-8L,2UL; 8L,2UL]
+                let signed = ChunkCore.ChunkFunctions.histogramEqualizationSparseMapper sparse
+                let check run pixels expected =
+                    let src = plane pixels
+                    try
+                        let dst = run src
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Host replay"
+                        finally Chunk.decRef dst
+                    finally Chunk.decRef src
+                check signed [|-8L;0L;8L|] [|-6L;0L;2L|]
+                check signed [|-8L;8L;-8L|] [|-2L;6L;-6L|]
+                let edges : ChunkCore.ChunkFunctions.LeftEdgeHistogram =
+                    { LeftEdges = [|0.;16.|]; Counts = [|2UL;2UL|] }
+                let unsigned = ChunkCore.ChunkFunctions.histogramEqualizationLeftEdgesMapper<uint64> edges
+                check unsigned [|0UL;15UL;16UL;UInt64.MaxValue|] [|2UL;6UL;10UL;14UL|]
+                checkCalls before 0L)
+
         testCase "replay: nonfinite pixels and native failure cleanup" <| fun _ ->
             balanced (fun () ->
                 let payload = BitConverter.UInt64BitsToDouble 0x7ff8000000000032UL

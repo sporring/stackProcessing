@@ -40,9 +40,10 @@ needed for FFTs. Removing Chunk.Core would be a separate architectural change.
 1. Retain the [chunk representation](../src/Chunk/Chunk.fs), pooled storage,
    active lengths, metadata, spans and reference counting in StackProcessing.
    Rust borrows the buffers; it does not manage their lifetime.
-2. Reduce [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) operation by
-   operation. Check external callers and public type identities before
-   retiring any of the aliases identified in the audit.
+2. [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs) now delegates layout,
+   scalar operations, histograms, replay and filters to [internal modules](CHUNKFUNCTIONS_AUDIT.md#responsibility-map).
+   Check external callers and public type identities before retiring any
+   [direct APIs](CHUNKFUNCTIONS_AUDIT.md#api-review).
 3. Only then consider moving the remaining host code into StackProcessing.Core.
    Check public type and assembly identity, downstream binaries, project
    references, tests and packaging before retiring the separate project.

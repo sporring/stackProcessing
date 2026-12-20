@@ -17,6 +17,11 @@
     <InternalsVisibleTo Include="StackProcessing.Tests" />
     <Compile Include="Chunk.fs" />
     <Compile Include="NativeKernels.fs" />
+    <Compile Include="ChunkLayoutOps.fs" />
+    <Compile Include="ChunkScalarOps.fs" />
+    <Compile Include="ChunkHistogram.fs" />
+    <Compile Include="ChunkReplay.fs" />
+    <Compile Include="ChunkFilters.fs" />
     <Compile Include="ChunkFunctions.fs" />
   </ItemGroup>
 

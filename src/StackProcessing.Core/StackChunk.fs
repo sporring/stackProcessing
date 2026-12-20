@@ -14,6 +14,8 @@ open TinyLinAlg
 
 module NativeKernels = ChunkCore.NativeKernels
 module ChunkKernel = ChunkCore.ChunkFunctions
+module ChunkFilters = ChunkCore.ChunkFilters
+module ChunkScalarOps = ChunkCore.ChunkScalarOps
 
 let private binaryBackground = 0uy
 let private binaryForeground = 1uy
@@ -1069,11 +1071,11 @@ let private vectorPass axis (kernel:float32[]) workers =
     let radius = if axis = 2 then kernel.Length/2 else 0
     let taps = Array.copy kernel
     let run region items =
-        let axes : ChunkKernel.FloatAxes =
+        let axes : ChunkFilters.FloatAxes =
             { X = fun k c -> NativeKernels.axisPass NativeKernels.AlongX k region [|c|]
               Y = fun k c -> NativeKernels.axisPass NativeKernels.AlongY k region [|c|]
               Z = fun k cs -> NativeKernels.axisPass NativeKernels.AlongZ k region cs }
-        ChunkKernel.convolveVectorComponentsWith axes axis taps radius 1 items |> List.exactlyOne
+        ChunkFilters.convolveVectorComponentsWith axes axis taps radius 1 items |> List.exactlyOne
     let memory n =
         vectorComponentMemoryNeed 6 (2*radius+2*workers) n
         + uint64 workers * NativeKernels.descriptorBudget (uint64 (2*radius+1))
@@ -2237,18 +2239,18 @@ let private orderedMap name stateBytes (start: unit -> Chunk<'T> -> Chunk<'T>) =
         (StageMemoryModel.fromSinglePeak Map memory) id
 
 let private noiseStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> name (seed: uint64 option) op =
-    ChunkKernel.validateNoise op
+    ChunkScalarOps.validateNoise op
     let native = NativeKernels.isScalar<'T>
     let hostInteger = typeof<'T> = typeof<int64> || typeof<'T> = typeof<uint64>
     if native || seed.IsSome || not hostInteger then KernelBackend.require name native
     let sampleBytes = chunkElementBytes<'T>
     let start () =
-        let key = Option.defaultWith ChunkKernel.noiseSeed seed
+        let key = Option.defaultWith ChunkScalarOps.noiseSeed seed
         let mutable offset = 0UL
         fun (chunk: Chunk<'T>) ->
             let first = offset
             offset <- Checked.(+) first (uint64 (chunk.ByteLength / sampleBytes))
-            ChunkKernel.noiseAt op key first chunk
+            ChunkScalarOps.noiseAt op key first chunk
     orderedMap name 0UL start
 
 let addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean stddev =
@@ -2264,10 +2266,10 @@ let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and '
     noiseStage<'T> $"chunkAddPoissonNoise.{typeof<'T>.Name}" (Some seed) (NativeKernels.Poisson lambda)
 
 let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =
-    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" None (ChunkKernel.saltPepper<'T> probability pepper salt)
+    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" None (ChunkScalarOps.saltPepper<'T> probability pepper salt)
 
 let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
-    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" (Some seed) (ChunkKernel.saltPepper<'T> probability pepper salt)
+    noiseStage<'T> $"chunkAddSaltAndPepperNoise.{typeof<'T>.Name}" (Some seed) (ChunkScalarOps.saltPepper<'T> probability pepper salt)
 
 type DenseHistogram = ChunkKernel.DenseHistogram
 type LeftEdgeHistogram = ChunkKernel.LeftEdgeHistogram
@@ -2610,7 +2612,7 @@ let histogramLeftEdgesReducer<'T when 'T: equality and 'T: (new: unit -> 'T) and
             let counts = Array.zeroCreate<uint64> edges.Length
             for chunk in input do
                 try
-                    ChunkKernel.accumulateLeftEdges<'T> edges counts chunk.Bytes chunk.ByteLength
+                    ChunkCore.ChunkHistogram.accumulateLeftEdges<'T> edges counts chunk.Bytes chunk.ByteLength
                 finally
                     Chunk.decRef chunk
             let result = leftEdgesToMap { LeftEdges = edges; Counts = counts }
