@@ -3,7 +3,6 @@ module StackChunk
 
 open System
 open System.Collections.Generic
-open System.Numerics
 open System.IO
 open System.Runtime.InteropServices
 open System.Threading.Tasks
@@ -1780,20 +1779,7 @@ let shiftScaleFloat32 (shift: double) (scale: double) : Stage<Chunk<float32>, Ch
     floatPass (KernelBackend.ShiftScale(float32 shift,float32 scale)) $"chunkShiftScaleFloat32.{shift}.{scale}"
 
 let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<float32>> =
-    let lowerF = float32 lower
-    let upperF = float32 upper
-    let lowerV = Vector<float32>(lowerF)
-    let upperV = Vector<float32>(upperF)
-    let name = $"chunkClampFloat32.{lower}.{upper}"
-    let scalar x = min upperF (max lowerF x)
-    let vector (v:Vector<float32>) = Vector.Min(upperV, Vector.Max(lowerV, v))
-    if lowerF <= upperF && Single.IsFinite lowerF && Single.IsFinite upperF then
-        floatPass (KernelBackend.Clamp(lowerF,upperF)) name
-    else
-        // Rust accepts only ordered, finite bounds. Preserve the existing
-        // exceptional-bound behaviour, including vector and tail NaNs.
-        releaseUnaryChunk name (ChunkKernel.mapFloat32Vector name scalar vector)
-            (fun n -> 2UL * chunkMemoryNeed<float32> n)
+    floatPass (KernelBackend.Clamp(float32 lower, float32 upper)) $"chunkClampFloat32.{lower}.{upper}"
 
 let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lo: double) (hi: double) (start: double) (finish: double) : Stage<Chunk<'T>, Chunk<'T>> =

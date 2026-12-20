@@ -2,10 +2,10 @@
 
 ## Production cleanup audit
 
-Rechecked the working tree after StackProcessing `021b75a9` against
-ChunkProcessing `09357b2` including local changes. The 20 compiled Core
-files fell from 19,328 to 15,711 lines. Across Core and Chunk.Core the
-net reduction was 3,785 lines. This measures production source, not a
+Rechecked after StackProcessing `36d54f54` against ChunkProcessing
+`83bbf98`. Since `021b75a9` the 20 compiled Core files fell from 19,328
+to 15,697 lines. Across Core and Chunk.Core the net reduction was
+3,821 lines. This measures production source, not a
 runtime speedup.
 
 - [Reference kernels](../benchmarks/ReferenceKernels/) are linked into the
@@ -13,10 +13,9 @@ runtime speedup.
   production project compiles them. Direct users of the removed low-level
   names must migrate; the public StackProcessing DSL has not changed.
 - The production scan for F#/C# `Vector<T>`, `Vector.*`, fixed-width
-  vectors and hardware intrinsics found only the Float32 exceptional clamp
-  and its unary mapper. Ordered finite bounds already use Rust. See the
-  [extended clamp request](CHUNKPROCESSING_REQUIREMENTS.md#extended-float32-clamp-requested).
-  This scan does not detect automatic compiler vectorization.
+  vectors and hardware intrinsics found no remaining explicit SIMD.
+  [Float32 clamp](CHUNKPROCESSING.md#float32-clamp) now uses Rust for
+  all bounds. This scan does not detect automatic compiler vectorization.
 - Removed unused private helpers for vector unpacking, cost and storage
   handling, binary labels, bias evaluation and serial registration. A
   single-occurrence scan of private lets still flags six TIFF helpers
@@ -24,10 +23,10 @@ runtime speedup.
   a candidate list, not proof of dead code.
 - Release builds of StackProcessing.Tests and StackProcessing.Benchmarks
   passed with zero warnings and errors. The sequenced Expecto runner
-  passed 167/167 tests, none ignored. Only the module qualifiers of 26
-  test call sites changed; names and assertions are preserved. Checked
-  production source and built DLL strings for the retired names. No
-  cross-platform run or new timing comparison was performed.
+  passed 169/169 tests, none ignored. The two new clamp regressions
+  first failed on the old fallback: no native dispatch and no rejection
+  of a short input. Existing assertions are preserved. No cross-platform
+  run or new timing comparison was performed.
 
 ## Original baseline
 
@@ -223,8 +222,8 @@ not an assembled volume. There is no existing Int16 DSL stage to replace.
 
 The old same-type and scalar threshold stages live in
 [ReferenceThreshold](../benchmarks/ReferenceKernels/ReferenceThreshold.fs);
-production threshold returns a Rust-computed byte mask. The two-input SIMD
-callback is [benchmark-only](../benchmarks/ReferenceKernels/ReferencePointwise.fs).
+production threshold returns a Rust-computed byte mask. Both SIMD callbacks
+are [benchmark-only](../benchmarks/ReferenceKernels/ReferencePointwise.fs).
 Do not use reference timings as measurements of production dispatch.
 
 ### StackChunk: trace the overload, not the name

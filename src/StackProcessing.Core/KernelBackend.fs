@@ -115,7 +115,7 @@ let pointwise op (src:Chunk<float32>) : Chunk<float32> =
         | Square -> Native.UnaryInto(Unary.Square,x,y)
         | Logarithm -> Native.UnaryInto(Unary.Log,x,y)
         | ShiftScale (s,k) -> Native.ShiftScaleInto(x,s,k,y)
-        | Clamp (lo,hi) -> Native.ClampInto(x,lo,hi,y))
+        | Clamp (lo,hi) -> Native.ClampExtendedInto(x,lo,hi,y))
 
 let pair op (a:Chunk<float32>) (b:Chunk<float32>) : Chunk<float32> =
     compute a.Size (fun dst ->

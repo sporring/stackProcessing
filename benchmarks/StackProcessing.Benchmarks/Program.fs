@@ -6991,16 +6991,16 @@ let private runChunkPixelwiseFloat32 opts =
         let action =
             match variant with
             | "scalar-add" -> fun () -> scalarMapFloat32 "scalarAddFloat32" (fun x -> x + 3.25f) a |> replaceOutput
-            | "vector-add" -> fun () -> ChunkCore.ChunkFunctions.mapFloat32Vector "vectorAddFloat32" (fun x -> x + 3.25f) (fun v -> v + Vector<float32>(3.25f)) a |> replaceOutput
+            | "vector-add" -> fun () -> ReferencePointwise.mapFloat32Vector "vectorAddFloat32" (fun x -> x + 3.25f) (fun v -> v + Vector<float32>(3.25f)) a |> replaceOutput
             | "scalar-mul" -> fun () -> scalarMapFloat32 "scalarMulFloat32" (fun x -> x * 1.25f) a |> replaceOutput
-            | "vector-mul" -> fun () -> ChunkCore.ChunkFunctions.mapFloat32Vector "vectorMulFloat32" (fun x -> x * 1.25f) (fun v -> v * Vector<float32>(1.25f)) a |> replaceOutput
+            | "vector-mul" -> fun () -> ReferencePointwise.mapFloat32Vector "vectorMulFloat32" (fun x -> x * 1.25f) (fun v -> v * Vector<float32>(1.25f)) a |> replaceOutput
             | "scalar-threshold" -> fun () -> scalarMapFloat32 "scalarThresholdFloat32" (fun x -> if x >= 128.0f then 1.0f else 0.0f) a |> replaceOutput
             | "vector-threshold" ->
                 let threshold = Vector<float32>(128.0f)
                 let one = Vector<float32>(1.0f)
                 let zero = Vector<float32>.Zero
                 fun () ->
-                    ChunkCore.ChunkFunctions.mapFloat32Vector
+                    ReferencePointwise.mapFloat32Vector
                         "vectorThresholdFloat32"
                         (fun x -> if x >= 128.0f then 1.0f else 0.0f)
                         (fun v -> Vector.ConditionalSelect(Vector.GreaterThanOrEqual(v, threshold), one, zero))

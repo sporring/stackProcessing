@@ -1218,6 +1218,56 @@ let suite =
                 run (thresholdRange 1. 3.) x [|0uy;1uy;1uy;1uy;0uy;0uy|]
                 checkCalls before 8L)
 
+        testCase "extended clamp: native dispatch and stable bits across uneven splits" <| fun _ ->
+            balanced (fun () ->
+                let values = [| -infinityf; -2.f; -0.f; 0.f; 2.f; infinityf; nanf |]
+                let samples = Array.append values values
+                let check lo hi (expected:float32[]) =
+                    let stage = clamp<float32> lo hi
+                    for lengths in [[14]; [1; 8; 5]] do
+                        let mutable start = 0
+                        for n in lengths do
+                            let src = plane samples[start..start+n-1]
+                                      |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 7u
+                            try
+                                let saved = Array.copy src.Bytes
+                                let calls = (KernelBackend.snapshot()).Calls
+                                let created = (Chunk.stats()).Created
+                                let dst = AsyncSeq.singleton (Chunk.incRef src) |> one stage
+                                try
+                                    checkCalls calls 1L
+                                    Expect.equal ((Chunk.stats()).Created-created) 1L "Only the result"
+                                    Expect.equal (dst.Size,dst.ByteLength) (src.Size,4*n) "Active span"
+                                    Expect.equal (dst.Index,dst.SourceDepth) (None,None) "Unary output"
+                                    for i = 0 to n-1 do
+                                        let x = (Chunk.span dst)[i]
+                                        let y = expected[(start+i) % expected.Length]
+                                        if Single.IsNaN y then Expect.isTrue (Single.IsNaN x) "NaN propagation"
+                                        else Expect.equal (BitConverter.SingleToInt32Bits x) (BitConverter.SingleToInt32Bits y) "Clamp bits"
+                                finally Chunk.decRef dst
+                                Expect.sequenceEqual src.Bytes saved "Source including pool tail"
+                                Expect.equal src.RefCount.Value 1 "Only test owner retained"
+                            finally Chunk.decRef src
+                            start <- start + n
+                check -1. 1. [|-1.f;-1.f;-0.f;0.f;1.f;1.f;nanf|]
+                check -infinity infinity values
+                check 0. infinity [|0.f;0.f;0.f;0.f;2.f;infinityf;nanf|]
+                check -0. 0. [|-0.f;-0.f;-0.f;0.f;0.f;0.f;nanf|]
+                check 0. -0. [|-0.f;-0.f;-0.f;-0.f;-0.f;-0.f;nanf|]
+                check 2. -0. [|-0.f;-0.f;-0.f;-0.f;-0.f;-0.f;nanf|]
+                check nan 1. [|nanf|]
+                check 1. nan [|nanf|])
+
+        testCase "extended clamp: a rejected short span releases both rentals" <| fun _ ->
+            balanced (fun () ->
+                let before = KernelBackend.snapshot()
+                let src = plane [|1.f;2.f;3.f|]
+                Expect.throws (fun () ->
+                    AsyncSeq.singleton { src with ByteLength = 8 }
+                    |> one (clamp 2. -1.) |> Chunk.decRef) "Short input"
+                Expect.equal (KernelBackend.snapshot()).Errors (before.Errors+1L) "Native rejection"
+                checkCalls before.Calls 0L)
+
         testCase "pair operations and comparison keep operand order" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls

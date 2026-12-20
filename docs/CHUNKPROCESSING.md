@@ -2,9 +2,25 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs `TypedSpans.g.cs`, `Replay.g.cs` and the `Logic.cs`
-`OuterProduct3Into` update (ChunkProcessing `09357b2`) with a matching
-native library. See [ordered replay and noise](#ordered-replay-and-noise).
+The current build needs ChunkProcessing `83bbf98` or compatible, including
+`Native.ClampExtendedInto` and the matching `cp_v1_clamp_extended_f32` export.
+Rebuild both libraries together. See [local setup](#local-build-and-verification).
+
+## Float32 clamp
+
+Narrow the two DSL bounds once when constructing the stage. Use the same
+unary path for all bounds: one `ClampExtendedInto` per nonempty active span,
+one pooled destination, no scratch. Empty spans retain the host fast path.
+As with other unary Float32 passes the new result is unindexed. Preserve the
+input shape and leave the source and inactive bytes untouched. Other pixel
+types retain the existing casts through Float32.
+
+Propagate NaN from any operand. Otherwise reversed bounds return the upper
+bound. Apply lower then upper, ordering -0 before +0 for ties. Infinities
+are valid. Require identical non-NaN bits and NaN classification for whole
+and split inputs. This deliberately replaces the old platform-dependent
+SIMD and scalar-tail behavior. Test dispatch and pool balance on success
+and cleanup on rejected spans.
 
 ## Typed spans and stage names
 
@@ -357,6 +373,7 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 | One per emitted plane, including repeated end pairs |
 | signedDistanceBand | UInt8 mask to Float32 | One per nonempty slab, including a partial final slab |
 | Pointwise arithmetic, comparisons and ranges | Compatible typed spans (see KernelBackend) | One per operation per chunk |
+| [clamp](#float32-clamp) | Float32, including reversed and non-finite bounds | One per nonempty input |
 | cast, vectorCast, scalar intensityStretch | Eight scalar types above | One per nonempty component or scalar chunk; zero for same-type copy |
 | computeStats, sumProjection, imageHistogramLeftEdges/FixedBins | Eight scalar types | One per chunk plus ordered statistics merges |
 | histogramEqualization | Eight types for keys and left edges, 8/16-bit integers for dense | One preparation per enumeration and one call per chunk except [short dense spans](#ordered-replay-and-noise) |

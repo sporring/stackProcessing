@@ -29,22 +29,18 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
-## Extended Float32 clamp (requested)
+## Extended Float32 clamp (delivered and integrated)
 
-Please provide one synchronous Rust span operation and a .NET entry point:
+Delivered in ChunkProcessing `83bbf98` and used for all bounds via
+[KernelBackend](../src/StackProcessing.Core/KernelBackend.fs):
 
 ```csharp
 Native.ClampExtendedInto(ReadOnlySpan<float> src, float lo, float hi, Span<float> dst)
 ```
 
-Keep the existing `ClampInto` contract intact. Its opcode 5 selects
-`ClampIeee`, which rejects reversed or non-finite bounds. These are the
-only cases still running a built-in SIMD operation in StackProcessing:
-[clampFloat32](../src/StackProcessing.Core/StackChunk.fs) uses
-[mapFloat32Vector](../src/Chunk/ChunkFunctions.fs). This is a request for
-**clamp semantics**, not a generic vector callback or a second backend.
-
-Proposed numerical contract, to confirm before switching the host:
+The original `ClampInto` remains strict. StackProcessing uses the new
+`cp_v1_clamp_extended_f32` binding through the existing unary scheduler.
+[Contract and intentional changes](CHUNKPROCESSING.md#float32-clamp):
 
 - For finite ordered bounds match `ClampInto` exactly, including equal
   bounds and both orders of signed zero. Apply the lower bound first and
@@ -63,9 +59,11 @@ Proposed numerical contract, to confirm before switching the host:
   reversed bounds. Compare ordered cases with the current API and benchmark
   the ordinary path to guard against regression.
 
-After delivery: verify native dispatch, indexed chunks and pool balance;
-remove the managed fallback. Keep independent performance baselines under
-`benchmarks/`. No Rust replacement is needed for test-only SIMD callbacks.
+[Backend tests](../tests/StackProcessing.Tests/BackendTests.fs) cover
+dispatch, indexed sources, uneven splits and pool balance on success and
+failure. The managed SIMD callbacks live only in
+[ReferencePointwise](../benchmarks/ReferenceKernels/ReferencePointwise.fs).
+No further binding request is open for Float32 clamp.
 
 ## Fused Float32 outer product (delivered and integrated)
 
