@@ -30,7 +30,8 @@ and [prioritized backlog](CHUNKPROCESSING_REMAINING.md).
   owns its predecessor per enumeration. Finalization releases the last
   reference. The choice of registration method is unchanged.
 - [Binary line passes](../src/StackProcessing.Core/StackBinaryMorphology.fs)
-  release unconsumed results in the current batch. No SIMD kernels changed.
+  release unconsumed results in the current batch. The subsequent binary
+  migration also eliminated padded plane rentals.
 - [Affine resampling](../src/StackProcessing.Core/StackAffineResampler.fs)
   still needs random access to the full input but generates one output
   plane per pull. The eight-slice identity regression caps live rentals at
@@ -178,8 +179,8 @@ geometry metadata, scratch budgets and parallelism on the host in all cases.
 
 | Module | Assessment and action |
 |---|---|
-| [StackBinaryMorphology](../src/StackProcessing.Core/StackBinaryMorphology.fs#L406) | **Available:** `Native.BinaryPlan`, `BinaryPass.InputRange`, `ApplyInto` in `Spatial.cs`. Replace the F# line operation only after solving unyielded results. Use the actual asymmetric before/after support, not symmetric radius or padded planes passed as real input. Preserve exact masks, order, anchors and zero exterior. Compound final differences already use Rust. Compare with the [same scheduler](CHUNKPROCESSING_REMAINING.md#binary-morphology). |
-| [StackIO](../src/StackProcessing.Core/StackIO.fs#L809) | **Available:** `SplitRgbInto` and `JoinRgbInto` can replace the UInt8 unpack loop and the RGB specialization of [toChunk](../src/Chunk/Chunk.fs#L635). Reuse the packed page and three existing active spans. Test channel order, oversized buffers, both TIFF reader strategies and actual read/write throughput. Leave packed passthrough, codecs, Zarr, HDF, sampling and spectral layout here. |
+| [StackBinaryMorphology](../src/StackProcessing.Core/StackBinaryMorphology.fs) | **Integrated:** Rust plans and applies each line; the host supplies real planes, schedules workers and releases chunks. [Measurements](CHUNKPROCESSING_RESULTS.md#binary-line-pipelines). |
+| [StackIO](../src/StackProcessing.Core/StackIO.fs#L809) | **Integrated:** RGB TIFF reads and vector writes use `SplitRgbInto` and `JoinRgbInto`. Packed passthrough, codecs, Zarr, HDF, sampling and spectral layout stay here. |
 | [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs#L420) | DSL fixed, axis, Gaussian, box, finite difference and directional Sobel arithmetic already use Rust. Keep planning, kernel orientation and composition. The separate [managed fixed path](../src/StackProcessing.Core/StackConvolve.fs#L304) handles four types. Its serial and parallel names are test/benchmark dependencies, not an automatic fallback. |
 | [StackMedian](../src/StackProcessing.Core/StackMedian.fs#L2202) | All four [DSL medians](../src/StackProcessing/StackProcessing.fs#L816) use Rust. The 17 non-native public stage definitions (PH variants, nth-element, quickselect and sort) have corresponding [StackChunk aliases](../src/StackProcessing.Core/StackChunk.fs#L2815). All 17 appear in [compiled tests](../tests/StackProcessing.Tests/ChunkTests.fs#L1786), nine in the [benchmark driver](../benchmarks/StackProcessing.Benchmarks/Program.fs#L1506). Move reference code only after checking external users; keep independent singleton and total-order tests. |
 | [KernelBackend](../src/StackProcessing.Core/KernelBackend.fs#L19) | Keep dispatch checks, errors, counter snapshots and typed adapters. Share direct kernels with [NativeKernels](../src/Chunk/NativeKernels.fs). Require a native call delta in isolated tests of new routes. No second backend selector. |
@@ -210,9 +211,8 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
   Do not redirect one to the other without a numerical decision.
 - [Tensor and PCA](../src/StackProcessing.Core/StackChunk.fs#L1463):
   gradient, axis passes, three-component Float32 magnitude, covariance and
-  basis projection are delegated. The six [products](../src/StackProcessing.Core/StackChunk.fs#L1008)
-  and [per-voxel eigensystem](../src/StackProcessing.Core/StackChunk.fs#L1253)
-  remain managed. The DSL `pcaFloat32` aliases covariance, not the generic
+  basis projection and the [six products](CHUNKPROCESSING.md#structure-tensor)
+  are delegated. The per-voxel eigensystem remains managed. The DSL `pcaFloat32` aliases covariance, not the generic
   `PCAFloat32` reducer. Keep small matrix-level solves separate. Rust
   `tensor.rs` has `TensorPlan`, `Pca` and `eigen3`; request batched spans,
   not a call per voxel. Compare eigenvectors up to sign and degenerate
@@ -283,6 +283,5 @@ sequenced StackProcessing.Tests runner passed all 161 tests, including the
 the whole test project. The older StackProcessingSupportTests.fs is not
 compiled by that project.
 
-Next: benchmark binary line and RGB bindings against the same scheduler
-and I/O, and measure label replay with realistic storage. Do not equate
+Next: measure RGB throughput and label replay with realistic storage. Do not equate
 balanced chunk counters with a hard process memory limit.

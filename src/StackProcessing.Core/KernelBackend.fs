@@ -59,6 +59,22 @@ type ByteLogic = And | Or | Xor | Difference
 let private readBytes (c:Chunk<byte>) = ReadOnlySpan<byte>(c.Bytes,0,c.ByteLength)
 let private readFloats (c:Chunk<float32>) = Span<float32>.op_Implicit (Chunk.span c)
 
+let splitRgb (packed:Chunk<byte>) (channels:Chunk<byte>[]) =
+    invoke (fun () ->
+        Native.SplitRgbInto(readBytes packed, Chunk.span channels[0], Chunk.span channels[1], Chunk.span channels[2]))
+
+let joinRgb (vector:VectorChunk<byte>) : Chunk<byte> =
+    let w,h,d = vector.SpatialSize
+    let channels = vector.Components
+    if channels.Length <> 3 || channels |> Array.exists (fun c -> c.Size <> vector.SpatialSize) then
+        invalidArg "vector" "RGB requires three equally sized channels."
+    compute (3UL*w,h,d) (fun dst ->
+        Native.JoinRgbInto(readBytes channels[0], readBytes channels[1], readBytes channels[2], Chunk.span dst))
+
+let binaryLine (pass:BinaryPass) depth z (planes:Plane[]) count (w,h) : Chunk<byte> =
+    compute (w,h,1UL) (fun dst ->
+        pass.ApplyInto(depth,h,w,z,ReadOnlySpan<Plane>(planes,0,count),Chunk.span dst))
+
 let logic op (a:Chunk<byte>) (b:Chunk<byte>) : Chunk<byte> =
     compute a.Size (fun dst ->
         let code =
@@ -128,7 +144,7 @@ let accumulateHistogram (counts:uint64[]) (src:Chunk<'T>) =
     accumulateDense<'T> src.Bytes src.ByteLength counts
 
 let mergeHistogram (target:uint64[]) (source:uint64[]) : unit =
-    invoke (fun () -> Native.MergeCounts(target.AsSpan(),ReadOnlySpan<uint64>(source)))
+    ChunkCore.ChunkHistogram.addCountsInto target source
 
 type ProjectionOp = Identity | Abs | Squared | SqrtAbs | LogAbs
 
@@ -172,6 +188,12 @@ let magnitude squared (v:VectorChunk<float32>) : Chunk<float32> =
             Native.SquaredMagnitudeInto(readFloats x, readFloats y, readFloats z, Chunk.span dst)
         else
             Native.MagnitudeInto(readFloats x, readFloats y, readFloats z, Chunk.span dst))
+
+let outerProduct3Into (c:Chunk<float32>[]) (dst:Chunk<float32>[]) =
+    invoke (fun () ->
+        Native.OuterProduct3Into(readFloats c[0], readFloats c[1], readFloats c[2],
+            Chunk.span dst[0], Chunk.span dst[1], Chunk.span dst[2],
+            Chunk.span dst[3], Chunk.span dst[4], Chunk.span dst[5]))
 
 let projectInto (weights:float32[]) (c:Chunk<float32>[]) (dst:Chunk<float32>[]) =
     invoke (fun () ->

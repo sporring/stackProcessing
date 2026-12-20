@@ -2,8 +2,9 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs both `TypedSpans.g.cs` and `Replay.g.cs` with a
-matching native library. See [ordered replay and noise](#ordered-replay-and-noise).
+The current build needs `TypedSpans.g.cs`, `Replay.g.cs` and the `Logic.cs`
+`OuterProduct3Into` update (ChunkProcessing `09357b2`) with a matching
+native library. See [ordered replay and noise](#ordered-replay-and-noise).
 
 ## Typed spans and stage names
 
@@ -172,6 +173,35 @@ operation, type and shape, never by environment. Unsupported cases only
 use F# where a separate host implementation is documented. Never retry
 a failed native call against a possibly modified destination.
 
+## Structure tensor
+
+`structureTensor` consumes the existing three Float32 gradient components.
+Before integration smoothing, call `Native.OuterProduct3Into` once per
+nonempty plane with active spans and the six existing pooled destinations
+in XX, XY, XZ, YY, YZ, ZZ order. No halo, repacking, extra gradients or
+changed smoothing schedule. Empty components require no call. Compare
+exact Float32 products at zero integration sigma, verify native dispatch
+and check balanced rentals with and without smoothing.
+
+## Binary passes, RGB and direct count merges
+
+- For binary erosion and dilation, plan once with `Native.BinaryPlan`.
+  Radius zero is identity; reject radii above 32. For each pass and logical
+  Z, call `BinaryPass.ApplyInto` once with exactly the real planes in
+  `InputRange`. Until EOF, the observed depth suffices once the complete
+  right halo has arrived. At EOF clip to the final depth. Do not pad,
+  pack or use file coordinates. StackProcessing owns the queue through
+  worker completion, the pooled destinations and cleanup of unsent results.
+  Require exact mask equality across partitions, including asymmetric
+  supports. Compound operators keep the existing pass order and fan-out.
+- TIFF color reads split packed bytes into three independent channel rentals
+  with `SplitRgbInto`. Vector writes use `JoinRgbInto` in RGB order. Packed
+  writes need neither call. Preserve codec, dimensions and active byte counts.
+- Direct histogram merges use the same checked `MergeCounts` as parallel
+  reductions. Equal empty arrays are a no-op. Reject nonempty aliasing,
+  mismatched lengths and overflow before mutating any bin. This replaces
+  unchecked wrapping and self-addition in the old direct implementation.
+
 ## Byte and vector pass contract (ChunkProcessing 78d0449)
 
 Use the matching wrapper and native library. For shared stage values resolve
@@ -183,8 +213,8 @@ norms on the host.
 
 - maskAnd/Or/Xor are bitwise on all bytes. maskNot returns one for zero.
   The difference in the eight compound morphology stages returns one for
-  nonzero left and zero right. Only the difference is delegated, not the
-  preceding line passes. Require exact bytes.
+  nonzero left and zero right. Both the line passes and difference are
+  delegated. Require exact bytes.
 - vectorMagnitudeFloat32 and vectorMagnitudeSquaredFloat32 use separate XYZ
   components and one result. projectVectorBasis uses nine Float32 row weights
   converted once and three independent destinations. No interleaving. Use
@@ -290,16 +320,6 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   storage. Check nonzero foreground, negative inside, exact NaN mask at
   distance >= r, finite tolerance as above, short slabs and uneven tails.
 
-## Other operations
-
-- `binaryErode radius` / `binaryDilate radius` use zonohedralBestLines,
-   chunkZonohedralLineStage and erodeLineChunkSlice/dilateLineChunkSlice.
-   The binding now exists at ChunkProcessing `6b3bec8`; keep the existing
-   SIMD code until the same-scheduler comparison is complete. Preserve
-   signed offsets, asymmetric Z halo, exact 0/1 bytes and zero exterior at
-   every pass. StackProcessing owns each intermediate and the queues. No
-   staged volume. Compare the entire chain, not a single line.
-
 ## Acceptance
 
 Use an independent voxel oracle, seams, fractional signed weights, singleton
@@ -342,10 +362,14 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | addNormalNoise, addPoissonNoise, addSaltAndPepperNoise and WithSeed variants | Eight scalar types | One per active nonempty chunk; no-op copies on host |
 | Three-component covariance | Float32 inputs | Ordered accumulation plus finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |
-| binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Final difference only, nonempty byte chunks | One per output; line passes still use StackProcessing |
+| binaryWhiteTopHat, binaryBlackTopHat, binaryGradient, binaryContour and Windowed variants | Nonempty byte masks | One difference per output in addition to the line passes |
 | vectorMagnitudeFloat32, vectorMagnitudeSquaredFloat32, projectVectorBasis | Three nonempty Float32 components | One per vector chunk, including all three projection outputs |
 | Other convolution and Gaussian types | No compatible binding | Rejected |
-| binaryErode, binaryDilate | Bound upstream, not routed here | Host line passes |
+| binaryErode, binaryDilate, binaryOpening, binaryClosing | UInt8 masks, radius 0..32 | One per directional pass per plane; zero for identity |
+| readColor, writeColor | Vector RGB TIFF | One split or join per plane; zero for packed writes |
+| structureTensor | Float32 gradients | One product per nonempty plane in addition to gradient and smoothing |
+| Direct dense and left-edge merges | Equal disjoint UInt64 arrays | One per nonempty merge |
+| StackChunk.invertIntensityFloat32 | Float32 | One scalar-minus-image call per nonempty plane |
 
 The Gaussian route uses Rust planning and separate convolution calls, not
 the resident XYZ kernel.

@@ -3,7 +3,6 @@ namespace ChunkCore
 
 open System
 open System.Collections.Generic
-open System.Numerics
 open System.Runtime.InteropServices
 open Chunk
 
@@ -13,17 +12,11 @@ module internal ChunkHistogram =
         if target.Length <> source.Length then
             invalidArg "source" $"Cannot add count arrays with different lengths: target has {target.Length}, source has {source.Length}."
 
-        let width = Vector<uint64>.Count
-        let vectorEnd = target.Length - (target.Length % width)
-        let mutable i = 0
-        while i < vectorEnd do
-            let targetVector = Vector<uint64>(target.AsSpan(i, width))
-            let sourceVector = Vector<uint64>(source.AsSpan(i, width))
-            (targetVector + sourceVector).CopyTo(target.AsSpan(i, width))
-            i <- i + width
-        while i < target.Length do
-            target[i] <- target[i] + source[i]
-            i <- i + 1
+        if target.Length > 0 then
+            if obj.ReferenceEquals(target, source) then
+                invalidArg "source" "Histogram source and destination must not overlap."
+            NativeKernels.invoke (fun () ->
+                ChunkProcessing.Native.MergeCounts(target.AsSpan(), ReadOnlySpan<uint64>(source)))
 
     let private countInto (counts: Dictionary<'T, uint64>) (values: Span<'T>) =
         let mutable i = 0

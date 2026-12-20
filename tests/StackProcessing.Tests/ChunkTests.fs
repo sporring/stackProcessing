@@ -2315,6 +2315,25 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
+        testCase "vector TIFF roundtrip dispatches RGB join and split" <| fun _ ->
+            let dir = tempDirectory "vector-color-output"
+            let pixels = Array.init 3 (fun k -> Array.init 51 (fun i -> byte (i+70*k)))
+            let vector : VectorChunk<byte> =
+                { SpatialSize = 17UL,3UL,1UL; Components = Array.map (chunkFromPixels 17 3) pixels }
+            let before = (KernelBackend.snapshot()).Calls
+            try
+                runStageList (StackIO.writeColorChunkSlices<VectorChunk<byte>> dir ".tiff") [vector] |> ignore
+                let outputs =
+                    source (1024UL*1024UL) |> StackIO.readColorChunkSlices dir ".tiff"
+                    |> Plan.drainList "vector-color-reread"
+                try
+                    Expect.equal outputs.Length 1 "Single output"
+                    for i in 0..2 do
+                        Expect.equal ((Chunk.span outputs.Head.Components[i]).ToArray()) pixels[i] "Channel order"
+                    Expect.equal ((KernelBackend.snapshot()).Calls-before) 2L "One join and one split"
+                finally outputs |> List.iter Chunk.decRefVector
+            finally deleteDirectory dir
+
         testCase "writeColor accepts packed RGB chunks" <| fun _ ->
             let outputDir = tempDirectory "packed-color-output"
             let suffix = ".tiff"

@@ -29,16 +29,18 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
-## Open request: fused Float32 outer product
+## Fused Float32 outer product (delivered and integrated)
 
-Please expose the symmetric outer product of an existing three-component
-gradient field in Rust, the private versioned C ABI and the .NET wrapper.
+Delivered in ChunkProcessing `09357b2`, including
+`Logic.cs` and `cp_v1_outer_product3_f32`. Rebuild both libraries together.
+See the [streamed comparison](CHUNKPROCESSING_RESULTS.md#streamed-structure-tensor).
+The binding operates on an existing three-component gradient field.
 The consumer is [structureTensorOuterProductFloat32](../src/StackProcessing.Core/StackChunk.fs#L1008).
 StackProcessing already schedules the gradient and subsequent Gaussian
 passes. Calling the full Rust `TensorPlan` would recompute the gradients.
 Only the pointwise product belongs in this call.
 
-Proposed method on `Native`, following `Project3Into`:
+Method on `Native`, following `Project3Into`:
 
 ```csharp
 public static void OuterProduct3Into(
@@ -50,7 +52,7 @@ public static void OuterProduct3Into(
 - For each sample `(x,y,z)`, write `(x*x, x*y, x*z, y*y, y*z, z*z)` in
   exactly that order, using Float32 multiplication. No normalization,
   smoothing, reduction or conversion. No halo or shape arguments.
-- All nine spans have the same active element count. Inputs may alias each
+- All nine spans have the same positive active element count. Inputs may alias each
   other. Reject overlap involving any destination and mismatched lengths
   before writing anything. Pass separate pointer/count pairs through the
   private ABI. Never touch unused capacity in oversized rentals.
@@ -70,7 +72,7 @@ Acceptance:
 3. Benchmark the .NET call including pinning against the existing F# SIMD
    loop on small and large planes, with identical preallocated buffers and
    one worker. Report warm median throughput and allocations. StackProcessing
-   will verify the complete streamed tensor pipeline before retiring its loop.
+   tests the complete streamed tensor pipeline and dispatch counts.
 
 ## Remaining ChunkFunctions bindings
 
@@ -223,7 +225,7 @@ The historic resident 35086 is not a target. StackProcessing continues
 to schedule individual XYZ passes rather than the resident implementation.
 
 
-## 3. Binary zonohedral lines (implemented)
+## 3. Binary zonohedral lines (integrated)
 
 ```csharp
 BinaryPass[] Native.BinaryPlan(BinaryFilter filter, uint radius);

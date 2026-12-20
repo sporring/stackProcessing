@@ -662,7 +662,80 @@ let suite =
                     Chunk.decRef a
                     Chunk.decRef b)
 
-        testCase "compound morphology delegates the final byte difference" <| fun _ ->
+        testCase "inversion uses scalar minus image" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let c = Chunk.create<float32> (3UL,1UL,1UL)
+                [|-1.f;0.25f;2.f|].CopyTo(Chunk.span c)
+                AsyncSeq.singleton c |> apply (StackChunk.invertIntensityFloat32 1.)
+                |> AsyncSeq.iter (fun dst ->
+                    try Expect.equal ((Chunk.span dst).ToArray()) [|2.f;0.75f;-1.f|] "Operand order"
+                    finally Chunk.decRef dst)
+                |> Async.RunSynchronously
+                checkCalls before 1L)
+
+        testCase "direct count merges are checked before mutation" <| fun _ ->
+            let target = [|1UL; UInt64.MaxValue|]
+            let original = Array.copy target
+            let add = StackChunk.addCountsInto
+            add [||] [||]
+            Expect.throws (fun () -> add target [|1UL;1UL|]) "Overflow"
+            Expect.equal target original "No partial write"
+            let same = [|2UL|]
+            Expect.throws (fun () -> add same same) "Reject overlapping destination"
+            Expect.equal same [|2UL|] "No self-addition"
+            let before = (KernelBackend.snapshot()).Calls
+            add target [|2UL;0UL|]
+            Expect.equal target [|3UL;UInt64.MaxValue|] "Exact counts"
+            checkCalls before 1L
+
+        testCase "binary passes use real planes, signed anchors and clipped halos" <| fun _ ->
+            let run erosion radius workers w h d =
+                let stage =
+                    if erosion then StackChunk.binaryErodeZonohedralParallel radius workers
+                    else StackChunk.binaryDilateZonohedralParallel radius workers
+                let passes = match radius with 0u -> 0 | 1u -> 3 | 3u -> 7 | _ -> 13
+                let input = Array.init d (fun z ->
+                    let c = Chunk.create<byte> (uint64 w,uint64 h,1UL) |> Chunk.withIndex (0,0,20+2*z)
+                    c.Bytes.AsSpan().Fill 77uy
+                    (Chunk.span c).Fill(if erosion then 1uy else 0uy)
+                    if z = d/2 then c.Bytes[h/2*w+w/2] <- if erosion then 0uy else 1uy
+                    c)
+                let copies = input |> Array.map (fun c -> Array.copy c.Bytes)
+                try
+                    let before = (KernelBackend.snapshot()).Calls
+                    let created = (Chunk.stats()).Created
+                    let outputs =
+                        input |> AsyncSeq.ofSeq |> AsyncSeq.map Chunk.incRef |> apply stage
+                        |> AsyncSeq.map (fun c ->
+                            try (Chunk.span c).ToArray()
+                            finally Chunk.decRef c)
+                        |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                    checkCalls before (int64 (passes*d))
+                    Expect.equal ((Chunk.stats()).Created-created) (int64 (passes*d)) "No padding rentals"
+                    Expect.equal outputs.Length d "Single output per input"
+                    Array.iter2 (fun (c:Chunk<byte>) bytes -> Expect.equal c.Bytes bytes "Source and guard") input copies
+                    outputs
+                finally Array.iter Chunk.decRef input
+            balanced (fun () ->
+                for erosion in [false;true] do
+                    for r in [0u;1u;3u;5u;32u] do
+                        for w,h,d in [1,1,1; 19,13,8] do
+                            let expected = run erosion r 1 w h d
+                            Expect.equal (run erosion r 3 w h d) expected "Partial batch"
+                            if r = 1u then
+                                for z in 0..d-1 do
+                                    for y in 0..h-1 do
+                                        for x in 0..w-1 do
+                                            let covered i n = i = n/2 || i = n/2-1
+                                            let interior = x<w-1 && y>0 && z<d-1
+                                            let hitY = y = h/2 || y = h/2+1
+                                            let touches = covered x w && hitY && covered z d
+                                            let on = if erosion then interior && not touches else touches
+                                            Expect.equal (expected[z][y*w+x]) (if on then 1uy else 0uy) "Signed XYZ anchor"
+                Expect.throws (fun () -> binaryDilate 33u |> ignore) "Reject unsupported radius")
+
+        testCase "compound morphology delegates the lines and final byte difference" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
                 let c = Chunk.create<byte> (5UL,3UL,1UL)
@@ -672,7 +745,7 @@ let suite =
                     try Expect.isTrue ((Chunk.span dst).ToArray() |> Array.forall ((=) 1uy)) "Zero exterior"
                     finally Chunk.decRef dst)
                 |> Async.RunSynchronously
-                checkCalls before 1L)
+                checkCalls before 4L)
 
         testCase "three-component norms and projection use pooled planes" <| fun _ ->
             balanced (fun () ->
@@ -1239,6 +1312,32 @@ let suite =
                 check [|0us;65535us;0us|]
                 check [|Int16.MinValue;Int16.MaxValue;Int16.MinValue|])
 
+        testCase "structure tensor uses one fused product per plane in symmetric order" <| fun _ ->
+            balanced (fun () ->
+                let run stage =
+                    AsyncSeq.init 5L (fun z ->
+                        let c = Chunk.create<float32> (17UL,3UL,1UL)
+                        for i = 0 to 50 do
+                            (Chunk.span c)[i] <- float32 (2*(i%17) - 3*(i/17) + 5*int z)
+                        c)
+                    |> apply stage
+                    |> AsyncSeq.map (fun (v:VectorChunk<float32>) ->
+                        try v.Components |> Array.map (fun c -> (Chunk.span c).ToArray())
+                        finally Chunk.decRefVector v)
+                    |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                for workers in [1;3] do
+                    let gradients = run (StackChunk.gradientVectorNativeParallelCollect workers 0. 1)
+                    let before = (KernelBackend.snapshot()).Calls
+                    let tensors = run (StackChunk.structureTensorNativeParallelCollect workers 0. 1 0. 1)
+                    checkCalls before 10L
+                    Expect.equal tensors.Length 5 "Partial final batch"
+                    for z = 0 to 4 do
+                        let g = gradients[z]
+                        let expected =
+                            [| for a,b in [0,0;0,1;0,2;1,1;1,2;2,2] ->
+                                   Array.map2 (*) g[a] g[b] |]
+                        Expect.equal tensors[z] expected "Exact XX XY XZ YY YZ ZZ")
+
         testCase "compound derivatives use fused planes without extra smoothing" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
@@ -1251,8 +1350,8 @@ let suite =
                 vector (structureTensor 0. 1 1. 1) 6u
                 for stage in [laplacian 0. (Some 3u); laplacian 0. None; sobelMagnitude ()] do
                     input 5 3 5 |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously
-                // One fused call each, plus XYZ smoothing for gradient and six tensor components.
-                checkCalls before (5L * (4L+1L+19L+1L+1L+1L)))
+                // Tensor: gradient, outer product, then XYZ smoothing on six components.
+                checkCalls before (5L * (4L+1L+20L+1L+1L+1L)))
 
         testCase "ordered Float32 reductions reset between runs" <| fun _ ->
             balanced (fun () ->
@@ -1275,15 +1374,15 @@ let suite =
                         finally Chunk.decRef dst
                 checkCalls before 36L)
 
-        testCase "invalid convolutions fail before enumeration; host morphology remains available" <| fun _ ->
+        testCase "invalid convolutions fail before enumeration; zero radius needs no runtime" <| fun _ ->
             let before = KernelBackend.snapshot()
             let unsupported f = Expect.throwsT<NotSupportedException> f "No retired fallback"
             unsupported (fun () -> convolve<uint32> kernel |> ignore)
             unsupported (fun () -> convolveZ<double> [|1.f|] |> ignore)
 
             unsupported (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)
-            binaryDilate 3u |> ignore
-            binaryErode 3u |> ignore
+            binaryDilate 0u |> ignore
+            binaryErode 0u |> ignore
             Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 3L "Only invalid kernels"
 
         if missing then
@@ -1294,6 +1393,8 @@ let suite =
                       (fun () -> convolve<byte> (Array3D.create 1 1 1 1.f) |> ignore)
                       (fun () -> convolveX<sbyte> [|0.5f|] |> ignore)
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
+                      (fun () -> binaryDilate 3u |> ignore)
+                      (fun () -> binaryErode 3u |> ignore)
                       (fun () -> medianInt32 1 |> ignore)
                       (fun () -> sobelMagnitude () |> ignore)
                       (fun () -> StackChunk.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)

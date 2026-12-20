@@ -1,5 +1,81 @@
 # ChunkProcessing experiments
 
+## Streamed structure tensor
+
+The [driver](../benchmarks/ChunkBackend/StructureTensor.fsx) compares the
+F# SIMD product in StackProcessing `ef6dc0fd` with the integrated
+`OuterProduct3Into` path. Both Release builds used the same wrapper and
+native library from the working tree subsequently committed as ChunkProcessing
+`09357b2`. Run against each assembly directory on macOS arm64:
+
+```sh
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$OLD" --exec benchmarks/ChunkBackend/StructureTensor.fsx
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$NEW" --exec benchmarks/ChunkBackend/StructureTensor.fsx
+```
+
+Median of seven runs after verification and one warm-up. Includes gradient
+smoothing (sigma 1, radius 2), differentiation, six products and integration
+smoothing (sigma 1.5, radius 3). Excludes I/O, planning and verification.
+SHA-256 over all six active channel buffers in plane order matched between
+builds and worker counts for each volume. Rentals equaled returns. Peak
+active bytes include resident inputs; these are not RSS measurements.
+
+| Volume | Workers | F# SIMD ms | Rust ms | Rentals both | Peak bytes both |
+|---|---:|---:|---:|---:|---:|
+| 65 x 33 x 11 | 1 | 2.494 | 2.542 | 330 | 557700 |
+| 65 x 33 x 11 | 3 | 1.933 | 2.166 | 330 | 737880 |
+| 257 x 129 x 17 | 1 | 19.672 | 17.226 | 510 | 9415452 |
+| 257 x 129 x 17 | 3 | 10.794 | 9.955 | 510 | 12995976 |
+
+The larger case improved at both worker counts; the smaller case did not.
+These are complete pipeline timings from one paired run, not a general
+speed guarantee for the isolated multiplication.
+
+## Binary line pipelines
+
+macOS arm64, Release, StackProcessing `ef6dc0fd` versus the integrated
+working tree with ChunkProcessing `988ba24` plus local changes including
+`OuterProduct3Into`. [Driver](../benchmarks/ChunkBackend/BinaryLines.fsx).
+Run from the root with separate Release test output directories and a new
+scratch directory for the baseline:
+
+```sh
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$OLD" --define:BASELINE --exec benchmarks/ChunkBackend/BinaryLines.fsx "$SCRATCH"
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$NEW" --exec benchmarks/ChunkBackend/BinaryLines.fsx "$SCRATCH"
+```
+
+All 12 output volumes matched byte for byte. Resident 512 x 509 x 25
+UInt8 masks with deterministic sparse foreground for dilation and sparse
+holes for erosion. One complete verification, one additional warm-up,
+then median of seven full stage executions including intermediate rentals,
+worker scheduling and releases. Excludes planning, input generation and
+file I/O. Both use the same batch size; the new scheduler clips physical
+support instead of allocating padding. This measures the integrated change,
+not isolated Rust arithmetic. Peak active bytes include retained input,
+not process RSS. All intermediate rentals were returned in each run.
+
+| Operation | Radius | Workers | F# SIMD ms | Rust ms | Speedup | Rentals old / new | Peak bytes both |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| dilate | 1 | 1 | 6.567 | 3.263 | 2.01x | 76 / 75 | 7297024 |
+| erode | 1 | 1 | 8.247 | 3.397 | 2.43x | 76 / 75 | 7297024 |
+| dilate | 3 | 1 | 28.634 | 8.444 | 3.39x | 181 / 175 | 8600064 |
+| erode | 3 | 1 | 20.172 | 9.687 | 2.08x | 181 / 175 | 8600064 |
+| dilate | 5 | 1 | 40.013 | 15.702 | 2.55x | 335 / 325 | 9642496 |
+| erode | 5 | 1 | 35.469 | 19.910 | 1.78x | 335 / 325 | 9642496 |
+| dilate | 1 | 3 | 4.034 | 4.248 | 0.95x | 76 / 75 | 8860672 |
+| erode | 1 | 3 | 5.585 | 3.747 | 1.49x | 76 / 75 | 8860672 |
+| dilate | 3 | 3 | 19.817 | 7.632 | 2.60x | 181 / 175 | 11206144 |
+| erode | 3 | 3 | 19.511 | 7.647 | 2.55x | 181 / 175 | 11206144 |
+| dilate | 5 | 3 | 29.768 | 13.332 | 2.23x | 335 / 325 | 13291008 |
+| erode | 5 | 3 | 26.577 | 15.796 | 1.68x | 335 / 325 | 13291008 |
+
+Radius-1 dilation with three workers was slightly slower in this run.
+Small-case timings varied between runs; do not infer a universal speedup.
+The final Release test runner passed 167 tests, plus separate missing-wrapper
+and missing-native runs. These include dispatch, pooling and numerical tests
+for tensor products, RGB TIFF, inversion and checked histogram merges. The
+table measures morphology only, not those other operations.
+
 ## Ordered replay and noise
 
 Apple M1, macOS arm64, .NET SDK 10.0.203, Release. StackProcessing

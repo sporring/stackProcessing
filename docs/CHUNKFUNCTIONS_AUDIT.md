@@ -95,11 +95,10 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
 - **Direct and streaming merges differ.** [Streaming statistics](../src/StackProcessing.Core/KernelBackend.fs#L142)
   use Rust partial moments and ordered merges. Direct `addStats` reconstructs
   M2 from sample variance in F#; generic statistics also use it.
-  [Parallel dense reduction](../src/StackProcessing.Core/StackChunk.fs#L2551)
-  uses Rust `MergeCounts`, while direct `addDenseInto` and `addLeftEdgesInto`
-  call [host SIMD addition](../src/Chunk/ChunkHistogram.fs#L12).
-  Rust checks overflow before changing the destination; the SIMD loop does
-  not. Test overflow, aliasing and mismatched shapes before consolidating.
+  The [parallel dense reducer](../src/StackProcessing.Core/StackChunk.fs)
+  and direct `addDenseInto` and `addLeftEdgesInto` now share
+  [checked Rust merges](../src/Chunk/ChunkHistogram.fs#L11).
+  Nonempty aliasing and overflow fail without mutating the destination.
 - **Replay is not a second general-purpose backend.** The [dense reducer](../src/StackProcessing.Core/StackChunk.fs#L2573)
   returns a map, so its replay uses exact keys. Tagged left edges use
   bins, including zero counts. Only explicit dense 16-bit spans below

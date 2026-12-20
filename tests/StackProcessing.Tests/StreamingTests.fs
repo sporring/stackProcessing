@@ -31,12 +31,13 @@ let private affine depth =
 
 let private labels = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ParallelCollect 4 2
 let private serial = StackSerialSections.serialEstTransChunk<byte> 1 "SSDAffine" 0.5 1.
-let private dilate = StackBinaryMorphology.binaryDilateZonohedralParallel 3u 3
+let private dilate () = StackBinaryMorphology.binaryDilateZonohedralParallel 3u 3
 let private log stride = StackPoints.logBlobKeypointsChunk<byte> 0.5 1.0 stride
 let private mesh = StackMesh.marchingCubesChunk<byte> 127.5
 
-let private early name stage release =
+let private early name makeStage release =
     testCase (name + " transfers only requested outputs") <| fun _ ->
+        let stage = makeStage ()
         for n in [1; 4; 7] do
             Chunk.resetStats ()
             let items = source 8 (slice 9) |> apply stage |> AsyncSeq.take n |> drain
@@ -48,9 +49,10 @@ let private release (c:Chunk<'T>) =
     Expect.equal c.RefCount.Value 1 "The caller owns the returned chunk even after disposal"
     Chunk.decRef c
 
-let private interrupted name stage releaseOutput =
+let private interrupted name makeStage releaseOutput =
     testCase (name + " releases on upstream failure") <| fun _ ->
         Chunk.resetStats ()
+        let stage = makeStage ()
         let input = asyncSeq {
             yield! source 11 (slice 9)
             failwith "source interrupted"
@@ -65,19 +67,27 @@ let private interrupted name stage releaseOutput =
 
 let suite =
     testList "Streaming ownership" [
-        early "LoG" (log 1u) ignore
-        early "mesh" mesh ignore
-        early "serial" serial (fst >> release)
+        early "LoG" (fun () -> log 1u) ignore
+        early "mesh" (fun () -> mesh) ignore
+        early "serial" (fun () -> serial) (fst >> release)
         early "batched dilation" dilate release
-        early "slab labels" labels release
-        early "serial labels" (StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32 ()) release
-        early "affine" (affine 8) release
-        interrupted "LoG" (log 1u) ignore
-        interrupted "mesh" mesh ignore
-        interrupted "serial" serial (fst >> Chunk.decRef)
+        early "slab labels" (fun () -> labels) release
+        early "serial labels" StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32 release
+        early "affine" (fun () -> affine 8) release
+        interrupted "LoG" (fun () -> log 1u) ignore
+        interrupted "mesh" (fun () -> mesh) ignore
+        interrupted "serial" (fun () -> serial) (fst >> Chunk.decRef)
         interrupted "batched dilation" dilate Chunk.decRef
-        interrupted "slab labels" labels Chunk.decRef
-        interrupted "affine" (affine 12) Chunk.decRef
+        interrupted "slab labels" (fun () -> labels) Chunk.decRef
+        interrupted "affine" (fun () -> affine 12) Chunk.decRef
+
+        testCase "batched lines release retained planes after a bad input shape" <| fun _ ->
+            Chunk.resetStats ()
+            let input z = slice (if z = 10 then 8 else 9) z
+            Expect.throws (fun () ->
+                source 12 input |> apply (dilate ()) |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously)
+                "Inconsistent XY shape must stop the stream"
+            checkPool ()
 
         testCase "serial starts with independent identity on each enumeration" <| fun _ ->
             Chunk.resetStats ()

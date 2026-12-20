@@ -1015,41 +1015,8 @@ let private structureTensorOuterProductFloat32 : Stage<VectorChunk<float32>, Vec
             let outputVector: VectorChunk<float32> =
                 { SpatialSize = vector.SpatialSize
                   Components = output }
-            let gxPixels = Chunk.span<float32> vector.Components[0]
-            let gyPixels = Chunk.span<float32> vector.Components[1]
-            let gzPixels = Chunk.span<float32> vector.Components[2]
-            let xxPixels = Chunk.span<float32> output[0]
-            let xyPixels = Chunk.span<float32> output[1]
-            let xzPixels = Chunk.span<float32> output[2]
-            let yyPixels = Chunk.span<float32> output[3]
-            let yzPixels = Chunk.span<float32> output[4]
-            let zzPixels = Chunk.span<float32> output[5]
-            let spatialCount = gxPixels.Length
-            let width = Vector<float32>.Count
-            let vectorEnd = spatialCount - spatialCount % width
-            let mutable i = 0
-            while i < vectorEnd do
-                let gx = Vector<float32>(gxPixels.Slice(i, width))
-                let gy = Vector<float32>(gyPixels.Slice(i, width))
-                let gz = Vector<float32>(gzPixels.Slice(i, width))
-                (gx * gx).CopyTo(xxPixels.Slice(i, width))
-                (gx * gy).CopyTo(xyPixels.Slice(i, width))
-                (gx * gz).CopyTo(xzPixels.Slice(i, width))
-                (gy * gy).CopyTo(yyPixels.Slice(i, width))
-                (gy * gz).CopyTo(yzPixels.Slice(i, width))
-                (gz * gz).CopyTo(zzPixels.Slice(i, width))
-                i <- i + width
-            while i < spatialCount do
-                let gx = gxPixels[i]
-                let gy = gyPixels[i]
-                let gz = gzPixels[i]
-                xxPixels[i] <- gx * gx
-                xyPixels[i] <- gx * gy
-                xzPixels[i] <- gx * gz
-                yyPixels[i] <- gy * gy
-                yzPixels[i] <- gy * gz
-                zzPixels[i] <- gz * gz
-                i <- i + 1
+            if vector.Components[0].ByteLength > 0 then
+                KernelBackend.outerProduct3Into vector.Components output
             outputVector
         with
         | _ ->
@@ -1850,8 +1817,7 @@ let intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaxi
     stretchStage<float32> windowMinimum windowMaximum outputMinimum outputMaximum
 
 let invertIntensityFloat32 (maximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
-    let maximumV = Vector<float32>(float32 maximum)
-    float32UnaryStage $"chunkInvertIntensityFloat32.{maximum}" (fun x -> float32 maximum - x) (fun (v: Vector<float32>) -> maximumV - v)
+    floatPass (KernelBackend.Scalar(KernelBackend.Minus,true,float32 maximum)) $"chunkInvertIntensityFloat32.{maximum}"
 
 let thresholdBinary (threshold: uint8) : Stage<Chunk<uint8>, Chunk<uint8>> =
     let mapper _debug chunk =

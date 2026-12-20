@@ -19,6 +19,9 @@ The priorities below are recommendations, not commitments from ChunkProcessing.
 - [Fourteen direct APIs](CHUNKFUNCTIONS_AUDIT.md#api-review) were retired.
   This did not retire `Chunk.Core`, its public chunk types or the remaining
   `ChunkCore.ChunkFunctions` API. Removing the assembly is not a migration goal.
+- Binary morphology, TIFF RGB split/join, direct count merges, Float32
+  inversion and the fused [structure tensor product](CHUNKPROCESSING.md#structure-tensor)
+  now dispatch to Rust. Rebuild the local bindings before building this revision.
 
 ## Recommended next steps
 
@@ -31,27 +34,18 @@ cannot infer point count from input image size.
 
 | Order | Work | Who can act now? | Decision |
 |---|---|---|---|
-| 1 | Binary morphology and RGB packing | StackProcessing, bindings available | Compare with SIMD, and test RGB round trips without changing codecs. |
-| 2 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
-| 3 | Structure tensor and keypoints | ChunkProcessing: [fused Float32 outer product](CHUNKPROCESSING_REQUIREMENTS.md#open-request-fused-float32-outer-product); StackProcessing: integration | Replace the SIMD product in `structureTensor`, then evaluate reuse in Harris and Forstner. |
-| 4 | Direct threshold and merge helpers | StackProcessing, API review | Decide which contracts to keep before requesting kernels. |
+| 1 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
+| 2 | Harris and Forstner keypoints | StackProcessing | Evaluate reuse of the delivered product and axis passes without changing boundary behavior. |
+| 3 | Same-type threshold and direct stats | StackProcessing, API review | Decide which contracts to keep before requesting kernels. |
+| 4 | Legacy SIMD and reference APIs | StackProcessing | Check direct callers before moving managed median and convolution alternatives out of production. Review invalid clamp bounds and arbitrary callback APIs separately. |
 | 5 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
 
 ### Binary morphology
 
-In [StackBinaryMorphology.fs](../src/StackProcessing.Core/StackBinaryMorphology.fs),
-keep the bounded queues, worker limits and intermediate rentals. Build
-`Native.BinaryPlan(filter, radius)` once. For each pass, use `BinaryPass.InputRange`
-to select borrowed planes and `ApplyInto` to fill the pooled destination.
-Do not assemble a contiguous volume. Compound operations already delegate
-their final byte difference, not the directional passes.
-
-Compare pass outputs and complete filters with the current SIMD path. Check
-direction order, signed anchors, asymmetric halos, zero exterior at each pass,
-exact 0/1 masks, singleton axes and slab seams. Include radii 0 (identity),
-1, 3, 5 and 32, and rejection of 33. The [earlier timings](CHUNKPROCESSING_DELEGATION.md#verification-and-limits)
-used a different driver. Compare throughput and peak live bytes at equal worker
-counts before retiring the host loops.
+[Integrated](CHUNKPROCESSING.md#binary-passes-rgb-and-direct-count-merges).
+See the [comparison with the previous SIMD stages](CHUNKPROCESSING_RESULTS.md#binary-line-pipelines).
+Continue checking other architectures and larger volumes. Neither the line
+table nor the pixel loops need a second host implementation.
 
 ### Short dense replay
 
@@ -88,9 +82,6 @@ for callers and the reasons these are not drop-in substitutions.
   separate `thresholdNativeChunk` writes 0/1 in the input type. Review users
   of both direct stages before retiring them or asking for typed destinations.
   Do not introduce a byte temporary followed by a cast.
-- **Counts:** compare `addDenseInto` and `addLeftEdgesInto` with
-  `Native.MergeCounts`. The latter checks overflow before writing. Define
-  aliasing, empty input, mismatched lengths/edges and failure atomicity first.
 - **Statistics:** direct `addStats` reconstructs M2 from sample variance;
   streaming merges use ordered partial moments. Check empty and singleton
   inputs, large offsets, merge order and precision before sharing code.

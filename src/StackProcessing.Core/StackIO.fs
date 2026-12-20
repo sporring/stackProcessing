@@ -821,16 +821,7 @@ let private readColorChunkTiffSliceByPlan (plan: ColorTiffReadPlan) fileName : V
         let spatialSize = (uint64 width, uint64 height, 1UL)
         let components = Array.init 3 (fun _ -> Chunk.create<uint8> spatialSize)
         try
-            let packedPixels = Chunk.span<uint8> packed
-            let redPixels = Chunk.span<uint8> components[0]
-            let greenPixels = Chunk.span<uint8> components[1]
-            let bluePixels = Chunk.span<uint8> components[2]
-            let pixelCount = int width * int height
-            for i in 0 .. pixelCount - 1 do
-                let source = i * 3
-                redPixels[i] <- packedPixels[source]
-                greenPixels[i] <- packedPixels[source + 1]
-                bluePixels[i] <- packedPixels[source + 2]
+            KernelBackend.splitRgb packed components
 
             Chunk.decRef packed
             { SpatialSize = spatialSize
@@ -853,7 +844,7 @@ let private writeColorChunkTiffSlice fileName (vector: VectorChunk<uint8>) =
 
     let rowBytes = int width * 3
     let pageBytes = uint64 rowBytes * uint64 height
-    let packed = Chunk.toChunk vector
+    let packed = KernelBackend.joinRgb vector
     try
         if packed.ByteLength < rowBytes * int height then
             invalidArg "vector" $"RGB vector chunk byte length {packed.ByteLength} is smaller than the TIFF page payload {rowBytes * int height}."

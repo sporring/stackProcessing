@@ -7,9 +7,10 @@ including transitive packages, native runtimes, fonts, and codecs.
 
 ## Incorporated Material
 
-**Gorpho and pygorpho.** The `zonohedralBestCoefficients` table in
+**Gorpho and pygorpho.** The binary morphology coefficients formerly in
 [`StackBinaryMorphology.fs`](src/StackProcessing.Core/StackBinaryMorphology.fs)
-credits Gorpho and pygorpho and the SCIA 2019 work of Jensen et al. on the
+are now supplied by ChunkProcessing. They credit Gorpho and pygorpho
+and the SCIA 2019 work of Jensen et al. on the
 zonohedral approximation of spherical structuring elements. The MIT notice
 below applies to the imported material and follows it when the table is copied,
 including into ChunkProcessing. [Gorpho license](https://raw.githubusercontent.com/patmjen/gorpho/master/LICENSE.txt)
