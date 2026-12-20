@@ -560,6 +560,26 @@ let parallelCollectWithResourceWindow<'S, 'T>
         Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
             (StageMemoryModel.fromSinglePeak Map memoryNeed) elementTransformation
 
+// Single-worker window mappers borrow the whole window. The same queue as
+// parallelCollect owns the overlap and any prefetched inputs on disposal.
+let internal mapChunkWindow name size pad stride padding compute =
+    let mapper _ (window:Window<Chunk<'T>>) =
+        try [compute window]
+        finally
+            window.Items |> List.truncate (int window.ReleaseCount) |> List.iter Chunk.decRef
+    let memory n = n * uint64 size * uint64 (Marshal.SizeOf<'T>())
+    let stage = parallelCollectWithResourceWindow name size 1 stride pad padding mapper memory id
+    // Keep the same lead as Stage.window --> mapWindow for synchronized branches.
+    let build () =
+        { stage.Build() with Profile = Window(uint size, uint stride, uint pad, 0u, uint size) }
+    { stage with Build = build }
+
+let internal indexUnlocatedSlices () =
+    Stage.mapi "indexUnlocatedSlices" (fun _ z (chunk:Chunk<'T>) ->
+        match chunk.Index with
+        | Some _ -> chunk
+        | None -> Chunk.withIndex (0,0,int z) chunk) id id
+
 let skip count : Stage<'S, 'S> =
     let releaseDropped =
         match fanoutResourceOps<'S>() with

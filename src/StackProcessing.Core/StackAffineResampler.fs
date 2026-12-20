@@ -146,11 +146,53 @@ let requiredChunksForSliceTrilinear (winsz:int) (inG:ImageGeom) (outG:ImageGeom)
               yield (cx,cy,cz)
     }
 
-// -------------------------
-// Main: resample output slices (k = 0..outD-1) in a z-sweep.
-// Uses affine incremental stepping for speed.
-// Returns a sequence of float32[] slices, x-fastest, length = outW*outH.
-// -------------------------
+let private affinePlaneSampler<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (lerp: 'T -> 'T -> float32 -> 'T)
+    (inG: ImageGeom)
+    (outG: ImageGeom)
+    (affOutToIn: Affine)
+    (background: 'T)
+    (slices: Chunk<'T>[]) =
+    let invInDir = m3Inv inG.Direction
+
+    let stepI_out = m3v3Mul outG.Direction (v3 outG.Spacing.x 0.0 0.0)
+    let stepJ_out = m3v3Mul outG.Direction (v3 0.0 outG.Spacing.y 0.0)
+
+    let stepI_in_phys = m3v3Mul affOutToIn.A stepI_out
+    let stepJ_in_phys = m3v3Mul affOutToIn.A stepJ_out
+
+    let stepI_in_cont =
+        let q = m3v3Mul invInDir stepI_in_phys
+        v3 (q.x / inG.Spacing.x) (q.y / inG.Spacing.y) (q.z / inG.Spacing.z)
+
+    let stepJ_in_cont =
+        let q = m3v3Mul invInDir stepJ_in_phys
+        v3 (q.x / inG.Spacing.x) (q.y / inG.Spacing.y) (q.z / inG.Spacing.z)
+
+    fun k ->
+        let pOut00k = indexToPhysical outG 0 0 k
+        let pIn00k = affinePoint affOutToIn pOut00k
+        let c00k = physicalToContIndex inG invInDir pIn00k
+
+        let output = Chunk.create<'T> (uint64 outG.W, uint64 outG.H, 1UL)
+        try
+            let outputPixels = Chunk.span<'T> output
+            let mutable rowStart = c00k
+
+            for j in 0 .. outG.H - 1 do
+                let mutable c = rowStart
+                for i in 0 .. outG.W - 1 do
+                    outputPixels[flatIndex2 outG.W i j] <-
+                        trilinearSampleChunkSlices inG.W inG.H inG.D background lerp c slices
+                    c <- v3Add c stepI_in_cont
+                rowStart <- v3Add rowStart stepJ_in_cont
+
+            output
+        with
+        | _ ->
+            Chunk.decRef output
+            reraise()
+
 let resampleAffineChunkSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lerp: 'T -> 'T -> float32 -> 'T)
     (inG: ImageGeom)
@@ -167,55 +209,11 @@ let resampleAffineChunkSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and
     input |> List.iter (validateChunkSlice "resampleAffineChunk" inG.W inG.H)
     let slices = input |> List.toArray
 
-    let invInDir = m3Inv inG.Direction
-
-    let stepI_out = m3v3Mul outG.Direction (v3 outG.Spacing.x 0.0 0.0)
-    let stepJ_out = m3v3Mul outG.Direction (v3 0.0 outG.Spacing.y 0.0)
-    let stepK_out = m3v3Mul outG.Direction (v3 0.0 0.0 outG.Spacing.z)
-
-    let stepI_in_phys = m3v3Mul affOutToIn.A stepI_out
-    let stepJ_in_phys = m3v3Mul affOutToIn.A stepJ_out
-    let stepK_in_phys = m3v3Mul affOutToIn.A stepK_out
-
-    let stepI_in_cont =
-        let q = m3v3Mul invInDir stepI_in_phys
-        v3 (q.x / inG.Spacing.x) (q.y / inG.Spacing.y) (q.z / inG.Spacing.z)
-
-    let stepJ_in_cont =
-        let q = m3v3Mul invInDir stepJ_in_phys
-        v3 (q.x / inG.Spacing.x) (q.y / inG.Spacing.y) (q.z / inG.Spacing.z)
-
-    let stepK_in_cont =
-        let q = m3v3Mul invInDir stepK_in_phys
-        v3 (q.x / inG.Spacing.x) (q.y / inG.Spacing.y) (q.z / inG.Spacing.z)
-
+    let sample = affinePlaneSampler lerp inG outG affOutToIn background slices
     let outputs = ResizeArray<Chunk<'T>>(outG.D)
-
     try
-        for k in 0 .. outG.D - 1 do
-            let pOut00k = indexToPhysical outG 0 0 k
-            let pIn00k = affinePoint affOutToIn pOut00k
-            let c00k = physicalToContIndex inG invInDir pIn00k
-
-            let output = Chunk.create<'T> (uint64 outG.W, uint64 outG.H, 1UL)
-            try
-                let outputPixels = Chunk.span<'T> output
-                let mutable rowStart = c00k
-
-                for j in 0 .. outG.H - 1 do
-                    let mutable c = rowStart
-                    for i in 0 .. outG.W - 1 do
-                        outputPixels[flatIndex2 outG.W i j] <-
-                            trilinearSampleChunkSlices inG.W inG.H inG.D background lerp c slices
-                        c <- v3Add c stepI_in_cont
-                    rowStart <- v3Add rowStart stepJ_in_cont
-
-                outputs.Add output
-            with
-            | _ ->
-                Chunk.decRef output
-                reraise()
-
+        for k = 0 to outG.D - 1 do
+            outputs.Add(sample k)
         outputs |> Seq.toList
     with
     | _ ->
@@ -234,19 +232,28 @@ let resampleAffineChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
     let name = $"resampleAffineChunk.{typeof<'T>.Name}"
     let elementBytes = uint64 (Marshal.SizeOf<'T>())
     let inputPixels = uint64 inG.W * uint64 inG.H * uint64 inG.D
-    let outputPixels = uint64 outG.W * uint64 outG.H * uint64 outG.D
+    let outputPixels = uint64 outG.W * uint64 outG.H
     let memoryNeed _ = (inputPixels + outputPixels) * elementBytes
     let elementTransformation _ = uint64 outG.D
 
+    // A general affine can visit the input in reverse. Borrow the retained
+    // input planes but transfer each completed output immediately.
     let apply _debug (input: AsyncSeq<Chunk<'T>>) =
         asyncSeq {
-            let! chunks = input |> AsyncSeq.toListAsync
+            let chunks = ResizeArray<Chunk<'T>>()
             try
-                let outputs = resampleAffineChunkSlices lerp inG outG affOutToIn background chunks
-                for output in outputs do
-                    yield output
+                for chunk in input do
+                    chunks.Add chunk
+                    validateChunkSlice name inG.W inG.H chunk
+                    if chunks.Count > inG.D then
+                        invalidArg "input" $"{name} expects only {inG.D} input chunks."
+                if chunks.Count <> inG.D then
+                    invalidArg "input" $"{name} expects {inG.D} input chunks, got {chunks.Count}."
+                let sample = affinePlaneSampler lerp inG outG affOutToIn background (chunks.ToArray())
+                for k in 0 .. outG.D - 1 do
+                    yield sample k
             finally
-                chunks |> List.iter Chunk.decRef
+                for chunk in chunks do Chunk.decRef chunk
         }
 
     let pipe =

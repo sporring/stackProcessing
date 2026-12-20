@@ -519,46 +519,48 @@ let private chunkZonohedralLineStage
                 else
                     None
 
-            let emitAvailable () =
+            let emitAvailable draining =
                 seq {
                     let mutable keepGoing = true
                     while keepGoing do
-                        match tryProcessBatch false with
+                        match tryProcessBatch draining with
                         | Some outputs ->
-                            for output in outputs do
-                                yield output
+                            let mutable next = 0
+                            try
+                                while next < outputs.Length do
+                                    let output = outputs[next]
+                                    next <- next + 1
+                                    yield output
+                            finally
+                                for i = next to outputs.Length - 1 do
+                                    Chunk.decRef outputs[i]
                         | None ->
                             keepGoing <- false
                 }
 
-            let drainAvailable () =
-                seq {
-                    let mutable keepGoing = true
-                    while keepGoing do
-                        match tryProcessBatch true with
-                        | Some outputs ->
-                            for output in outputs do
-                                yield output
-                        | None ->
-                            keepGoing <- false
-                }
+            let enqueue chunk =
+                try
+                    ensureInitialized chunk
+                    queue.Add({ Index = realCount; Chunk = chunk })
+                with _ ->
+                    Chunk.decRef chunk
+                    reraise()
 
             try
                 for chunk in input do
-                    ensureInitialized chunk
-                    queue.Add({ Index = realCount; Chunk = chunk })
+                    enqueue chunk
                     lastIndex <- realCount
                     realCount <- realCount + 1
 
-                    for output in emitAvailable () do
+                    for output in emitAvailable false do
                         yield output
 
                 if initialized then
                     for i in 1 .. postPad do
                         addPadding (lastIndex + i)
-                        for output in emitAvailable () do
+                        for output in emitAvailable false do
                             yield output
-                    for output in drainAvailable () do
+                    for output in emitAvailable true do
                         yield output
             finally
                 for item in queue do

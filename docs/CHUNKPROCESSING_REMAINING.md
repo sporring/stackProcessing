@@ -5,7 +5,7 @@ records what actually runs, the [caller audit](CHUNKFUNCTIONS_AUDIT.md) covers t
 and the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md) includes historical requests as
 well as open ones. Check the current .NET binding before requesting a new function.
 
-Snapshot: StackProcessing `d2ed18f1`, ChunkProcessing `81f978d` including local changes.
+Snapshot: StackProcessing `fae4b768`, ChunkProcessing `81f978d` including local changes.
 The priorities below are recommendations, not commitments from ChunkProcessing.
 
 ## What is complete
@@ -22,11 +22,18 @@ The priorities below are recommendations, not commitments from ChunkProcessing.
 
 ## Recommended next steps
 
+The [first host fixes](STACKPROCESSING_CORE_AUDIT.md#host-fixes) are in place
+for window coordinates and support, serial state, partial consumption,
+label replay and affine output streaming. Measure temporary storage and
+replay throughput for multi-slab labels. Budget data-dependent equivalences,
+detector scratch and the dense pair-distance result separately; the planner
+cannot infer point count from input image size.
+
 | Order | Work | Who can act now? | Decision |
 |---|---|---|---|
-| 1 | Binary morphology line passes | StackProcessing, binding available | Compare using the existing scheduler before replacing SIMD. |
+| 1 | Binary morphology and RGB packing | StackProcessing, bindings available | Compare with SIMD, and test RGB round trips without changing codecs. |
 | 2 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
-| 3 | Harris and Forstner keypoints | StackProcessing, profile first | Identify reusable plane operations and measure temporary storage. |
+| 3 | Harris and Forstner keypoints | StackProcessing, stride regressions in place | Reuse plane operations and measure temporary storage. |
 | 4 | Direct threshold and merge helpers | StackProcessing, API review | Decide which contracts to keep before requesting kernels. |
 | 5 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
 

@@ -593,11 +593,6 @@ let private keypointsFromChunkResponseFloat32 threshold scale (window: Window<Ch
 
     { Points = points |> Seq.toList }
 
-let private releaseConsumedChunks (window: Window<Chunk<'T>>) =
-    window.Items
-    |> List.take (min (int window.ReleaseCount) window.Items.Length)
-    |> List.iter Chunk.decRef
-
 let private zeroChunkLike<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> _index (source: Chunk<'T>) =
     let width, height, depth = source.Size
     if depth <> 1UL then
@@ -606,48 +601,48 @@ let private zeroChunkLike<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     chunk.Bytes.AsSpan(0, chunk.ByteLength).Clear()
     chunk
 
+let private keypointWindows<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    name pad stride (response: Window<Chunk<'T>> -> PointSet) =
+    let size = Checked.(+) stride (Checked.(*) 2u pad)
+    let compute window =
+        if snd window.EmitRange = 0u then PointSet.empty
+        else
+            let result = response window
+            if result.Points.IsEmpty then result
+            else
+                // Each detector reports integer coordinates within this padded window.
+                // Look up each emitting slice: sampled source indices need not be consecutive.
+                let slices = List.toArray window.Items
+                let globalPoint (p:CoordinatePoint) =
+                    let x,y,z = slices[int p.Z].Index.Value
+                    { p with X=p.X + float x; Y=p.Y + float y; Z=float z }
+                { Points = List.map globalPoint result.Points }
+    indexUnlocatedSlices ()
+    --> mapChunkWindow name (Checked.int size) (int pad) (int stride) zeroChunkLike<'T> compute
+
+let private smoothingRadius sigma = Checked.uint32 (ceil (3.0 * sigma))
+
+let private localChunkWindowStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    name
+    sigma
+    extraRadius
+    stride
+    response
+    : Stage<Chunk<'T>, PointSet> =
+    if sigma <= 0.0 then invalidArg "sigma" $"{name} sigma must be positive."
+    if stride = 0u then invalidArg "stride" $"{name} stride must be positive."
+
+    let pad = Checked.(+) (smoothingRadius sigma) (Checked.(+) extraRadius 2u)
+    keypointWindows<'T> name pad stride response
+
 let private localChunkKeypointStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     name
     sigma
     stride
     response
     : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" $"{name} sigma must be positive."
-    if stride = 0u then invalidArg "stride" $"{name} stride must be positive."
-
-    let pad = uint (ceil (3.0 * sigma)) + 2u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            let volume = chunkToVolume window.Items
-            response window volume
-        finally
-            releaseConsumedChunks window
-
-    Stage.window $"{name}.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow name mapper id id
-
-let private localChunkWindowStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    name
-    sigma
-    stride
-    response
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" $"{name} sigma must be positive."
-    if stride = 0u then invalidArg "stride" $"{name} stride must be positive."
-
-    let pad = uint (ceil (3.0 * sigma)) + 2u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            response window
-        finally
-            releaseConsumedChunks window
-
-    Stage.window $"{name}.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow name mapper id id
+    localChunkWindowStage<'T> name sigma 0u stride (fun window ->
+        response window (chunkToVolume window.Items))
 
 let private dogKeypointsInChunkWindow<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     sigma0
@@ -737,17 +732,9 @@ let dogKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: str
     if stride = 0u then invalidArg "stride" "chunkDogKeypoints stride must be positive."
 
     let maxSigma = sigma0 * Math.Pow(scaleFactor, float (scaleLevels - 1u))
-    let pad = uint (ceil (3.0 * maxSigma)) + 1u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            dogKeypointsInChunkWindow sigma0 scaleFactor scaleLevels contrastThreshold window
-        finally
-            releaseConsumedChunks window
-
-    Stage.window "chunkDogKeypoints.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow "chunkDogKeypoints" mapper id id
+    let pad = Checked.(+) (smoothingRadius maxSigma) 1u
+    keypointWindows<'T> "chunkDogKeypoints" pad stride
+        (dogKeypointsInChunkWindow sigma0 scaleFactor scaleLevels contrastThreshold)
 
 let logBlobKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (sigma: float)
@@ -873,7 +860,7 @@ let hessianKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     (threshold: float)
     (stride: uint)
     : Stage<Chunk<'T>, PointSet> =
-    localChunkWindowStage<'T> "chunkHessianKeypoints" sigma stride (fun window ->
+    localChunkWindowStage<'T> "chunkHessianKeypoints" sigma 0u stride (fun window ->
         let volume = chunkToVolumeFloat32 window.Items
         let smoothed = gaussianBlur3DFloat32 sigma volume
         let response = hessianResponseFloat32 responseKind sigma smoothed
@@ -890,7 +877,7 @@ let harris3DKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T
     if rho <= 0.0 then invalidArg "rho" "chunkHarris3DKeypoints rho must be positive."
     if stride = 0u then invalidArg "stride" "chunkHarris3DKeypoints stride must be positive."
 
-    localChunkWindowStage<'T> "chunkHarris3DKeypoints" (max sigma rho) stride (fun window ->
+    localChunkWindowStage<'T> "chunkHarris3DKeypoints" sigma (smoothingRadius rho) stride (fun window ->
         let volume = chunkToVolumeFloat32 window.Items
         let smoothed = gaussianBlur3DFloat32 sigma volume
         let width = smoothed.GetLength(0)
@@ -953,7 +940,7 @@ let forstner3DKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     if rho <= 0.0 then invalidArg "rho" "chunkForstner3DKeypoints rho must be positive."
     if stride = 0u then invalidArg "stride" "chunkForstner3DKeypoints stride must be positive."
 
-    localChunkWindowStage<'T> "chunkForstner3DKeypoints" (max sigma rho) stride (fun window ->
+    localChunkWindowStage<'T> "chunkForstner3DKeypoints" sigma (smoothingRadius rho) stride (fun window ->
         let volume = chunkToVolumeFloat32 window.Items
         let smoothed = gaussianBlur3DFloat32 sigma volume
         let width = smoothed.GetLength(0)

@@ -300,34 +300,40 @@ let serialEstTransChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
     if searchRadius < 0 then invalidArg "searchRadius" "chunkSerialEstTrans searchRadius must be non-negative."
     if pixelFraction <= 0.0 || pixelFraction > 1.0 then invalidArg "pixelFraction" "chunkSerialEstTrans pixelFraction must be in (0, 1]."
 
-    let mutable previous: Chunk<'T> option = None
-    let mutable sliceIndex = 0
-
-    let mapper _debug (chunk: Chunk<'T>) =
-        let width, height = chunkShape2D "chunkSerialEstTrans" chunk
-        let matrix =
-            match previous with
-            | None -> identityMatrix
-            | Some fixedChunk ->
-                let dx, dy = estimateTranslationSsd searchRadius pixelFraction fixedChunk chunk
-                translationMatrix dx dy
-
-        previous |> Option.iter Chunk.decRef
-        Chunk.incRef chunk |> ignore
-        previous <- Some chunk
-
-        let manifest =
-            { Version = 1
-              Width = uint width
-              Height = uint height
-              Transforms =
-                [ { Slice = sliceIndex
-                    Matrix = matrix } ] }
-
-        sliceIndex <- sliceIndex + 1
-        chunk, manifest
-
-    Stage.map "chunkSerialEstTrans" mapper id id
+    let name = "chunkSerialEstTrans"
+    let apply debug (input:AsyncSeq<Chunk<'T>>) = asyncSeq {
+        let mutable previous = None
+        let mutable sliceIndex = 0
+        let estimate chunk =
+            try
+                if debug && DebugLevel.current() >= 3u then
+                    printfn $"[{name}] Processing item {sliceIndex}"
+                let width, height = chunkShape2D name chunk
+                let matrix =
+                    match previous with
+                    | None -> identityMatrix
+                    | Some fixedChunk ->
+                        let dx, dy = estimateTranslationSsd searchRadius pixelFraction fixedChunk chunk
+                        translationMatrix dx dy
+                { Version = 1
+                  Width = uint width
+                  Height = uint height
+                  Transforms = [ { Slice = sliceIndex; Matrix = matrix } ] }
+            with _ ->
+                Chunk.decRef chunk
+                reraise()
+        try
+            for chunk in input do
+                let manifest = estimate chunk
+                previous |> Option.iter Chunk.decRef
+                previous <- Some (Chunk.incRef chunk)
+                sliceIndex <- sliceIndex + 1
+                yield chunk, manifest
+        finally
+            previous |> Option.iter Chunk.decRef
+    }
+    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map (fun n -> 2UL * n * uint64 (Runtime.InteropServices.Marshal.SizeOf<'T>()))) id
 
 let serialEstBoundingBoxChunk<'T when 'T: equality> : Stage<Chunk<'T> * SerialSliceManifest, SerialVolumeGeometry> =
     let reducer (_debug: bool) (input: AsyncSeq<Chunk<'T> * SerialSliceManifest>) =

@@ -9,6 +9,7 @@ let allTests =
     <| testList "All Tests" [
         Tests.ChunkTests.chunkSuite
         Tests.BackendTests.suite
+        Tests.StreamingTests.suite
     ]
 
 [<EntryPoint>]
