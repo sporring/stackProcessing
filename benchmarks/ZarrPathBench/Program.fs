@@ -13,13 +13,6 @@ open ZarrNET.Core.Zarr
 open ZarrNET.Core.Zarr.Store
 module Chunk = StackCore.Chunk
 
-[<DllImport("sp_zarr_probe", CallingConvention=CallingConvention.Cdecl)>]
-extern nativeint private probe_open([<MarshalAs(UnmanagedType.LPUTF8Str)>] string path, int64[] layout, int size, int mode)
-[<DllImport("sp_zarr_probe", CallingConvention=CallingConvention.Cdecl)>]
-extern int private probe_transfer(nativeint handle, int64[] key, nativeint data, unativeint length)
-[<DllImport("sp_zarr_probe", CallingConvention=CallingConvention.Cdecl)>]
-extern void private probe_drop(nativeint handle)
-
 [<DllImport("libSystem.dylib")>]
 extern int private getrusage(int who, [<Out>] int64[] usage)
 
@@ -87,12 +80,20 @@ type private Store(backend:string, path:string, layout:int64[], size:int, writin
                 store.Dispose()
                 reraise())
     let handle =
-        if local.IsSome then 0n
+        if local.IsSome then None
         else
-            let mode = if not writing then 0 elif backend = "close" then 2 else 1
-            let h = probe_open(path,layout,size,mode)
-            if h = 0n then failwith $"Cannot open {path}"
-            h
+            let mode =
+                if not writing then ChunkProcessing.ZarrAccess.ReadOnly
+                elif backend = "close" then ChunkProcessing.ZarrAccess.Close
+                else ChunkProcessing.ZarrAccess.SyncAll
+            let a = new ChunkProcessing.ZarrArray(Path.Combine(path,"0"),mode)
+            let expected = if size = 1 then "uint8" else "uint16"
+            let dims offset = [|1UL;1UL;uint64 layout[offset];uint64 layout[offset+1];uint64 layout[offset+2]|]
+            if a.Shape.ToArray() <> dims 0 || a.Chunks.ToArray() <> dims 3 || a.DataType <> expected then
+                a.Dispose()
+                failwith "Unexpected array metadata"
+            Some a
+    let nativeKey = Array.zeroCreate<uint64> 5
     member _.Transfer(key:int64[], data:byte[], length:int) =
         if length > data.Length || length <= 0 then failwith "Invalid byte length"
         match array with
@@ -102,19 +103,47 @@ type private Store(backend:string, path:string, layout:int64[], size:int, writin
                 else a.ReadChunkDecodedAsync(key,Memory<byte>(data,0,length),true,CancellationToken.None)
             task.GetAwaiter().GetResult()
         | None ->
-            let pin = GCHandle.Alloc(data,GCHandleType.Pinned)
-            try
-                if probe_transfer(handle,key,pin.AddrOfPinnedObject(),unativeint length) <> 0 then
-                    failwith $"Failed transfer at {key}"
-            finally pin.Free()
+            let a = handle.Value
+            for i = 0 to 4 do nativeKey[i] <- uint64 key[i]
+            if writing then a.WriteChunk(nativeKey,ReadOnlySpan<byte>(data,0,length))
+            else a.ReadChunkInto(nativeKey,data.AsSpan(0,length))
 
     interface IDisposable with
         member _.Dispose() =
             local |> Option.iter (fun s -> s.Dispose())
-            if handle <> 0n then probe_drop handle
+            handle |> Option.iter (fun a -> a.Dispose())
 
-[<EntryPoint>]
-let main args =
+let private pipelines (args:string[]) =
+    let mode,input,output = args[1],args[2],args[3]
+    let depth = uint args[4]
+    let lanes = args[5..] |> Array.map int
+    Environment.SetEnvironmentVariable("STACKPROCESSING_ZARR","chunkprocessing")
+    let measure trial workers =
+        let target = Path.Combine(output,string trial)
+        Chunk.resetStats()
+        let before = GC.GetTotalAllocatedBytes(true)
+        let sw = Stopwatch.StartNew()
+        let src = source (512UL <<< 20)
+        let plan =
+            match mode with
+            | "slices" ->
+                src |> readZarrRange<uint16> 0u 1 (depth-1u) input 0 0 0 0 workers
+                >=> writeZarr target mode depth 128u 128u 8u 1.0 1.0 1.0 workers
+            | "thick" ->
+                src |> readZarrThick<uint16> 0u (depth-1u) 8u input 0 0 0 0 workers
+                >=> writeZarrThick target mode depth 128u 128u 8u 1.0 1.0 1.0 workers
+            | _ -> invalidArg "mode" mode
+        plan |> sink
+        sw.Stop()
+        let stats = Chunk.stats()
+        if stats.Live <> 0L || stats.Created <> stats.Released then failwith "Unbalanced pool"
+        {| workers=workers; ms=sw.Elapsed.TotalMilliseconds; peak_bytes=stats.PeakLiveBytes
+           allocated=GC.GetTotalAllocatedBytes(true)-before; rentals=stats.Created |}
+    let passes = Array.mapi measure lanes
+    printfn "%s" (System.Text.Json.JsonSerializer.Serialize {| passes=passes; rss=peakRss() |})
+    0
+
+let private blocks (args:string[]) =
     let backend,op = args[0],args[1]
     if not (List.contains backend ["net";"direct";"zarrs";"close"]) ||
        not (List.contains op ["read";"write";"copy";"threshold"]) then failwith "Unknown path"
@@ -191,3 +220,7 @@ let main args =
     let digest = if op = "read" then Convert.ToHexStringLower(hash.GetHashAndReset()) else null
     printfn "%s" (System.Text.Json.JsonSerializer.Serialize {| passes=passes; rss=rss; digest=digest |})
     0
+
+[<EntryPoint>]
+let main args =
+    if args[0] = "pipeline" then pipelines args else blocks args

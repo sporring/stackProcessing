@@ -74,13 +74,21 @@ command when that checkout changes. The matching .NET and native libraries
 go into `lib/`.
 [FFT plans](docs/FFT_INTEGRATION.md), [batched symmetric eigensystems and
 prepared replay](docs/CHUNKPROCESSING_NUMERICS.md) require ChunkProcessing
-`3f7f7e7` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md) and TIFF wrapper types). There is no numerical backend selector. See the
+`78da364` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md) and TIFF, Zarr and HDF5 wrapper types). There is no numerical backend selector. See the
 [build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
 for prebuilt libraries and verification.
 
 For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),
 prepare with `-p:WithTiff=true` and run with `STACKPROCESSING_TIFF=chunkprocessing`.
 Use a fresh output directory. The native writer does not overwrite existing files.
+
+[Scalar OME-Zarr I/O](docs/CHUNKPROCESSING_STORAGE.md) uses ChunkProcessing
+by default for supported local v3 arrays. The preparation command builds
+the native Zarr library. Zarr.NET still handles metadata and other profiles;
+set `STACKPROCESSING_ZARR=net` to force the managed path. For tiled slice
+and thick transfers, use a concurrency limit of 1 for serial I/O, 0 for
+automatic selection, or a positive upper bound for independent XY tiles.
+For NeXus pixel transfers add `-p:WithHdf5=true` to the preparation command.
 
 ## Studio
 
@@ -309,7 +317,8 @@ StackProcessing builds on excellent open-source work, including:
 - FSharp.Control.AsyncSeq for asynchronous streams.
 - Avalonia, NodeEditorAvalonia, PanAndZoom, and CommunityToolkit.Mvvm for Studio.
 - Plotly.NET for charts and reports.
-- PureHDF and ZarrNET for HDF5/NeXus and Zarr-style array storage.
+- PureHDF for NeXus inspection, Zarr.NET for OME metadata and ChunkProcessing
+  for local Zarr transfers and optional HDF5 datasets.
 - DIKU.Graph for graph algorithms used in the core.
 
 ## How To Cite

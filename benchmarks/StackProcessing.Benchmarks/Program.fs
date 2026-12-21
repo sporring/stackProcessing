@@ -285,6 +285,11 @@ let private ensureCleanDirectory path =
     else
         cleanDirectoryNow normalized
 
+// The decoded writer publishes by renaming a sibling store into a new path.
+let private prepareZarrOutput path =
+    ensureCleanDirectory path
+    Directory.Delete(fullPath path, false)
+
 let private precleanDirectoryForTimedRun path =
     let normalized = fullPath path
     if consumePrecleanedDirectory normalized then
@@ -1875,7 +1880,8 @@ let private runZarr opts =
     let workers = optional "workers" "3" opts |> Int32.Parse
     let chunkSize = optional "chunk-size" "128" opts |> UInt32.Parse
     let availableMemory = optional "available-memory" (string (1024UL * 1024UL * 1024UL * 1024UL)) opts |> UInt64.Parse
-    ensureCleanDirectory output
+    if operation = "zarrToTiff" || operation = "copy" then ensureCleanDirectory output
+    else prepareZarrOutput output
     let stopwatch = Stopwatch.StartNew()
     let exitCode =
         match pixelType with
@@ -1965,7 +1971,7 @@ let private runZarrConvolveBreakdown opts =
     | "convolve" ->
         if String.IsNullOrWhiteSpace output then
             invalidArg "output" $"Zarr convolve breakdown variant '{variant}' requires --output."
-        ensureCleanDirectory output
+        prepareZarrOutput output
     | "read"
     | "readConvolve" -> ()
     | _ -> failwith $"unsupported Zarr convolve breakdown variant '{variant}'"
@@ -2808,7 +2814,7 @@ let private runZarrDirectThresholdRaw opts =
     0
 
 let private runZarrChunkCopyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> shape input output availableMemory =
-    ensureCleanDirectory output
+    prepareZarrOutput output
     let zarrInfo = getZarrInfo input 0 0
     let depth = max 1u (uint zarrInfo.size[2])
     let chunkDepth, chunkY, chunkX =
@@ -2867,7 +2873,7 @@ let private runZarrReadOnly opts =
     exitCode
 
 let private runZarrWriteOnlyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (shape: Shape) output chunkSize availableMemory =
-    ensureCleanDirectory output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src
@@ -2994,7 +3000,7 @@ let private runTiffThickSplitDrain opts =
     exitCode
 
 let private runZarrThickWriteOnlyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (shape: Shape) output chunkSize availableMemory =
-    precleanDirectoryForTimedRun output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src
@@ -3041,7 +3047,7 @@ let private fillUInt8PatternSlices : Stage<Chunk<uint8>, Chunk<uint8>> =
         id
 
 let private runZarrThickWriteOnlyPatternUInt8 (shape: Shape) output chunkSize availableMemory =
-    precleanDirectoryForTimedRun output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src

@@ -43,8 +43,8 @@ Prefer immutable archives made from the tag, not from a working directory. Keep 
 ## Pre-Release Checklist
 
 Install Rust with Cargo as well as .NET. Record the ChunkProcessing revision
-and rebuild both binding files together on each target platform. Include
-`ChunkProcessing.dll`, the matching native `chunkprocessing_ffi` library
+and rebuild the bindings together on each target platform. Include
+`ChunkProcessing.dll`, the matching `chunkprocessing_ffi` and `chunkprocessing_zarr` libraries
 and their notices in the release. TIFF uses BitMiracle.LibTiff.NET. Verify that
 the release contains no stale `lowlevel` binaries from earlier builds.
 

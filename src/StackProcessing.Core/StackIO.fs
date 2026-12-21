@@ -457,7 +457,7 @@ let private ensureDirectTiffChunkWrite<'T> suffix =
     if not (canWriteDirectTiffStack<'T> suffix) then
         invalidArg "suffix" $"writeChunkSlices currently supports direct scalar TIFF stack output for UInt8, Int8, UInt16, Int16, UInt32, Int32, and Float32; got suffix '{suffix}' and type {typeof<'T>.Name}."
 
-let private castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+let internal castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                                   and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
     if typeof<'S> = typeof<'T> then
         unbox (box (identityStage "cast.identity"))
@@ -1075,7 +1075,7 @@ let private zarrShapeTCZYX (shape: int64[]) =
         let shapeText = String.Join("x", shape)
         failwith $"Expected a 5D OME-Zarr array with t,c,z,y,x axes, but shape was {shapeText}."
 
-    int shape[0], int shape[1], int shape[2], int shape[3], int shape[4]
+    Checked.int shape[0], Checked.int shape[1], Checked.int shape[2], Checked.int shape[3], Checked.int shape[4]
 
 let private validateZarrScalarChunkType<'T> (dataType: string) =
     let expected = zarrDataType<'T> ()
@@ -1128,7 +1128,7 @@ let private hdfDatasetChunks (dataset: IH5Dataset) =
         |> Array.toList
 
 
-let private validateHdfAxes rank frameAxis yAxis xAxis =
+let internal validateHdfAxes rank frameAxis yAxis xAxis =
     let axes = [ frameAxis; yAxis; xAxis ]
 
     if axes |> List.exists (fun axis -> axis < 0 || axis >= rank) then
@@ -2301,7 +2301,7 @@ let readChunkVolume<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struc
     | sourceType ->
         invalidOp $"readChunkVolume cannot read TIFF source component type '{sourceType}' as {friendlyScalarTypeName typeof<'T>}."
 
-let private randomIndices count depth =
+let internal randomIndices count depth =
     if depth <= 0 then
         invalidArg "depth" "Cannot sample random slices from an empty image source."
 
@@ -2426,7 +2426,7 @@ let readChunkSlicesAtIndices<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     | sourceType ->
         invalidOp $"readAtIndices cannot read TIFF source component type '{sourceType}' as {friendlyScalarTypeName typeof<'T>}."
 
-let private rangeIndices (first: uint) step (last: uint) depth =
+let internal rangeIndices (first: uint) step (last: uint) depth =
     if step = 0 then
         invalidArg "step" "readRange step must be non-zero."
 
@@ -2612,7 +2612,54 @@ let getChunkFilename (path: string) (suffix: string) (i: int) (j: int) (k: int) 
     Path.Combine(path, sprintf "chunk%d_%d_%d%s" i j k suffix)
 
 
-let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private spatialZarrLayout pixelType sizeX sizeY sizeZ chunkX chunkY chunkZ : ChunkLayout =
+    let count n step =
+        if n <= 0 || step <= 0 then invalidOp "Expected positive Zarr dimensions."
+        1 + (n-1)/step
+    let chunkCounts = count sizeX chunkX, count sizeY chunkY, count sizeZ chunkZ
+
+    { VolumeSize = (uint64 sizeX, uint64 sizeY, uint64 sizeZ)
+      ChunkSize = (uint64 chunkX, uint64 chunkY, uint64 chunkZ)
+      ChunkCounts = chunkCounts
+      PixelType = pixelType
+      Components = 1u }
+
+let private nativeZarrInput path (level:ResolutionLevelNode) timepoint channel =
+    match StackZarr.access() with
+    | None -> None
+    | Some _ ->
+        use store = new LocalFileSystemStore(path)
+        let group = ZarrGroup.OpenRootAsync(store,CancellationToken.None) |> runTask
+        let array = group.OpenArrayAsync(level.Dataset.Path,CancellationToken.None) |> runTask
+        let m = array.Metadata
+        let axes = [|"t";"c";"z";"y";"x"|]
+        let grid = m.ChunkShape
+        let codecs =
+            match m.Codecs |> Array.map (fun c -> c.Name) with
+            | [|"bytes"|] | [|"bytes";"zstd"|] -> true
+            | [|"bytes";"blosc"|] when m.Codecs[1].Configuration.HasValue ->
+                match m.Codecs[1].Configuration.Value.TryGetProperty("cname") with
+                | true, value -> value.GetString() = "lz4" || value.GetString() = "zstd"
+                | _ -> false
+            | _ -> false
+        if m.ZarrVersion <> 3 || not codecs || grid.Length <> 5 || grid[0] <> 1 || grid[1] <> 1 ||
+           (level.EffectiveAxes |> Array.map (fun axis -> axis.Name)) <> axes ||
+           (not (isNull m.DimensionNames) && m.DimensionNames <> axes) then
+            if String.IsNullOrEmpty(Environment.GetEnvironmentVariable "STACKPROCESSING_ZARR") then None
+            else invalidOp "Unsupported native Zarr profile. Expected regular TCZYX v3 with unit T and C chunks."
+        else
+            let t,c,d,h,w = zarrShapeTCZYX level.Shape
+            if timepoint < 0 || timepoint >= t || channel < 0 || channel >= c then
+                invalidArg "channel" "Zarr timepoint or channel outside array."
+            let input : StackZarr.Input =
+                { Directory = Path.Combine(path,level.Dataset.Path)
+                  Shape = Array.map Checked.uint64 level.Shape
+                  Layout = spatialZarrLayout level.DataType w h d grid[4] grid[3] grid[2]
+                  Time = timepoint; Channel = channel }
+            Some input
+
+let private readZarrSelectedSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (randomCount: uint option)
     (first: uint)
     (step: int)
     (last: uint)
@@ -2627,7 +2674,7 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
 
     suppressZarrNetDebugLogging ()
 
-    let name = "readZarrChunkSlicesRange"
+    let name = if randomCount.IsSome then "readZarrRandom" else "readZarrChunkSlicesRange"
     let level = openZarrResolutionLevel path multiscaleIndex datasetIndex
     let sizeT, sizeC, sizeZ, sizeY, sizeX = zarrShapeTCZYX level.Shape
     validateZarrScalarChunkType<'T> level.DataType
@@ -2637,7 +2684,10 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     if channel < 0 || channel >= sizeC then
         invalidArg "channel" $"Channel {channel} is outside the Zarr channel range 0..{sizeC - 1}."
 
-    let selected = rangeIndices first step last sizeZ
+    let selected =
+        match randomCount with
+        | None -> rangeIndices first step last sizeZ
+        | Some n -> randomIndices n sizeZ
     let elementBytes = uint64 sizeX * uint64 sizeY * uint64 (zarrScalarElementBytes<'T> ())
     let parallelChunks = nullableParallelChunks maxParallelChunks
     let sourcePeek =
@@ -2676,21 +2726,32 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
         deleteZarrNetDebugLogs ()
         zarrPlaneChunkAs<'T> level.DataType sizeX sizeY result.Data
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = 256UL
-    let memoryNeed = fun _ -> memPeak
-    let elementTransformation = id
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> 1UL)
-    let stage =
-        Stage.init name (uint selected.Length) mapper transition memoryNeed elementTransformation
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+    match nativeZarrInput path level timepoint channel with
+    | Some input -> StackZarr.planes<'T> input name selected.Length (fun i -> selected[i],1) 1 maxParallelChunks sourcePeek pl
+    | None ->
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = 256UL
+        let memoryNeed = fun _ -> memPeak
+        let elementTransformation = id
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> 1UL)
+        let stage =
+            Stage.init name (uint selected.Length) mapper transition memoryNeed elementTransformation
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 selected.Length) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 selected.Length) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
+
+let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    first step last path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl =
+    readZarrSelectedSlices<'T> None first step last path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl
+
+let readZarrRandom<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    count path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl =
+    readZarrSelectedSlices<'T> (Some count) 0u 1 UInt32.MaxValue path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl
 
 let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (first: uint)
@@ -2726,8 +2787,8 @@ let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and '
     if first < 0 || first >= sizeZ || last < first then
         invalidArg "first" $"Invalid Zarr z range {first}..{last} for source depth {sizeZ}."
 
-    let thickDepth = max 1u thickDepth |> int
-    let groupCount = (last - first + 1 + thickDepth - 1) / thickDepth
+    let thickDepth = min (uint (last-first+1)) (max 1u thickDepth) |> int
+    let groupCount = 1 + (last-first)/thickDepth
     let elementBytes = uint64 sizeX * uint64 sizeY * uint64 thickDepth * uint64 (zarrScalarElementBytes<'T> ())
     let parallelChunks = nullableParallelChunks maxParallelChunks
     let sourcePeek =
@@ -2768,21 +2829,28 @@ let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and '
         deleteZarrNetDebugLogs ()
         zarrThickChunkAs<'T> level.DataType sizeX sizeY zCount result.Data
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = 256UL
-    let memoryNeed = fun _ -> memPeak
-    let elementTransformation n = n * uint64 thickDepth
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkThickRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> uint64 thickDepth)
-    let stage =
-        Stage.init name (uint groupCount) mapper transition memoryNeed elementTransformation
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+    match nativeZarrInput path level timepoint channel with
+    | Some input ->
+        let region i =
+            let z = first + i*thickDepth
+            z, min thickDepth (last-z+1)
+        StackZarr.planes<'T> input name groupCount region thickDepth maxParallelChunks sourcePeek pl
+    | None ->
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = 256UL
+        let memoryNeed = fun _ -> memPeak
+        let elementTransformation n = n * uint64 thickDepth
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkThickRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> uint64 thickDepth)
+        let stage =
+            Stage.init name (uint groupCount) mapper transition memoryNeed elementTransformation
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 groupCount) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 groupCount) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
 
 let readZarrChunkSlicesAlignedRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (first: uint)
@@ -2816,144 +2884,155 @@ let readZarrChunkSlicesAlignedRange<'T when 'T: equality and 'T: (new: unit -> '
     if first < 0 || first >= sizeZ || last < first then
         invalidArg "first" $"Invalid Zarr z range {first}..{last} for source depth {sizeZ}."
 
-    let store = new LocalFileSystemStore(path)
-    let rootGroup =
-        ZarrGroup.OpenRootAsync(store, CancellationToken.None)
-        |> runTask
-    let array =
-        rootGroup.OpenArrayAsync(level.Dataset.Path, CancellationToken.None)
-        |> runTask
+    match nativeZarrInput path level timepoint channel with
+    | Some input ->
+        let chunkX,chunkY,chunkZ = input.Layout.ChunkSize
+        let sliceBytes = uint64 sizeX * uint64 sizeY * uint64 (zarrScalarElementBytes<'T> ())
+        let depth = last - first + 1
+        let sourcePeek =
+            SourcePeek.create
+                name
+                (uint64 sliceBytes)
+                (Some (uint64 depth))
+                (Map.ofList
+                    [ "kind", "zarr-chunk-slices-aligned"
+                      "path", path
+                      "width", string sizeX
+                      "height", string sizeY
+                      "depth", string depth
+                      "sourceDepth", string sizeZ
+                      "chunkX", string chunkX
+                      "chunkY", string chunkY
+                      "chunkZ", string chunkZ
+                      "pixelType", typeof<'T>.Name ])
+        StackZarr.planes<'T> input name depth (fun i -> first+i,1) 1 0 sourcePeek pl
+    | None ->
+        let store = new LocalFileSystemStore(path)
+        let rootGroup =
+            ZarrGroup.OpenRootAsync(store, CancellationToken.None)
+            |> runTask
+        let array =
+            rootGroup.OpenArrayAsync(level.Dataset.Path, CancellationToken.None)
+            |> runTask
 
-    let rawChunkShape = array.Metadata.ChunkShape
-    let chunkZ = rawChunkShape[2]
-    let chunkY = rawChunkShape[3]
-    let chunkX = rawChunkShape[4]
-    let chunks =
-        collectZarrChunks array
-        |> Array.filter (fun chunkRef ->
-            chunkRef.Origin[0] = int64 timepoint
-            && chunkRef.Origin[1] = int64 channel)
+        let rawChunkShape = array.Metadata.ChunkShape
+        let chunkZ = rawChunkShape[2]
+        let chunkY = rawChunkShape[3]
+        let chunkX = rawChunkShape[4]
+        let chunks =
+            collectZarrChunks array
+            |> Array.filter (fun chunkRef ->
+                chunkRef.Origin[0] = int64 timepoint
+                && chunkRef.Origin[1] = int64 channel)
 
-    let chunksByZ =
-        chunks
-        |> Array.groupBy (fun chunkRef -> int chunkRef.ChunkCoord[2])
-        |> Map.ofArray
+        let chunksByZ =
+            chunks
+            |> Array.groupBy (fun chunkRef -> int chunkRef.ChunkCoord[2])
+            |> Map.ofArray
 
-    let elementBytes = zarrScalarElementBytes<'T> ()
-    let sliceBytes = sizeX * sizeY * elementBytes
-    let fullZarrChunkBytes = chunkX * chunkY * chunkZ * elementBytes
-    let mutable cachedZChunk = -1
-    let mutable cachedSlices: Chunk<'T>[] = Array.empty
+        let elementBytes = zarrScalarElementBytes<'T> ()
+        let sliceBytes = sizeX * sizeY * elementBytes
+        let fullZarrChunkBytes = chunkX * chunkY * chunkZ * elementBytes
+        let mutable cachedZChunk = -1
+        let mutable cachedSlices: Chunk<'T>[] = Array.empty
 
-    let loadZChunk zChunk =
-        let zStart = zChunk * chunkZ
-        let zStop = min (last + 1) (zStart + chunkZ)
-        let zCount = zStop - zStart
-        let outputSlices =
-            Array.init zCount (fun _ -> Chunk.create<'T> (uint64 sizeX, uint64 sizeY, 1UL))
+        let loadZChunk zChunk =
+            let zStart = zChunk * chunkZ
+            let zStop = min (last + 1) (zStart + chunkZ)
+            let zCount = zStop - zStart
+            let outputSlices =
+                Array.init zCount (fun _ -> Chunk.create<'T> (uint64 sizeX, uint64 sizeY, 1UL))
 
-        try
-            match chunksByZ.TryFind zChunk with
-            | Some zChunks ->
-                let parallelOptions = ParallelOptions(MaxDegreeOfParallelism = Environment.ProcessorCount)
-                let readChunk =
-                    Action<ZarrChunkRef>(fun (chunkRef: ZarrChunkRef) ->
-                        let scratch = ArrayPool<byte>.Shared.Rent(fullZarrChunkBytes)
-                        try
-                            array.ReadChunkDecodedAsync(
-                                chunkRef,
-                                Memory<byte>(scratch, 0, fullZarrChunkBytes),
-                                true,
-                                CancellationToken.None)
-                            |> runUnitTask
+            try
+                match chunksByZ.TryFind zChunk with
+                | Some zChunks ->
+                    let parallelOptions = ParallelOptions(MaxDegreeOfParallelism = Environment.ProcessorCount)
+                    let readChunk =
+                        Action<ZarrChunkRef>(fun (chunkRef: ZarrChunkRef) ->
+                            let scratch = ArrayPool<byte>.Shared.Rent(fullZarrChunkBytes)
+                            try
+                                array.ReadChunkDecodedAsync(
+                                    chunkRef,
+                                    Memory<byte>(scratch, 0, fullZarrChunkBytes),
+                                    true,
+                                    CancellationToken.None)
+                                |> runUnitTask
 
-                            let originZ = int chunkRef.Origin[2]
-                            let originY = int chunkRef.Origin[3]
-                            let originX = int chunkRef.Origin[4]
-                            let actualZ = int chunkRef.Shape[2]
-                            let actualY = int chunkRef.Shape[3]
-                            let actualX = int chunkRef.Shape[4]
-                            let rowBytes = actualX * elementBytes
+                                let originZ = int chunkRef.Origin[2]
+                                let originY = int chunkRef.Origin[3]
+                                let originX = int chunkRef.Origin[4]
+                                let actualZ = int chunkRef.Shape[2]
+                                let actualY = int chunkRef.Shape[3]
+                                let actualX = int chunkRef.Shape[4]
+                                let rowBytes = actualX * elementBytes
 
-                            for localChunkZ in 0 .. actualZ - 1 do
-                                let globalZ = originZ + localChunkZ
-                                if globalZ >= first && globalZ <= last then
-                                    let output = outputSlices[globalZ - zStart]
-                                    for localY in 0 .. actualY - 1 do
-                                        let sourceOffset =
-                                            ((localChunkZ * chunkY + localY) * chunkX) * elementBytes
-                                        let destinationOffset =
-                                            ((originY + localY) * sizeX + originX) * elementBytes
-                                        Buffer.BlockCopy(scratch, sourceOffset, output.Bytes, destinationOffset, rowBytes)
-                        finally
-                            ArrayPool<byte>.Shared.Return(scratch))
-                Parallel.ForEach<ZarrChunkRef>(zChunks, parallelOptions, readChunk) |> ignore
-            | None -> ()
+                                for localChunkZ in 0 .. actualZ - 1 do
+                                    let globalZ = originZ + localChunkZ
+                                    if globalZ >= first && globalZ <= last then
+                                        let output = outputSlices[globalZ - zStart]
+                                        for localY in 0 .. actualY - 1 do
+                                            let sourceOffset =
+                                                ((localChunkZ * chunkY + localY) * chunkX) * elementBytes
+                                            let destinationOffset =
+                                                ((originY + localY) * sizeX + originX) * elementBytes
+                                            Buffer.BlockCopy(scratch, sourceOffset, output.Bytes, destinationOffset, rowBytes)
+                            finally
+                                ArrayPool<byte>.Shared.Return(scratch))
+                    Parallel.ForEach<ZarrChunkRef>(zChunks, parallelOptions, readChunk) |> ignore
+                | None -> ()
 
-            deleteZarrNetDebugLogs ()
-            outputSlices
-        with
-        | ex ->
-            for output in outputSlices do
-                Chunk.decRef output
-            raise ex
+                deleteZarrNetDebugLogs ()
+                outputSlices
+            with
+            | ex ->
+                for output in outputSlices do
+                    Chunk.decRef output
+                raise ex
 
-    let mapper (outputIndex: int) : Chunk<'T> =
-        let globalZ = first + outputIndex
-        let zChunk = globalZ / chunkZ
-        if zChunk <> cachedZChunk then
-            cachedSlices <- loadZChunk zChunk
-            cachedZChunk <- zChunk
+        let mapper (outputIndex: int) : Chunk<'T> =
+            let globalZ = first + outputIndex
+            let zChunk = globalZ / chunkZ
+            if zChunk <> cachedZChunk then
+                cachedSlices <- loadZChunk zChunk
+                cachedZChunk <- zChunk
 
-        let localZ = globalZ - zChunk * chunkZ
-        if pl.debug then
-            printfn $"[readZarrChunkSlicesAlignedRange] Reading z {globalZ} from {path} as {typeof<'T>.Name}"
-        cachedSlices[localZ]
+            let localZ = globalZ - zChunk * chunkZ
+            if pl.debug then
+                printfn $"[readZarrChunkSlicesAlignedRange] Reading z {globalZ} from {path} as {typeof<'T>.Name}"
+            cachedSlices[localZ]
 
-    let depth = last - first + 1
-    let sourcePeek =
-        SourcePeek.create
-            name
-            (uint64 sliceBytes)
-            (Some (uint64 depth))
-            (Map.ofList
-                [ "kind", "zarr-chunk-slices-aligned"
-                  "path", path
-                  "width", string sizeX
-                  "height", string sizeY
-                  "depth", string depth
-                  "sourceDepth", string sizeZ
-                  "chunkX", string chunkX
-                  "chunkY", string chunkY
-                  "chunkZ", string chunkZ
-                  "pixelType", typeof<'T>.Name ])
+        let depth = last - first + 1
+        let sourcePeek =
+            SourcePeek.create
+                name
+                (uint64 sliceBytes)
+                (Some (uint64 depth))
+                (Map.ofList
+                    [ "kind", "zarr-chunk-slices-aligned"
+                      "path", path
+                      "width", string sizeX
+                      "height", string sizeY
+                      "depth", string depth
+                      "sourceDepth", string sizeZ
+                      "chunkX", string chunkX
+                      "chunkY", string chunkY
+                      "chunkZ", string chunkZ
+                      "pixelType", typeof<'T>.Name ])
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = uint64 sliceBytes
-    let memoryNeed = fun _ -> memPeak
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesAlignedRange.{typeof<'T>.Name}") (fun _ -> uint64 fullZarrChunkBytes) (fun _ -> 1UL)
-    let stage =
-        Stage.init name (uint depth) mapper transition memoryNeed id
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = uint64 sliceBytes
+        let memoryNeed = fun _ -> memPeak
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesAlignedRange.{typeof<'T>.Name}") (fun _ -> uint64 fullZarrChunkBytes) (fun _ -> 1UL)
+        let stage =
+            Stage.init name (uint depth) mapper transition memoryNeed id
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 depth) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
-
-let private spatialZarrLayout pixelType sizeX sizeY sizeZ chunkX chunkY chunkZ : ChunkLayout =
-    let chunkCounts =
-        ((sizeX + chunkX - 1) / chunkX,
-         (sizeY + chunkY - 1) / chunkY,
-         (sizeZ + chunkZ - 1) / chunkZ)
-
-    { VolumeSize = (uint64 sizeX, uint64 sizeY, uint64 sizeZ)
-      ChunkSize = (uint64 chunkX, uint64 chunkY, uint64 chunkZ)
-      ChunkCounts = chunkCounts
-      PixelType = pixelType
-      Components = 1u }
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 depth) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
 
 let private copyDecodedZarrChunkToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (decoded: byte[])
@@ -3017,7 +3096,7 @@ let private readDecodedZarrChunkToLocatedChunk<'T when 'T: equality and 'T: (new
 let private zarrChunkCoordKey (chunkRef: ZarrChunkRef) =
     String.Join("/", chunkRef.ChunkCoord)
 
-let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private readManagedZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (path: string)
     (multiscaleIndex: int)
     (datasetIndex: int)
@@ -3099,6 +3178,21 @@ let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 chunks.Length) pl.debug pl.optimize
     |> Plan.withRuntimeOptionsFrom pl
     |> Plan.withSourcePeek sourcePeek
+
+let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (path: string)
+    (multiscaleIndex: int)
+    (datasetIndex: int)
+    (timepoint: int)
+    (channel: int)
+    (pl: Plan<unit, unit>)
+    : Plan<unit, LocatedChunk<'T>> =
+
+    let level = openZarrResolutionLevel path multiscaleIndex datasetIndex
+    validateZarrScalarChunkType<'T> level.DataType
+    match nativeZarrInput path level timepoint channel with
+    | None -> readManagedZarrLocatedChunks<'T> path multiscaleIndex datasetIndex timepoint channel pl
+    | Some input -> StackZarr.read<'T> input.Directory input.Shape input.Layout timepoint channel pl
 
 let readZarrEncodedChunks
     (path: string)
@@ -3369,7 +3463,7 @@ let writeZarrEncodedChunks
         physicalSizeZ
         maxConcurrentWrites
 
-let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -3543,6 +3637,23 @@ let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: uni
         nPixels * uint64 elementBytes
 
     Stage.mapi $"writeZarrLocatedChunks \"{outputPath}\"" mapper memoryNeed id
+
+let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<LocatedChunk<'T>, unit> =
+
+    match StackZarr.access() with
+    | Some access ->
+        StackZarr.write<'T> access compression outputPath name physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ())
+    | None ->
+        writeManagedZarrLocatedChunksWithCompression<'T>
+            compression outputPath name physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
 
 let writeZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)
@@ -3919,7 +4030,7 @@ let writeColorChunkSlices<'Color> (outputDir: string) (suffix: string) : Stage<'
         invalidArg "Color" $"writeColor supports VectorChunk<uint8> and packed Chunk<uint8> RGB images, got {typeof<'Color>.Name}."
 
 
-let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4021,7 +4132,29 @@ let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit 
 
     Stage.mapi $"writeZarrChunkSlices \"{outputPath}\"" mapper memoryNeed id
 
-let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) false maxConcurrentWrites "writeZarrChunkSlices"
+    | None ->
+        writeManagedZarrChunkSlicesWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
+
+let private writeManagedZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4438,6 +4571,28 @@ let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -
 
     Stage.mapi $"writeZarrChunkThick \"{outputPath}\"" mapper memoryNeed id
 
+let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) true maxConcurrentWrites "writeZarrChunkThick"
+    | None ->
+        writeManagedZarrChunkThickWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
+
 let writeZarrChunkSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)
     (name: string)
@@ -4490,7 +4645,7 @@ let writeZarrChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
         physicalSizeZ
         maxConcurrentWrites
 
-let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4689,6 +4844,28 @@ let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new
         nPixels * uint64 elementBytes
 
     Stage.mapi $"writeZarrChunkSlicesAligned \"{outputPath}\"" mapper memoryNeed id
+
+let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) false maxConcurrentWrites "writeZarrChunkSlicesAligned"
+    | None ->
+        writeManagedZarrChunkSlicesAlignedWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
 
 let writeZarrChunkSlicesAligned<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)

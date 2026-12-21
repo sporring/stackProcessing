@@ -1,10 +1,83 @@
 # Zarr storage replacement trial
 
-Compare Zarr.NET and a proposed ChunkProcessing zarrs adapter in the same
-StackProcessing streaming pipeline. No production changes. At cf0ed66
-ChunkProcessing has no Zarr ABI. The probe here is a stand-in for that
-boundary, not evidence that such a binding exists. Threshold uses the
-actual ChunkProcessing kernel for all storage variants.
+The current runner compares Zarr.NET with the real ChunkProcessing
+`ZarrArray` binding. The initial Rust probe and its original results
+are historical; they are not required to run the benchmark. See
+[StackProcessing integration](../../docs/CHUNKPROCESSING_STORAGE.md).
+
+## Native binding results
+
+[44 verified records](m1-binding.jsonl), macOS arm64, .NET 10 Release,
+ChunkProcessing 78da364, Zarr.NET 4375831. Median milliseconds of three
+warm trials after a cold pass. Read speedup is net/native. Copy includes
+reading and writing. All passes balanced pool rentals and returns.
+
+| UInt16, block | Read net | Read native | Speedup | Copy net | Copy Close | Copy SyncAll |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw 256 KiB | 8.24 | 2.07 | 3.97x | 70.83 | 23.38 | 230.78 |
+| Zstd 256 KiB | 16.46 | 1.36 | 12.12x | 56.65 | 24.83 | 255.34 |
+| Blosc-LZ4 256 KiB | 30.39 | 7.25 | 4.19x | 101.29 | 35.54 | 278.50 |
+| Raw 4 MiB | 15.93 | 14.92 | 1.07x | 83.69 | 70.79 | 327.64 |
+
+The first three datasets are 8 MiB each; the last is 128 MiB. Managed
+allocations for the last warm Zstd read fell from 16.20 to 0.04 MiB,
+process peak RSS from 67 to 54 MiB. Compressed reads look promising.
+Use Close by default for supported scalar writes; keep SyncAll opt-in: SyncAll adds a barrier per key, Blosc payloads
+can differ in size, and even Close did not improve every workload
+(Blosc threshold 58.21 vs 58.01 ms). These are local block pipelines
+without OME creation, staging-directory publication or cropping costs,
+not timings of the complete public DSL. Verify on deployment hardware.
+
+## Tile scheduling
+
+Public DSL copy, macOS arm64, .NET 10 Release, ChunkProcessing 761d2b3.
+Read Zstd and write Blosc-LZ4, including opening, metadata, assembly and
+publication. Each 512 x 512 x 16 UInt16 image uses 128 x 128 x 8 XYZ
+blocks (256 KiB, 16 keys per layer). The ramp uses the block benchmark
+formula; noise is uniform 12-bit data. Thick chunks are eight planes deep.
+One process per image and path, rotating worker limits over eight rounds.
+Median ms of the last six rounds. Python Zarr verified all 128 stores.
+
+| Input and path | Serial | Auto | 2 | 4 | Serial / auto |
+|---|---:|---:|---:|---:|---:|
+| Ramp slices | 47.66 | 29.97 | 29.73 | 29.12 | 1.59x |
+| Ramp thick | 42.25 | 24.29 | 27.77 | 23.25 | 1.74x |
+| Noise slices | 51.57 | 30.25 | 30.39 | 24.09 | 1.70x |
+| Noise thick | 55.26 | 36.17 | 35.93 | 31.50 | 1.53x |
+
+Auto selects two here, so differences from explicit two reflect run
+variation. Four helped noisy images more than smooth ones. Keep two as
+the conservative automatic limit until other storage and CPUs are tested.
+All runs balanced the chunk pool and peaked at 4 MiB of live image chunks.
+This excludes codec state and pooled byte scratch: reads need 256 KiB
+per lane here, as do whole-layer tiled writes. Slice writes accumulate
+4 MiB of unfinished blocks regardless of worker count. Cumulative managed
+allocations vary with pool reuse; these figures are not peak RSS.
+
+```sh
+dotnet build benchmarks/ZarrPathBench -c Release --artifacts-path tmp/fft
+python benchmarks/ZarrPathBench/pipelines.py tmp/fft/bin/ZarrPathBench/release/ZarrPathBench.dll 1 0 2 4
+```
+
+## Public pipeline check (before tile scheduling)
+
+Same machine and versions, 512 x 512 x 16 UInt16 ramp as in the Zstd block
+case, 128 x 128 x 8 XYZ blocks, OME metadata, fresh output per run.
+Five separate Release processes per path. Times are internal milliseconds,
+including first use, excluding process launch. Python Zarr verified every
+logical output sample. Run the StackProcessing.Benchmarks commands with
+`STACKPROCESSING_ZARR` unset (native Close) or set to `net` (managed).
+
+| Command and output | Native | Managed | Median speedup |
+|---|---|---|---:|
+| `run-zarr-chunk-copy` (range slices to Blosc-LZ4) | 175.4, 172.5, 175.4, 169.1, 180.5 | 897.1, 850.5, 888.8, 881.5, 907.4 | 5.07x |
+| `run-zarr --operation copyThickThin` (thick, split, regroup, raw) | 362.5, 206.0, 186.2, 202.2, 197.5 | 215.9, 213.1, 220.3, 229.1, 232.0 | 1.09x |
+
+Use `--pixel-type UInt16 --shape 512x512x16 --input INPUT --output OUTPUT`
+and a disposable output path. The earlier three-process thick trial
+had medians of 266.5 ms native and 228.1 ms managed. Treat thick throughput
+as inconclusive. The block allocation figures above are not measurements
+of these public pipeline runs.
 
 ## Acceptance contract
 
@@ -23,15 +96,6 @@ actual ChunkProcessing kernel for all storage variants.
   Exercise missing chunks, nonzero fill, partial edges, oversize rentals
   and changing depth. Use fresh temporary stores; no user output paths.
 
-## Decision
-
-Prototype **compressed reads first** in ChunkProcessing. Do not replace
-Zarr.NET wholesale. Stock Rust writes are slower in every case below.
-For uncompressed small blocks, address Zarr.NET's stream buffering first;
-for 4 MiB blocks its reader already beats Rust. Ask for explicit write
-durability semantics before migrating any writer. A faster close-only
-store is not a substitute for a durability guarantee.
-
 ## How to run
 
 From StackProcessing root with matching ChunkProcessing libraries in
@@ -39,19 +103,20 @@ From StackProcessing root with matching ChunkProcessing libraries in
 a Python environment with NumPy and Zarr 3:
 
 ```sh
-export CARGO_TARGET_DIR="$PWD/tmp/zarr-probe/cargo"
-cargo build --locked --release --manifest-path benchmarks/ZarrPathBench/rust/Cargo.toml
+dotnet msbuild scripts/ChunkProcessing.proj
 dotnet build benchmarks/ZarrPathBench -c Release --artifacts-path tmp/fft
 python benchmarks/ZarrPathBench/compare.py --repeat 1
-python benchmarks/ZarrPathBench/compare.py --cases edges small medium large deep thick zstd blosc noisy --repeat 5 > results.jsonl
+python benchmarks/ZarrPathBench/compare.py --cases medium zstd blosc thick --backends net close zarrs --repeat 3 > results.jsonl
 ```
 
-The first invocation is an edge-case smoke test. Use `--ops read copy`
+The first invocation is an edge-case smoke test. The additional 14 native
+checks for partial edges and fill values passed separately with
+`--cases fill7 edges --backends zarrs close --repeat 1`. Use `--ops read copy`
 or `--backends net zarrs` to narrow the matrix. Override `ZARR_BENCH_DLL`
 if using a different build path. Run on a local disk with at least 1 GiB
 free in the temporary directory for the thick case. The runner creates
 one input and a fresh destination per pass and removes them after validation.
-The command-line helper and its private ABI are only for these fixtures.
+Run the separate storage interoperability checks for full OME round trips.
 
 ## Method
 
@@ -73,15 +138,11 @@ physical padding. A failed check aborts before emitting that row.
   FileStream buffer size 1 (no managed buffering) on caller-memory reads
   and writes. Byte-array reads still use the original store. Inspired by
   ChunkProcessing's standalone storage control. This is not OS direct I/O.
-- **zarrs**: one handle per array per pass, one synchronous P/Invoke per
-  block, pinned active bytes only for that call. Rust uses
-  `retrieve_array_subset_into_opt` with a disjoint destination view and
-  `store_chunk_opt`, concurrency target 1 and empty chunks stored. Stock
-  zarrs_filesystem 0.3.15 calls `sync_all` for each write.
-- **close**: same Rust reads, codec and chunk API, but a write-only store
-  using ordinary file creation/write/close, like the .NET durability policy.
-  This changes store bookkeeping too; not a pure measurement of sync cost.
-  Only default v3 full chunk keys are supported. No second read-only row.
+- **zarrs**: one ChunkProcessing handle per array per pass, one synchronous
+  call per block, pinned active bytes only for that call. Writes use SyncAll.
+- **close**: identical, but Close omits the per-key file sync before rename.
+  Both policies stage keys; neither syncs the parent directory. Read-only
+  is identical, so there is no duplicate read row.
 
 The probe does not assemble volumes. It adds no interop pixel copy, but
 internal codec, storage and filesystem allocations/copies are not ruled
@@ -93,7 +154,7 @@ passes, not Python. Pool statistics exclude internal storage buffers.
 or physical device traffic. Read/write counters are successful block API
 calls, not filesystem calls.
 
-## Apple M1 results
+## Historical Apple M1 results (private Rust probe)
 
 [Raw records](m1.jsonl): StackProcessing 735c18df plus this probe,
 Zarr.NET 4375831, ChunkProcessing checkout cf0ed66 with local changes,
@@ -197,7 +258,7 @@ pool peak. The small raw read allocated 32.16 MiB managed on .NET versus
 0.10 MiB direct and 0.04 MiB Rust. Much of the apparent raw benefit is
 therefore avoidable in .NET without changing codecs or languages.
 
-## Compatibility and next experiment
+## Historical compatibility and next experiment
 
 The separate nonzero-fill regression is intentionally not timed for the
 comparison. Both Rust variants passed. With Zarr.NET 4375831 the read

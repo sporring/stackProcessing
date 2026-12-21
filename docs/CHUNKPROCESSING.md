@@ -2,7 +2,7 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs ChunkProcessing `3f7f7e7` or compatible (including the TIFF wrapper types). See
+The current build needs ChunkProcessing `78da364` or compatible, including the TIFF, Zarr and HDF5 wrapper types. The [native Zarr library](CHUNKPROCESSING_STORAGE.md) is built and selected by default for scalar storage. HDF5 and TIFF remain optional. See
 [exact integer support](CHUNKPROCESSING_INTEGER64.md) for issue #8.
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
 

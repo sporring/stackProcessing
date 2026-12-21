@@ -7,6 +7,11 @@
   <Target Name="Build">
     <Exec Command="cargo build --locked --release -p chunkprocessing-ffi --manifest-path &quot;$(ChunkProcessingRoot)/Cargo.toml&quot; --target-dir &quot;$(BindingArtifacts)/rust&quot;" />
     <Exec Condition="'$(WithTiff)' == 'true'" Command="cargo build --locked --release --manifest-path &quot;$(ChunkProcessingRoot)/tiff/Cargo.toml&quot; --target-dir &quot;$(BindingArtifacts)/rust&quot;" />
+    <ItemGroup>
+      <Storage Include="zarr" Condition="'$(WithZarr)' != 'false'" />
+      <Storage Include="hdf5" Condition="'$(WithHdf5)' == 'true'" />
+    </ItemGroup>
+    <Exec Condition="'@(Storage)' != ''" Command="cargo build --locked --release --manifest-path &quot;$(ChunkProcessingRoot)/%(Storage.Identity)/Cargo.toml&quot; --target-dir &quot;$(BindingArtifacts)/rust&quot;" />
     <Exec Command="dotnet build &quot;$(ChunkProcessingRoot)/bindings/dotnet/ChunkProcessing.csproj&quot; -c Release --artifacts-path &quot;$(BindingArtifacts)/wrapper&quot;" />
     <ItemGroup>
       <Library Include="$(BindingArtifacts)/wrapper/bin/ChunkProcessing/release/ChunkProcessing.dll" />
@@ -16,6 +21,9 @@
       <Library Include="$(BindingArtifacts)/rust/release/chunkprocessing_tiff.dll" Condition="'$(WithTiff)' == 'true' And $([MSBuild]::IsOSPlatform('Windows'))" />
       <Library Include="$(BindingArtifacts)/rust/release/libchunkprocessing_tiff.dylib" Condition="'$(WithTiff)' == 'true' And $([MSBuild]::IsOSPlatform('OSX'))" />
       <Library Include="$(BindingArtifacts)/rust/release/libchunkprocessing_tiff.so" Condition="'$(WithTiff)' == 'true' And $([MSBuild]::IsOSPlatform('Linux'))" />
+      <Library Include="@(Storage->'$(BindingArtifacts)/rust/release/chunkprocessing_%(Identity).dll')" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+      <Library Include="@(Storage->'$(BindingArtifacts)/rust/release/libchunkprocessing_%(Identity).dylib')" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+      <Library Include="@(Storage->'$(BindingArtifacts)/rust/release/libchunkprocessing_%(Identity).so')" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
     </ItemGroup>
     <Copy SourceFiles="@(Library)" DestinationFolder="$(MSBuildThisFileDirectory)../lib" SkipUnchangedFiles="true" />
   </Target>

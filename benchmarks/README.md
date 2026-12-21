@@ -12,7 +12,7 @@ Each backend should measure the same user-visible task, with the same input stac
 
 ## Backends
 
-For Zarr.NET versus a prototype Rust storage binding, see the
+For Zarr.NET versus the ChunkProcessing Zarr binding, see the
 [Zarr streaming comparison](ZarrPathBench/README.md). It includes separate
 controls for .NET buffering and Rust write durability.
 

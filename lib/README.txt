@@ -8,8 +8,11 @@ dotnet msbuild scripts/ChunkProcessing.proj
 Default TIFF I/O uses BitMiracle.LibTiff.NET from NuGet. To prepare the
 optional chunkprocessing_tiff library, use -p:WithTiff=true on the command
 above. See benchmarks/TiffPathBench/CHUNKPROCESSING.md for requirements.
-Do not ship
-lowlevel with StackProcessing. For historical TIFF benchmarks only, the
+The preparation command builds chunkprocessing_zarr by default. To omit
+it, use -p:WithZarr=false and select STACKPROCESSING_ZARR=net at runtime.
+Add -p:WithHdf5=true for chunkprocessing_hdf5. See docs/CHUNKPROCESSING_STORAGE.md.
+
+Do not ship lowlevel with StackProcessing. For historical TIFF benchmarks only, the
 optional native helper can be built from the repository root:
 
 ```bash

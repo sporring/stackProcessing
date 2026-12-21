@@ -5,6 +5,22 @@ records what actually runs, the [caller audit](CHUNKFUNCTIONS_AUDIT.md) covers t
 and the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md) includes historical requests as
 well as open ones. Check the current .NET binding before requesting a new function.
 
+## Storage follow-up
+
+[Native I/O](CHUNKPROCESSING_STORAGE.md) uses ChunkProcessing 78da364 for
+rank-3 HDF5 pixels and, by default, supported local scalar Zarr blocks,
+slices and thick chunks. Keep Zarr.NET for OME metadata, unsupported
+profiles, encoded passthrough and complex/FFT storage. Before retiring
+Zarr.NET, replace these capabilities and validate the metadata round trip.
+The [tile scheduling trial](../benchmarks/ZarrPathBench/README.md#tile-scheduling)
+uses ChunkProcessing 761d2b3. Native plane paths now schedule independent
+XY keys. Remaining work includes accounting for simultaneous live buffers
+and codec workspace across stages, especially for split layers. Compare
+storage-aligned HDF5 slab reads versus single frames on compressed
+detector files, test crash recovery on target filesystems,
+and repeat the [block trial](../benchmarks/ZarrPathBench/README.md) on Linux
+and Windows. The managed missing-key path still needs nonzero-fill handling.
+
 ## Audit snapshot
 
 StackProcessing `chunkProcessingBackend` after `fa4ee514`, ChunkProcessing

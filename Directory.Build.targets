@@ -1,20 +1,24 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
     <ChunkProcessingAssembly Condition="'$(ChunkProcessingAssembly)' == ''">$(MSBuildThisFileDirectory)lib/ChunkProcessing.dll</ChunkProcessingAssembly>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">chunkprocessing_ffi.dll</ChunkProcessingNativeName>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libchunkprocessing_ffi.dylib</ChunkProcessingNativeName>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libchunkprocessing_ffi.so</ChunkProcessingNativeName>
     <ChunkProcessingNative Condition="'$(ChunkProcessingNative)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName)</ChunkProcessingNative>
     <ChunkProcessingTiff Condition="'$(ChunkProcessingTiff)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_tiff'))</ChunkProcessingTiff>
+    <ChunkProcessingZarr Condition="'$(ChunkProcessingZarr)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_zarr'))</ChunkProcessingZarr>
+    <ChunkProcessingHdf5 Condition="'$(ChunkProcessingHdf5)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_hdf5'))</ChunkProcessingHdf5>
   </PropertyGroup>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
     <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
     <None Include="$(ChunkProcessingNative)" Link="$(ChunkProcessingNativeName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(ChunkProcessingTiff)" Condition="Exists('$(ChunkProcessingTiff)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingZarr)" Condition="Exists('$(ChunkProcessingZarr)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingHdf5)" Condition="Exists('$(ChunkProcessingHdf5)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="EnsureChunkProcessing" BeforeTargets="ResolveAssemblyReferences"
-          Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
+          Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
     <Error Condition="!Exists('$(ChunkProcessingAssembly)') Or !Exists('$(ChunkProcessingNative)')"
            Text="ChunkProcessing is required. Run dotnet msbuild scripts/ChunkProcessing.proj from the repository root or set ChunkProcessingAssembly and ChunkProcessingNative to matching library paths." />
   </Target>

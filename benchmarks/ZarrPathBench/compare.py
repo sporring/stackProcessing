@@ -6,7 +6,6 @@ import itertools
 import json
 import os
 from pathlib import Path
-import platform
 import statistics
 import subprocess
 import tempfile
@@ -70,9 +69,6 @@ def verify(path, case, op):
 def run(case, repeats, ops, backends):
     shape, chunks, codec = CASES[case]
     env = os.environ.copy()
-    var = {"Darwin": "DYLD_LIBRARY_PATH", "Windows": "PATH"}.get(platform.system(), "LD_LIBRARY_PATH")
-    native = Path(env.get("CARGO_TARGET_DIR", ROOT / "tmp/zarr-probe/cargo")) / "release"
-    env[var] = os.pathsep.join(filter(None, (str(native.resolve()), env.get(var))))
     dll = env.get("ZARR_BENCH_DLL", ROOT / "tmp/fft/bin/ZarrPathBench/release/ZarrPathBench.dll")
     with tempfile.TemporaryDirectory() as work:
         source = Path(work) / "src"
@@ -95,6 +91,7 @@ def run(case, repeats, ops, backends):
                 result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE,
                                         text=True, env=env, timeout=180)
                 row = json.loads(result.stdout.strip().splitlines()[-1])
+                row["binding"] = "ChunkProcessing" if backend in ("zarrs", "close") else "Zarr.NET"
                 if op == "read" and row["digest"].lower() != digest.hexdigest():
                     raise ValueError(f"Incorrect read: {case}/{backend}")
                 for path in paths:

@@ -64,6 +64,8 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 | Component | Use and terms |
 | --- | --- |
+| ChunkProcessing Zarr (default scalar I/O) | `chunkprocessing_zarr` uses zarrs and native codecs. See the [Zarr dependency inventory](https://github.com/sporring/ChunkProcessing/blob/78da364/THIRD_PARTY_NOTICES.md#optional-zarr-workspace) and matching `zarr/Cargo.lock` and notices. |
+| ChunkProcessing HDF5 (optional) | `chunkprocessing_hdf5` uses rust-hdf5, not a system libhdf5. Include the [matching HDF5 and codec notices](https://github.com/sporring/ChunkProcessing/blob/78da364/THIRD_PARTY_NOTICES.md#optional-hdf5-workspace), including `hdf5/licenses/`. |
 | ChunkProcessing TIFF (optional) | The separate `chunkprocessing_tiff` library uses the geotiff-rust fork (tiff-core, tiff-reader and tiff-writer). See ChunkProcessing's `tiff/Cargo.lock`, `tiff/licenses/` and third-party notices when distributing this build. |
 | [fast-tiff-lib 0.29.0](https://github.com/konung-yaropolk/FastTIFF) and [tiff-reader 0.11.1](https://github.com/roteiro-gis/geotiff-rust) | Benchmark-only Rust TIFF probe. Crate manifests declare MPL-2.0 and MIT OR Apache-2.0 respectively. See the [benchmark lockfile](benchmarks/TiffPathBench/rust/Cargo.lock) for transitive dependencies. |
 | [ChunkProcessing](https://github.com/sporring/ChunkProcessing) | Required .NET binding and Rust native kernels, MPL-2.0. Include the matching source location, license and applicable notices from that revision, including its third-party inventory, when distributing these components. |
