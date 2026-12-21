@@ -52,7 +52,7 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK and Rust with Cargo. TIFF I/O uses the managed
+Install the .NET 10 SDK and Rust with Cargo. By default TIFF I/O uses the managed
 BitMiracle.LibTiff.NET package restored by .NET. No separate native
 LibTIFF installation or `lowlevel` build is needed.
 
@@ -74,9 +74,13 @@ command when that checkout changes. The matching .NET and native libraries
 go into `lib/`.
 [FFT plans](docs/FFT_INTEGRATION.md), [batched symmetric eigensystems and
 prepared replay](docs/CHUNKPROCESSING_NUMERICS.md) require ChunkProcessing
-`1b2cb73` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md)). There is no backend selector. See the
+`3f7f7e7` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md) and TIFF wrapper types). There is no numerical backend selector. See the
 [build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
 for prebuilt libraries and verification.
+
+For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),
+prepare with `-p:WithTiff=true` and run with `STACKPROCESSING_TIFF=chunkprocessing`.
+Use a fresh output directory. The native writer does not overwrite existing files.
 
 ## Studio
 

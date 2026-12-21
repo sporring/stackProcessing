@@ -35,7 +35,10 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 - Rust is required and defines the numerical standard for delegated operations.
   There is no backend switch. The 33 custom C++ kernel exports and
   21 FFTW exports are retired. The production library no longer ships `lowlevel`.
-  TIFF uses BitMiracle.LibTiff.NET. The [file-backed read-into trial](../benchmarks/TiffPathBench/READ_INTO.md)
+  The optional [ChunkProcessing TIFF binding](../benchmarks/TiffPathBench/CHUNKPROCESSING.md)
+  now handles scalar strips and new outputs. Keep BitMiracle as default;
+  recheck large reads, exclusive writer cost, Deflate after the fork update,
+  and cross-platform deployment. The [file-backed read-into trial](../benchmarks/TiffPathBench/READ_INTO.md)
   eliminated the adapter copy without the [mapped reader's](../benchmarks/TiffPathBench/README.md)
   multipage RSS growth in this test. Prefer the borrowed API for further
   scalar trials; large-stack and write-pipeline timings varied by run.

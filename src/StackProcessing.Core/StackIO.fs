@@ -375,11 +375,24 @@ let private writeBitMiracleEncodedTiffPageFrom options fileName width height bit
     if not (tiff.WriteDirectory()) then
         invalidOp $"BitMiracle could not write TIFF directory to '{fileName}'."
 
-let private tiffDirectoryCount (filename: string) =
+// Selected once per process. Never retry I/O through a second codec.
+let private nativeTiff =
+    match Environment.GetEnvironmentVariable("STACKPROCESSING_TIFF") with
+    | null | "" | "bitmiracle" -> false
+    | "chunkprocessing" -> true
+    | value -> invalidArg "STACKPROCESSING_TIFF" $"Unknown TIFF backend '{value}'."
+
+let private bitMiracleDirectoryCount (filename: string) =
     match tryBitMiracleTiffDirectoryCount filename with
     | Some count -> count
     | None ->
         invalidOp $"Could not count TIFF directories in '{filename}' through BitMiracle. This TIFF layout is currently unsupported."
+
+let private tiffDirectoryCount filename =
+    if nativeTiff then
+        use reader = new ChunkProcessing.TiffReader(filename)
+        Checked.uint32 reader.PageCount
+    else bitMiracleDirectoryCount filename
 
 let private tiffBytesPerSample bitsPerSample sampleFormat =
     match sampleFormat, bitsPerSample with
@@ -418,19 +431,19 @@ let getFileInfo (filename: string) : FileInfo =
     if not isTiffVolume then
         invalidArg "filename" $"getFileInfo currently supports TIFF/BigTIFF files only: {filename}"
 
-    let info = bitMiracleTiffInfoPageOrFail filename 0
-    let depth = tiffDirectoryCount filename |> uint64
-    let dimensions = if depth > 1UL then 3u else 2u
-    let size =
-        if depth > 1UL then
-            [ uint64 info.Width; uint64 info.Height; depth ]
+    let width,height,bits,format,channels,depth =
+        if nativeTiff then
+            use reader = new ChunkProcessing.TiffReader(filename)
+            let layout = reader.PageInfo(0UL).Layout
+            layout.Width,layout.Height,int layout.Bits,uint16 layout.Format,layout.Channels,reader.PageCount
         else
-            [ uint64 info.Width; uint64 info.Height ]
+            let info = bitMiracleTiffInfoPageOrFail filename 0
+            info.Width,info.Height,int info.BitsPerSample,info.SampleFormat,uint info.SamplesPerPixel,uint64 (bitMiracleDirectoryCount filename)
 
-    { dimensions = dimensions
-      size = size
-      componentType = tiffComponentType (int info.BitsPerSample) info.SampleFormat
-      numberOfComponents = uint info.SamplesPerPixel }
+    { dimensions = if depth > 1UL then 3u else 2u
+      size = [ uint64 width; uint64 height; if depth > 1UL then depth ]
+      componentType = tiffComponentType bits format
+      numberOfComponents = channels }
 
 let private validateTiffSamples samplesPerPixel =
     if samplesPerPixel <> 1 then
@@ -457,14 +470,22 @@ let private castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) an
     else
         StackChunk.castChunk<'S, 'T>
 
+type private ScalarTiffStrategy =
+    | ChunkProcessingStrips
+    | BitMiracleStrips of TiffReadStrategy
+
 type private ChunkTiffReadPlan =
     { Width: uint
       Height: uint
       RowBytes: int
-      Strategy: TiffReadStrategy
+      Strategy: ScalarTiffStrategy
       ConvertUInt8ToFloat32: bool }
+    member plan.StrategyName =
+        match plan.Strategy with
+        | ChunkProcessingStrips -> "chunkprocessing"
+        | BitMiracleStrips strategy -> tiffReadStrategyName strategy
 
-let private inspectChunkTiffSliceForRead<'T> fileName =
+let private inspectBitMiracleSlice<'T> fileName =
     let expectedBits, expectedFormat, expectedBytesPerSample = tiffPixelLayout<'T> ()
     let info = bitMiracleTiffInfoPageOrFail fileName 0
     let width = uint info.Width
@@ -491,7 +512,7 @@ let private inspectChunkTiffSliceForRead<'T> fileName =
         { Width = width
           Height = height
           RowBytes = rowBytes
-          Strategy = strategy
+          Strategy = BitMiracleStrips strategy
           ConvertUInt8ToFloat32 = false }
     elif typeof<'T> = typeof<float32> && bitsPerSample = 8 && sampleFormat = TiffSampleFormatUInt then
         if info.IsTiled <> 0 || info.PlanarConfig <> TiffConstants.PlanarConfigContig then
@@ -499,10 +520,45 @@ let private inspectChunkTiffSliceForRead<'T> fileName =
         { Width = width
           Height = height
           RowBytes = int width * sizeof<float32>
-          Strategy = GeneralBitMiraclePath
+          Strategy = BitMiracleStrips GeneralBitMiraclePath
           ConvertUInt8ToFloat32 = true }
     else
         invalidOp $"Input slice '{fileName}' does not match {typeof<'T>.Name}: got {bitsPerSample}-bit sample format {sampleFormat}."
+
+let private inspectChunkTiffSliceForRead<'T> fileName =
+    if not nativeTiff then inspectBitMiracleSlice<'T> fileName
+    else
+        use reader = new ChunkProcessing.TiffReader(fileName)
+        let info = reader.PageInfo(0UL)
+        let layout = info.Layout
+        let bits,format,bytes = tiffPixelLayout<'T> ()
+        let convert = typeof<'T> = typeof<float32> && layout.Bits = 8u && layout.Format = 1u
+        if info.Status <> 0u || layout.Channels <> 1u ||
+           (not convert && (layout.Bits <> uint bits || layout.Format <> uint format)) then
+            invalidOp $"Unsupported TIFF for {typeof<'T>.Name}: '{fileName}', {layout}, status {info.Status}."
+        let rowBytes = Checked.(*) (Checked.int layout.Width) bytes
+        if uint64 rowBytes * uint64 layout.Height > uint64 Int32.MaxValue then
+            invalidOp $"TIFF page exceeds the active chunk limit: '{fileName}'."
+        { Width = layout.Width; Height = layout.Height; RowBytes = rowBytes
+          Strategy = ChunkProcessingStrips; ConvertUInt8ToFloat32 = convert }
+
+let private readNativePage (plan:ChunkTiffReadPlan) (reader:ChunkProcessing.TiffReader)
+                           (page:int) (chunk:Chunk<'T>) offset =
+    let bits,format,_ = tiffPixelLayout<'T> ()
+    let targetBytes = plan.RowBytes * int plan.Height
+    if offset < 0 || targetBytes > chunk.ByteLength - offset then invalidArg "offset" "Page exceeds active bytes."
+    let active = chunk.Bytes.AsSpan(offset,targetBytes)
+    if plan.ConvertUInt8ToFloat32 then
+        let layout = ChunkProcessing.TiffLayout(plan.Width,plan.Height,8u,1u,1u)
+        let n = targetBytes / sizeof<float32>
+        let scratch = ArrayPool<byte>.Shared.Rent n
+        try
+            reader.ReadPageInto(uint64 page,layout,scratch.AsSpan(0,n))
+            ChunkKernel.castUInt8SpanToFloat32 (ReadOnlySpan<byte>(scratch,0,n)) (MemoryMarshal.Cast<byte,float32>(active))
+        finally ArrayPool<byte>.Shared.Return scratch
+    else
+        let layout = ChunkProcessing.TiffLayout(plan.Width,plan.Height,uint bits,uint format,1u)
+        reader.ReadPageInto(uint64 page,layout,active)
 
 let private validateBitMiracleReadBuffer fileName expectedBytes sliceOffsetBytes (chunk: Chunk<'T>) =
     if expectedBytes > uint64 Int32.MaxValue ||
@@ -597,19 +653,22 @@ let private scalarTiffReaderForPlan<'T when 'T: equality and 'T: (new: unit -> '
     (plan: ChunkTiffReadPlan)
     : string -> int -> Chunk<'T> -> int -> unit =
 
-    if plan.ConvertUInt8ToFloat32 then
+    let sliceBytes = uint64 plan.RowBytes * uint64 plan.Height
+    match plan.Strategy with
+    | ChunkProcessingStrips ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            use reader = new ChunkProcessing.TiffReader(fileName)
+            readNativePage plan reader pageIndex chunk sliceOffsetBytes
+    | BitMiracleStrips _ when plan.ConvertUInt8ToFloat32 ->
         fun fileName pageIndex chunk sliceOffsetBytes ->
             let floatChunk = box chunk :?> Chunk<float32>
             readBitMiracleUInt8TiffPageAsFloat32IntoOffset fileName pageIndex plan.Width plan.Height sliceOffsetBytes floatChunk
-    else
-        let sliceBytes = uint64 plan.RowBytes * uint64 plan.Height
-        match plan.Strategy with
-        | RawFastPath ->
-            fun fileName pageIndex chunk sliceOffsetBytes ->
-                readBitMiracleRawTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
-        | GeneralBitMiraclePath ->
-            fun fileName pageIndex chunk sliceOffsetBytes ->
-                readBitMiracleDecodedTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
+    | BitMiracleStrips RawFastPath ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            readBitMiracleRawTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
+    | BitMiracleStrips GeneralBitMiraclePath ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            readBitMiracleDecodedTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
 
 type private ComplexTiffReadPlan =
     { LogicalWidth: uint
@@ -700,11 +759,39 @@ let private writeEncodedChunkTiffSliceFromOffset<'T when 'T: equality> options f
         let pageBytes = uint64 width * uint64 height * uint64 bytesPerSample
         writeBitMiracleEncodedTiffPageFrom options fileName width height bitsPerSample sampleFormat 1us pageBytes sliceOffsetBytes chunk
 
+let private nativeTiffOptions (options:TiffWriteOptions) =
+    let order =
+        match options.ByteOrder with
+        | TiffByteOrder.Native -> 0u
+        | TiffByteOrder.Opposite -> if BitConverter.IsLittleEndian then 2u else 1u
+        | other -> invalidArg "options" $"Unsupported TIFF byte order {other}."
+    let compression =
+        match options.Compression with
+        | TiffCompression.None -> 1u
+        | TiffCompression.Lzw -> 5u
+        | TiffCompression.Deflate -> 8u
+        | other -> invalidArg "options" $"ChunkProcessing cannot encode {other}."
+    ChunkProcessing.TiffOptions(0u,order,compression,0u)
+
+let private writeNativePages options fileName (chunk:Chunk<'T>) width height offset count =
+    let bits,format,bytes = tiffPixelLayout<'T> ()
+    let layout = ChunkProcessing.TiffLayout(Checked.uint32 width,Checked.uint32 height,uint bits,uint format,1u)
+    let size = Checked.(*) (Checked.(*) (Checked.int width) (Checked.int height)) bytes
+    if offset < 0 || size <= 0 || count < 1 || count > (chunk.ByteLength - offset) / size then
+        invalidArg "chunk" "TIFF output exceeds active bytes."
+    use writer = new ChunkProcessing.TiffWriter(fileName,options)
+    for i in 0 .. count - 1 do
+        writer.WritePage(layout, ReadOnlySpan<byte>(chunk.Bytes,offset + i*size,size))
+    if writer.Finish().Pages <> uint64 count then invalidOp $"Incomplete TIFF file '{fileName}'."
+
 let private scalarTiffWriterForOptions<'T when 'T: equality>
     options
     : string -> Chunk<'T> -> uint64 -> uint64 -> int -> unit =
 
-    if options = defaultTiffWriteOptions then
+    if nativeTiff then
+        let config = nativeTiffOptions options
+        fun fileName chunk width height offset -> writeNativePages config fileName chunk width height offset 1
+    elif options = defaultTiffWriteOptions then
         writeChunkTiffSliceFromOffset<'T>
     else
         writeEncodedChunkTiffSliceFromOffset<'T> options
@@ -716,8 +803,11 @@ let private writeChunkTiffSlice<'T when 'T: equality> fileName (chunk: Chunk<'T>
 
     writeChunkTiffSliceFromOffset<'T> fileName chunk width height 0
 
-let private writeChunkTiffFile<'T when 'T: equality> fileName (_chunk: Chunk<'T>) =
-    invalidOp $"Writing a multi-page TIFF chunk file is currently unsupported in the BitMiracle TIFF path. Use split slice TIFF output for '{fileName}'."
+let private writeChunkTiffFile<'T when 'T: equality> options fileName (chunk: Chunk<'T>) =
+    if not nativeTiff then
+        invalidOp $"Writing a multi-page TIFF chunk file is currently unsupported in the BitMiracle TIFF path. Use split slice TIFF output for '{fileName}'."
+    let width,height,depth = chunk.Size
+    writeNativePages (nativeTiffOptions options) fileName chunk width height 0 (Checked.int depth)
 
 type private ColorTiffReadPlan =
     { Width: uint
@@ -1245,7 +1335,7 @@ let private readChunkSlicesExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
                   "height", string height
                   "depth", string files.Length
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (i: int) =
@@ -1470,7 +1560,7 @@ let readChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
                   "chunkDepth", string chunkDepth
                   "groups", string groupCount
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (groupIndex: int) =
@@ -1481,10 +1571,18 @@ let readChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
 
         let chunk = Chunk.create<'T> (uint64 width, uint64 height, uint64 zCount)
         try
-            for localZ in 0 .. zCount - 1 do
+            let mutable localZ = 0
+            while localZ < zCount do
                 let fileName, pageIndex = pages[firstSlice + localZ]
-                let sliceOffset = localZ * sliceBytes
-                readSliceIntoOffset fileName pageIndex chunk sliceOffset
+                if nativeTiff then
+                    // Reuse the IFD index for consecutive pages, never across rentals.
+                    use reader = new ChunkProcessing.TiffReader(fileName)
+                    while localZ < zCount && fst pages[firstSlice + localZ] = fileName do
+                        readNativePage readPlan reader (snd pages[firstSlice + localZ]) chunk (localZ * sliceBytes)
+                        localZ <- localZ + 1
+                else
+                    readSliceIntoOffset fileName pageIndex chunk (localZ * sliceBytes)
+                    localZ <- localZ + 1
             chunk
         with
         | _ ->
@@ -1690,7 +1788,7 @@ let readChunkThickFiles<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
                   "sourceDepth", string (pageCounts |> Array.sum)
                   "maxPagesPerFile", string maxPagesPerFile
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (i: int) =
@@ -1701,9 +1799,13 @@ let readChunkThickFiles<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
 
         let chunk = Chunk.create<'T> (uint64 width, uint64 height, uint64 zCount)
         try
-            for localZ in 0 .. zCount - 1 do
-                let sliceOffset = localZ * sliceBytes
-                readSliceIntoOffset fileName localZ chunk sliceOffset
+            if nativeTiff then
+                use reader = new ChunkProcessing.TiffReader(fileName)
+                for localZ in 0 .. zCount - 1 do
+                    readNativePage readPlan reader localZ chunk (localZ * sliceBytes)
+            else
+                for localZ in 0 .. zCount - 1 do
+                    readSliceIntoOffset fileName localZ chunk (localZ * sliceBytes)
             chunk
         with
         | _ ->
@@ -1766,7 +1868,7 @@ let private readSelectedChunkSlices<'T when 'T: equality and 'T: (new: unit -> '
                    "sourceDepth", string sourcePages.Length
                    "sourceFiles", string sourceFiles.Length
                    "pixelType", typeof<'T>.Name
-                   "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                   "tiffStrategy", readPlan.StrategyName
                    "rowBytes", string readPlan.RowBytes ]
                  @ sourcePeekFields))
 
@@ -1904,7 +2006,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
                   "method", method
                   "confidence", string confidence
                   "targetError", string targetError
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy ])
+                  "tiffStrategy", readPlan.StrategyName ])
 
     let mapper (_: int) =
         let rng = Random()
@@ -2105,9 +2207,7 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
     let width = readPlan.Width
     let height = readPlan.Height
     let readSliceIntoOffset = scalarTiffReaderForPlan<'T> readPlan
-    let depth =
-        tryBitMiracleTiffDirectoryCount filename
-        |> Option.defaultWith (fun () -> tiffDirectoryCount filename)
+    let depth = tiffDirectoryCount filename
     let elementBytes = uint64 readPlan.RowBytes * uint64 height
     let sourcePeek =
         SourcePeek.create
@@ -2121,9 +2221,9 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
                   "height", string height
                   "depth", string depth
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy ])
+                  "tiffStrategy", readPlan.StrategyName ])
 
-    let mapper (index: int) =
+    let mapper readPage (index: int) =
         if pl.debug then
             printfn $"[readChunkVolume] Reading TIFF page {index} from {filename} as {typeof<'T>.Name}"
 
@@ -2132,7 +2232,7 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
             |> Chunk.withIndex (0, 0, index)
             |> Chunk.withSourceDepth (uint depth)
         try
-            readSliceIntoOffset filename index chunk 0
+            readPage index chunk 0
             chunk
         with
         | _ ->
@@ -2147,12 +2247,21 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
         imageIoCost<'T>
             "readVolume"
             Source
-            $"readChunkVolume.tiff.{tiffReadStrategyName readPlan.Strategy}.{typeof<'T>.Name}"
+            $"readChunkVolume.tiff.{readPlan.StrategyName}.{typeof<'T>.Name}"
             (fun _ -> elementBytes)
             (fun _ -> 1UL)
 
     let stage =
-        Stage.init "readChunkVolume" depth mapper transition memoryNeed elementTransformation
+        (if nativeTiff then
+            let apply _ _ = asyncSeq {
+                use reader = new ChunkProcessing.TiffReader(filename)
+                let load = mapper (readNativePage readPlan reader)
+                for i in 0 .. Checked.int depth - 1 do
+                    yield load i
+            }
+            Stage.fromAsyncSeqWithPipeProfile "readChunkVolume" apply Unit transition memoryModel elementTransformation
+         else
+            Stage.init "readChunkVolume" depth (mapper (readSliceIntoOffset filename)) transition memoryNeed elementTransformation)
         |> withCostModel (StageCostModel.create memoryModel timeCostModel)
         |> Some
 
@@ -3473,20 +3582,26 @@ let private cleanImageSeriesFiles outputDir suffix =
         Directory.GetFiles(outputDir, pattern)
         |> Array.iter File.Delete
 
+let private prepareScalarSeries outputDir suffix =
+    if nativeTiff then
+        if Directory.EnumerateFiles(outputDir, $"image_*{suffix}") |> Seq.isEmpty |> not then
+            raise (IOException($"ChunkProcessing TIFF requires a new output series in '{outputDir}'."))
+    else cleanImageSeriesFiles outputDir suffix
+
 let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
-    if not split3DChunks && options <> defaultTiffWriteOptions then
+    if not nativeTiff && not split3DChunks && options <> defaultTiffWriteOptions then
         invalidArg "options" "Compressed TIFF writeThickFiles output is not supported for multipage chunk files yet. Use split writeThick or default TIFF options."
 
     Directory.CreateDirectory(outputDir) |> ignore
-    let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let prepared = lazy (prepareScalarSeries outputDir suffix)
     let indexLock = obj()
     let mutable nextSliceIndex = 0L
     let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
-        cleaned.Force()
         try
+            prepared.Force()
             let width, height, depth = chunk.Size
             if depth = 0UL then
                 invalidArg "chunk" $"writeChunkThick cannot write an empty-depth chunk: {chunk.Size}."
@@ -3517,7 +3632,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
                 let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
                 if debug then
                     printfn $"[writeChunkThick] Saved chunk {idx} with depth {depth} to {fileName} as {typeof<'T>.Name}"
-                writeChunkTiffFile<'T> fileName chunk
+                writeChunkTiffFile<'T> options fileName chunk
         finally
             Chunk.decRef chunk
 
@@ -3540,12 +3655,12 @@ let private writeChunkThickCore<'T when 'T: equality> split3DChunks (outputDir: 
 let writeChunkSlicesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     Directory.CreateDirectory(outputDir) |> ignore
-    let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let prepared = lazy (prepareScalarSeries outputDir suffix)
     let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
-        cleaned.Force()
         try
+            prepared.Force()
             let width, height, depth = chunk.Size
             if depth <> 1UL then
                 invalidArg "chunk" $"write expects slice chunks with depth 1. Use writeThick for depth {depth} chunks."

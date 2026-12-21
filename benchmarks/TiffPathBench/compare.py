@@ -34,7 +34,7 @@ def compare(source, dtype, mode, repeat=3, group=8, readers=READERS):
     for reader in readers:
         row = probe(source, dtype, mode, reader, repeat, group)
         row.update(dataset=source.name, dtype=dtype, group=group if mode.startswith("thick") else 1,
-                   order="reverse" if readers == READERS[::-1] else "normal")
+                   order="reverse" if readers[-1] == "bitmiracle" else "normal")
         if rows and (row["bytes"], row["digest"]) != (rows[0]["bytes"], rows[0]["digest"]):
             raise ValueError(f"{reader} output differs from {rows[0]['reader']}: {source}, {mode}")
         rows.append(row)
@@ -50,12 +50,15 @@ if __name__ == "__main__":
     parser.add_argument("input", type=Path)
     parser.add_argument("dtype", choices=["UInt8", "UInt16", "Float32"])
     parser.add_argument("modes", nargs="+", choices=["read", "random", "thick", "volume",
-                                                      "copy", "thick-copy", "threshold", "gaussian"])
+                                                      "copy", "deflate-copy", "thick-copy", "threshold", "gaussian"])
     parser.add_argument("--group", type=int, default=8)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--reverse", action="store_true", help="Run BitMiracle last, still as baseline")
+    parser.add_argument("--binding", action="store_true", help="Compare the two StackIO implementations only")
     args = parser.parse_args()
-    readers = READERS[::-1] if args.reverse else READERS
+    readers = ("bitmiracle", "chunkprocessing") if args.binding else READERS
+    if args.reverse:
+        readers = readers[::-1]
     for mode in args.modes:
         for record in compare(args.input, args.dtype, mode, args.repeat, args.group, readers):
             print(json.dumps(record), flush=True)

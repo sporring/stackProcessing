@@ -5,7 +5,10 @@ chunkprocessing_ffi native library with Rust/Cargo and .NET 10:
 
 dotnet msbuild scripts/ChunkProcessing.proj
 
-Production TIFF I/O uses BitMiracle.LibTiff.NET from NuGet. Do not ship
+Default TIFF I/O uses BitMiracle.LibTiff.NET from NuGet. To prepare the
+optional chunkprocessing_tiff library, use -p:WithTiff=true on the command
+above. See benchmarks/TiffPathBench/CHUNKPROCESSING.md for requirements.
+Do not ship
 lowlevel with StackProcessing. For historical TIFF benchmarks only, the
 optional native helper can be built from the repository root:
 

@@ -16,7 +16,8 @@ For Zarr.NET versus a prototype Rust storage binding, see the
 [Zarr streaming comparison](ZarrPathBench/README.md). It includes separate
 controls for .NET buffering and Rust write durability.
 
-For production BitMiracle versus the experimental Rust TIFF readers,
+For the [ChunkProcessing TIFF integration](TiffPathBench/CHUNKPROCESSING.md) see the paired pipeline results.
+For BitMiracle versus the earlier standalone Rust TIFF readers,
 see the [read-into comparison](TiffPathBench/READ_INTO.md) and
 [original streaming TIFF benchmark](TiffPathBench/README.md). They use the
 StackProcessing pipeline and do not change the production reader or writer.

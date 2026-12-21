@@ -2,7 +2,7 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs ChunkProcessing `1b2cb73` or compatible. See
+The current build needs ChunkProcessing `3f7f7e7` or compatible (including the TIFF wrapper types). See
 [exact integer support](CHUNKPROCESSING_INTEGER64.md) for issue #8.
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
 
@@ -174,7 +174,9 @@ remain exact-key models and must match the pixel type.
 
 ## Current migration contract (supersedes earlier experiments)
 
-StackProcessing uses BitMiracle.LibTiff.NET for TIFF I/O and no longer
+BitMiracle.LibTiff.NET is still the default for TIFF. The optional
+[ChunkProcessing scalar TIFF path](../benchmarks/TiffPathBench/CHUNKPROCESSING.md)
+is independent of the numerical backend. StackProcessing no longer
 ships the optional `lowlevel` benchmark helper. ChunkProcessing
 is required for fixed and axis convolution (including vector components,
 Gaussian planning and finite differences), fused stencils, native median,

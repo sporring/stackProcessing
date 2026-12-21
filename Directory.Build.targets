@@ -6,10 +6,12 @@
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libchunkprocessing_ffi.dylib</ChunkProcessingNativeName>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libchunkprocessing_ffi.so</ChunkProcessingNativeName>
     <ChunkProcessingNative Condition="'$(ChunkProcessingNative)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName)</ChunkProcessingNative>
+    <ChunkProcessingTiff Condition="'$(ChunkProcessingTiff)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_tiff'))</ChunkProcessingTiff>
   </PropertyGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">
     <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
     <None Include="$(ChunkProcessingNative)" Link="$(ChunkProcessingNativeName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingTiff)" Condition="Exists('$(ChunkProcessingTiff)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="EnsureChunkProcessing" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core'">

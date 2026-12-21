@@ -103,7 +103,7 @@ let private sourceFor<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) 
             Random(42).Shuffle(indices)
             indices
         else [||]
-    if backend <> "bitmiracle" then
+    if backend <> "bitmiracle" && backend <> "chunkprocessing" then
         rust<'T> reader backend path (mode = "volume") group order metrics
     else
         let src = sourceWithOptimizer false (1UL <<< 40)
@@ -132,13 +132,13 @@ let run<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> Valu
     if repeat < 1 || repeat % 2 = 0 then invalidArg "repeat" "Expected a positive odd repeat count"
     if groupSize < 1 then invalidArg "group" "Expected a positive group size"
     let group = if mode = "thick" || mode = "thick-copy" then groupSize else 1
-    let writes = List.contains mode ["copy";"thick-copy";"threshold";"gaussian"]
+    let writes = List.contains mode ["copy";"deflate-copy";"thick-copy";"threshold";"gaussian"]
     if not writes && not (List.contains mode ["read";"random";"thick";"volume"]) then invalidArg "mode" mode
     let temp = if writes then Directory.CreateTempSubdirectory("sp-tiff-").FullName else ""
     let metrics = ref (Metrics())
     let withInput consume =
         metrics.Value <- Metrics()
-        let reader = if backend = "bitmiracle" then 0n else probe_new()
+        let reader = if backend = "bitmiracle" || backend = "chunkprocessing" then 0n else probe_new()
         try sourceFor<'T> backend reader path mode group metrics |> consume
         finally if reader <> 0n then probe_drop reader
     let measure () =
@@ -150,6 +150,9 @@ let run<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> Valu
         withInput (fun src ->
             match mode with
             | "copy" -> src >=> write temp ".tiff" |> sink
+            | "deflate-copy" ->
+                let options = { StackIO.defaultTiffWriteOptions with Compression = StackIO.TiffCompression.Deflate }
+                src >=> writeTiffWithOptions options temp ".tiff" |> sink
             | "thick-copy" -> src >=> writeThick temp ".tiff" |> sink
             | "threshold" -> src >=> threshold 128.0 >=> write temp ".tiff" |> sink
             | "gaussian" -> src >=> gaussianFilter 1.0 (Some 7u) >=> write temp ".tiff" |> sink

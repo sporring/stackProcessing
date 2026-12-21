@@ -22,9 +22,9 @@ let private usage () =
 TiffPathBench
 
 Commands:
-  probe --reader bitmiracle|mapped|file|file-uncached|into --mode read|random|thick|volume|copy|thick-copy|threshold|gaussian --input PATH --pixel-type UInt8|UInt16|Float32 [--repeat N] [--group N]
+  probe --reader bitmiracle|chunkprocessing|mapped|file|file-uncached|into --mode read|random|thick|volume|copy|deflate-copy|thick-copy|threshold|gaussian --input PATH --pixel-type UInt8|UInt16|Float32 [--repeat N] [--group N]
   generate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits]
-  copy --pixel-type UInt8|UInt16|Float32 --input DIR --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits] [--repeat N]
+  copy --pixel-type UInt8|UInt16|Float32 --input DIR --output DIR [--file-depth N] [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits] [--repeat N]
 """
     |> printfn "%s"
     0
@@ -85,7 +85,7 @@ let private writeInternalSeconds (elapsed: TimeSpan) =
         File.WriteAllText(path, elapsed.TotalSeconds.ToString("F9", invariant))
 
 let private cleanDirectory path =
-    if Directory.Exists path then
+    if Directory.Exists path && Environment.GetEnvironmentVariable("STACKPROCESSING_TIFF") <> "chunkprocessing" then
         Directory.Delete(path, true)
     Directory.CreateDirectory(path) |> ignore
 
@@ -103,12 +103,18 @@ let private generateTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     >=> writeTiffWithOptions<'T> options output ".tiff"
     |> sink
 
-let private copyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> input output options =
+let private copyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> input output options fileDepth =
     cleanDirectory output
-    sourcePlan ()
-    |> read<'T> input ".tiff"
-    >=> writeTiffWithOptions<'T> options output ".tiff"
-    |> sink
+    if fileDepth > 0u then
+        sourcePlan ()
+        |> readThick<'T> fileDepth input ".tiff"
+        >=> StackIO.writeChunkThickFilesWithOptions options output ".tiff"
+        |> sink
+    else
+        sourcePlan ()
+        |> read<'T> input ".tiff"
+        >=> writeTiffWithOptions<'T> options output ".tiff"
+        |> sink
 
 let private generate opts =
     let pixelType = require "pixel-type" opts |> parsePixelType
@@ -138,9 +144,9 @@ let private copy opts =
                 Path.Combine(output, sprintf "repeat_%03d" i)
         let stopwatch = Stopwatch.StartNew()
         match pixelType with
-        | UInt8 -> copyTyped<uint8> input iterationOutput options
-        | UInt16 -> copyTyped<uint16> input iterationOutput options
-        | Float32 -> copyTyped<float32> input iterationOutput options
+        | UInt8 -> copyTyped<uint8> input iterationOutput options (uint (optional "file-depth" "0" opts))
+        | UInt16 -> copyTyped<uint16> input iterationOutput options (uint (optional "file-depth" "0" opts))
+        | Float32 -> copyTyped<float32> input iterationOutput options (uint (optional "file-depth" "0" opts))
         stopwatch.Stop()
         lastElapsed <- stopwatch.Elapsed
         let seconds = stopwatch.Elapsed.TotalSeconds.ToString("F6", invariant)
@@ -159,6 +165,7 @@ let main args =
         | _ when args[0] = "probe" ->
             let opts = parseArgs args[1..]
             let reader,mode,path = require "reader" opts,require "mode" opts,require "input" opts
+            Environment.SetEnvironmentVariable("STACKPROCESSING_TIFF", if reader = "chunkprocessing" then reader else "bitmiracle")
             let repeat,group = int (optional "repeat" "3" opts),int (optional "group" "8" opts)
             match require "pixel-type" opts |> parsePixelType with
             | UInt8 -> Readers.run<byte> reader mode path repeat group

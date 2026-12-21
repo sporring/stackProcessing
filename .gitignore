@@ -2,6 +2,7 @@
 .DS_Store
 *.dylib
 /lib/libchunkprocessing_ffi.so
+/lib/libchunkprocessing_tiff.so
 *.fs~
 *.out
 **/bin

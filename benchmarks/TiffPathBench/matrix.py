@@ -7,7 +7,7 @@ import tempfile
 
 import tifffile
 
-from compare import ROOT, compare
+from compare import ROOT, READERS, compare
 
 
 def layouts(stack, temp):
@@ -46,8 +46,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-root", type=Path, default=ROOT / "tmp/benchmarks/input")
     parser.add_argument("--suite", choices=["all", "scale", "pipeline", "layouts"], default="all")
+    parser.add_argument("--binding", action="store_true")
     args = parser.parse_args()
+    readers = ("bitmiracle", "chunkprocessing") if args.binding else READERS
     with tempfile.TemporaryDirectory() as work:
         for case in cases(args.input_root, Path(work), args.suite):
-            for record in compare(*case):
-                print(json.dumps(record), flush=True)
+            source, dtype, mode, repeat = case
+            modes = (mode, "deflate-copy") if args.binding and mode == "copy" else (mode,)
+            for operation in modes:
+                for record in compare(source, dtype, operation, repeat, readers=readers):
+                    print(json.dumps(record), flush=True)
