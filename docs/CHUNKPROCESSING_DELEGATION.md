@@ -9,7 +9,7 @@ There is no production selector. F# retains stream composition, memory managemen
 scheduling, validation, explicit host algorithms and cases outside the bound
 kernel contracts. The numerical standard for the delegated operations is Rust.
 
-The only remaining `lowlevel` exports are TIFF and FFTW. The 33 computational
+The only remaining `lowlevel` exports are TIFF functions. The 33 computational
 exports and their raw P/Invoke declarations are gone. Use the existing DSL or
 chunk wrappers instead; code that called those imports directly must migrate.
 The [verification results](CHUNKPROCESSING_RESULTS.md) separate current tests
@@ -26,8 +26,7 @@ module. The direct chunk API remains `ChunkCore.ChunkFunctions`.
 now share native calls for direct chunks, reader casts and vector components.
 [Equalization and noise](CHUNKPROCESSING.md#ordered-replay-and-noise)
 also use Rust. The host tracks ordered ranks and logical sample offsets.
-Small dense 16-bit spans use the prepared prefix on the host until the
-binding can avoid rechecking the full domain per call.
+All explicit dense spans now use the prepared ChunkProcessing binding.
 
 Both [StackProcessing](../src/StackProcessing/StackProcessing.fsproj) and
 [StackProcessing.Core](../src/StackProcessing.Core/StackProcessing.Core.fsproj)
@@ -36,8 +35,7 @@ kernels does not replace the types or their ownership contract.
 
 [NativeKernels.fs](../src/Chunk/NativeKernels.fs) adapts the Rust binding for
 both direct and streaming calls. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
-handles stage-specific operations and dispatch diagnostics. FFTW remains
-the default alongside the [Rust FFT trial](FFT_INTEGRATION.md).
+handles stage-specific operations and dispatch diagnostics. [FFT plans](FFT_INTEGRATION.md) use ChunkProcessing.
 Removing Chunk.Core would be a separate architectural change.
 
 1. Retain the [chunk representation](../src/Chunk/Chunk.fs), pooled storage,
@@ -175,7 +173,7 @@ mode should be visible before consumption, never retried after a native error.
 | Geometry, `geometry.rs` | Region copy, nearest/linear resize, affine trilinear interpolation | Resolve DSL bounds, spacing, physical transform, global output origin, input coverage and metadata. No extra copy for a metadata-only view. |
 | Distance, `objects.rs` | Banded signed distance per emitted slab | Existing stride, partial EmitRange, halo retention and independent outputs. Current Rust owns a Float64 field plus line scratch and uses one destination view. Require explicit budget and scattered writes first. |
 | Labels and edits, `objects.rs` | Eventually local labeling, face equivalences, relabeling | Current Rust wants full-domain UInt32 labels plus parent table and only six neighbors. Not a replacement for bounded frontier processing, 26-connectivity, configurable colors or ordered object release. Keep cross-slab resolution, finalization and any spill policy in F#. |
-| Complex and FFT, `spectra.rs` | Interleaved Float32 component operations first, then XY transforms | Keep original real width, Hermitian layout, plans per worker, Z batching, tiles and IO. Rust inverse mutates input; do not borrow shared storage mutably or assemble a whole volume. Retain FFTW until verified. |
+| Complex and FFT, `spectra.rs` | Interleaved Float32 component operations first, then XY transforms | Keep original real width, Hermitian layout, plans per worker, Z batching, tiles and IO. Rust inverse mutates input; do not borrow shared storage mutably or assemble a whole volume. |
 | Registration, `registration.rs` | Point distances, transforms, matching, affine fit, slice shift, scoring supplied RANSAC draws | Coordinate conventions, random draws, manifests, selection, work limits. Unequal matching may need quadratic storage. |
 | Remaining algorithms | Reuse the above substeps where useful | No complete equivalent found for the keypoint pipelines, bias fitting/correction, noise, polygon/object painting, marching cubes or mesh measurements. Preserve existing algorithms. |
 

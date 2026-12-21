@@ -28,9 +28,7 @@ let private peakRss () =
 let run (args:string[]) =
     let w,h,d = int args[1],int args[2],int args[3]
     let mode = args[4]
-    let backend = args[5]
-    let rounds = int args[6]
-    let select value = Environment.SetEnvironmentVariable("STACKPROCESSING_FFT",value)
+    let rounds = int args[5]
     let k = w/2+1
     let rng = Random 1234
     let data = Array.init d (fun _ -> Array.init (w*h) (fun _ -> rng.NextSingle()-0.5f))
@@ -104,15 +102,14 @@ let run (args:string[]) =
         let stats = Chunk.stats()
         if stats.Live<>0L || stats.Created<>stats.Released then failwith (Chunk.formatStats stats)
         let count = (KernelBackend.snapshot()).Calls-calls
-        let expected = if backend="rust" then 2*d else 0
+        let expected = 2*d
         let zCalls =
-            if xy || backend="fftw" then 0
+            if xy then 0
             elif zarr then 2*((k+31)/32)*((h+31)/32)
             else 2
         if count<>int64 (expected+zCalls) then failwith $"Wrong dispatch {count}"
         timer.Elapsed.TotalMilliseconds,float allocated,stats.PeakLiveBytes,stats.Created,count
     try
-        select backend
         let timed label =
             if zarr then disk label >=> SlimPipeline.Stage.map "drop" (fun _ c -> Chunk.decRef c) id id |> sink
             else roundtrip() |> consume Chunk.decRef
@@ -127,14 +124,12 @@ let run (args:string[]) =
             if zarr then disk "verify" |> SlimPipeline.Plan.drainList "back" |> List.map extract |> List.toArray
             else roundtrip() |> capture
         let reconstruction = verify data restored
-        let actual =
-            if zarr then read "verify-z" |> List.map (fun s -> extract s.Chunk) |> List.toArray
-            else frequencies() |> capture
-        select "fftw"
-        let reference = frequencies() |> capture
-        let discrepancy = verify reference actual
+        if zarr then
+            let actual = read "verify-z" |> List.map (fun s -> extract s.Chunk) |> List.toArray
+            let reference = frequencies() |> capture
+            printfn "Zarr vs resident spectrum relative L2: %.3g" (verify reference actual)
         if (Chunk.stats()).Live<>0L then failwith "Verification leak"
-        printfn "%s %s %dx%dx%d cold=%.3f ms=%.3f alloc=%.0f peak=%d rss=%d rents=%d calls=%d freq=%.3g back=%.3g zarrZms=%.3f"
-            backend mode w h d cold elapsed allocated peak rss rents calls discrepancy reconstruction
+        printfn "rust %s %dx%dx%d cold=%.3f ms=%.3f alloc=%.0f peak=%d rss=%d rents=%d calls=%d back=%.3g zarrZms=%.3f"
+            mode w h d cold elapsed allocated peak rss rents calls reconstruction
             (if zarr then median (zTimes.ToArray()) else 0.)
     finally root.Delete(true)

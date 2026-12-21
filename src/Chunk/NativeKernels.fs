@@ -111,7 +111,6 @@ let noise op (seed:uint64) (first:uint64) (src:Chunk<'T>) : Chunk<'T> =
         else invalidArg "src" "Unsupported noise input.")
 
 type Replay<'T> =
-    | Dense
     | Keys of 'T[]
     | Bins of double[]
 
@@ -120,6 +119,21 @@ let prepareReplay (counts:uint64[]) =
     let rank = Array.zeroCreate<uint64> counts.Length
     invoke (fun () -> Native.PrepareEqualization(ReadOnlySpan<uint64>(counts),prefix.AsSpan(),rank.AsSpan()))
     prefix,rank
+
+let preparedDense (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) : Chunk<'T> =
+    compute src.Size (fun dst ->
+        let p = ReadOnlySpan<uint64>(prefix)
+        let r = rank.AsSpan()
+        let y = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<byte> then
+            Native.EqualizePreparedDenseInto(samples<byte> src.Bytes src.ByteLength,p,r,y)
+        elif typeof<'T> = typeof<sbyte> then
+            Native.EqualizePreparedDenseInto(samples<sbyte> src.Bytes src.ByteLength,p,r,MemoryMarshal.Cast<byte,sbyte>(y))
+        elif typeof<'T> = typeof<uint16> then
+            Native.EqualizePreparedDenseInto(samples<uint16> src.Bytes src.ByteLength,p,r,MemoryMarshal.Cast<byte,uint16>(y))
+        elif typeof<'T> = typeof<int16> then
+            Native.EqualizePreparedDenseInto(samples<int16> src.Bytes src.ByteLength,p,r,MemoryMarshal.Cast<byte,int16>(y))
+        else invalidArg "src" "Dense equalization requires 8/16-bit pixels.")
 
 let replay (op:Replay<'T>) (counts:uint64[]) (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) : Chunk<'T> =
     compute src.Size (fun dst ->
@@ -130,56 +144,48 @@ let replay (op:Replay<'T>) (counts:uint64[]) (prefix:uint64[]) (rank:uint64[]) (
             let x = samples<byte> src.Bytes src.ByteLength
             let y = dst.Bytes.AsSpan(0,dst.ByteLength)
             match op with
-            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<byte>(unbox<byte[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<sbyte> then
             let x = samples<sbyte> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,sbyte>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<sbyte>(unbox<sbyte[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<uint16> then
             let x = samples<uint16> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<uint16>(unbox<uint16[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<int16> then
             let x = samples<int16> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,int16>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> Native.EqualizeDenseInto(x,c,p,r,y)
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<int16>(unbox<int16[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<uint32> then
             let x = samples<uint32> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,uint32>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<uint32>(unbox<uint32[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<int32> then
             let x = samples<int32> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,int32>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<int32>(unbox<int32[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<float32> then
             let x = samples<float32> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,float32>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<float32>(unbox<float32[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         elif typeof<'T> = typeof<double> then
             let x = samples<double> src.Bytes src.ByteLength
             let y = MemoryMarshal.Cast<byte,double>(dst.Bytes.AsSpan(0,dst.ByteLength))
             match op with
-            | Dense -> invalidArg "op" "Dense equalization requires 8/16-bit pixels."
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<double>(unbox<double[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
         else invalidArg "src" "Unsupported equalization input.")
@@ -641,6 +647,41 @@ let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : C
 
 type VectorStencil = Gradient | Hessian
 type ScalarStencil = Laplacian | SobelMagnitude
+
+type EigenResult = Values | Vector of int | System3
+
+let eigen3 result (matrix:VectorChunk<float32>) =
+    let a = matrix.Components
+    if a.Length <> 6 || a |> Array.exists (fun c -> c.Size <> matrix.SpatialSize) then
+        invalidArg "matrix" "Expected six equal XX, XY, XZ, YY, YZ, ZZ components."
+    let dst = Array.zeroCreate<Chunk<float32>> (if result=System3 then 12 else 3)
+    let mutable rented = 0
+    try
+        while rented < dst.Length do
+            dst[rented] <- Chunk.create<float32> matrix.SpatialSize |> Chunk.withSameIndex a[0]
+            rented <- rented+1
+        invoke (fun () ->
+            let xx = samples<float32> a[0].Bytes a[0].ByteLength
+            let xy = samples<float32> a[1].Bytes a[1].ByteLength
+            let xz = samples<float32> a[2].Bytes a[2].ByteLength
+            let yy = samples<float32> a[3].Bytes a[3].ByteLength
+            let yz = samples<float32> a[4].Bytes a[4].ByteLength
+            let zz = samples<float32> a[5].Bytes a[5].ByteLength
+            match result with
+            | Values ->
+                Native.SymmetricEigenvalues3Into(xx,xy,xz,yy,yz,zz,
+                    Chunk.span dst[0],Chunk.span dst[1],Chunk.span dst[2])
+            | Vector index ->
+                Native.SymmetricEigenvector3Into(xx,xy,xz,yy,yz,zz,
+                    index,Chunk.span dst[0],Chunk.span dst[1],Chunk.span dst[2])
+            | System3 ->
+                Native.SymmetricEigensystem3Into(xx,xy,xz,yy,yz,zz,
+                    Chunk.span dst[0],Chunk.span dst[1],Chunk.span dst[2],Chunk.span dst[3],Chunk.span dst[4],Chunk.span dst[5],
+                    Chunk.span dst[6],Chunk.span dst[7],Chunk.span dst[8],Chunk.span dst[9],Chunk.span dst[10],Chunk.span dst[11]))
+        { SpatialSize=matrix.SpatialSize; Components=dst }
+    with _ ->
+        for i = 0 to rented-1 do Chunk.decRef dst[i]
+        reraise()
 
 let vectorStencilAt (op:VectorStencil) (region:PlaneRegion) (items:Chunk<float32>[]) : VectorChunk<float32> =
     let center = items[int (region.Z-region.First)]

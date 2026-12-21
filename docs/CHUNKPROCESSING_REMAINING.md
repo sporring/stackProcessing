@@ -9,7 +9,8 @@ well as open ones. Check the current .NET binding before requesting a new functi
 
 StackProcessing `chunkProcessingBackend` after `fa4ee514`, ChunkProcessing
 `main` at `1ac3f94`. The counts below predate the
-[FFT integration and measurements](FFT_INTEGRATION.md) with `14dcd12`.
+[FFT retirement and tensor/replay update](CHUNKPROCESSING_NUMERICS.md)
+with `a6a1ef9`.
 **StackProcessing owns data movement, lifetime
 and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 
@@ -32,11 +33,11 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 ## What is complete
 
 - Rust is required and defines the numerical standard for delegated operations.
-  There is no general backend switch. All 33 custom computational C++ exports
-  have been retired. **TIFF and FFTW stay in lowlevel.** The FFT-only trial
-  covers full and packed XY, windowed 3D and Zarr Z. Before changing defaults,
-  repeat on Linux and Windows, measure larger-than-memory Zarr jobs and
-  account for plan and scratch space separately from chunk payloads.
+  There is no backend switch. The 33 custom C++ kernel exports and
+  21 FFTW exports are retired. **Only TIFF remains in lowlevel.**
+  [FFT](FFT_INTEGRATION.md) uses Rust. Repeat on Linux and Windows,
+  profile larger-than-memory Zarr jobs and budget scratch and plan tables
+  separately from chunk payloads.
 - The five recent groups are integrated for the supported types: accumulating
   binned histograms, statistics and projections, conversions and intensity
   stretch, ordered histogram equalization, and noise. Exceptions are listed below.
@@ -66,26 +67,13 @@ label replay and affine output streaming. Measure temporary storage and
 replay throughput for multi-slab labels. Budget equivalences, variable-length point lists
 and dense pair-distance results separately from fixed scratch storage.
 
-| Priority | Work | Next action |
-|---|---|---|
-| 1. Binding request | Batched symmetric 3 x 3 eigensystems | Expose Rust computation over planar spans, without one call per voxel. |
-| 2. Binding improvement | Short dense 16-bit equalization | Validate once per replay, not once per chunk. |
+### Batched eigensystems and prepared dense replay
 
-These are recommendations, not commitments from ChunkProcessing. Direct
-statistics and 64-bit pixel support are separate API decisions below.
-ChunkProcessing lists short dense replay and exact 64-bit pixels in
-`notes/GITHUB_ISSUES.md` as deferred proposals, not shipped APIs.
-
-### Tensor eigensystems: request a batched interface
-
-The migrated Hessian responses do not replace the general
-[per-voxel eigensystem stages](../src/StackProcessing.Core/StackChunk.fs#L1218).
-Rust has `tensor::eigen3`, but no corresponding batched .NET call. Supply
-six independent symmetric component spans and caller-owned output spans.
-Support eigenvalues alone and a selected eigenvector without allocating
-a full eigenbasis. Specify component and eigenvalue order, precision and
-degeneracy policy first. Compare vectors up to sign and repeated-eigenvalue
-subspaces by projector. Keep plane allocation and scheduling in the host.
+[Integrated](CHUNKPROCESSING_NUMERICS.md). All three Float32 tensor
+stages now call Rust once per chunk. Explicit dense Int8/UInt8/Int16/UInt16
+replay uses a checked prefix for all span sizes. The exact-key map from
+`imageHistogramDense` remains distinct. No open binding request for these
+two groups. Direct statistics and exact 64-bit support are separate decisions.
 
 ### Binary morphology
 
@@ -93,20 +81,6 @@ subspaces by projector. Keep plane allocation and scheduling in the host.
 See the [comparison with the previous SIMD stages](CHUNKPROCESSING_RESULTS.md#binary-line-pipelines).
 Continue checking other architectures and larger volumes. Neither the line
 table nor the pixel loops need a second host implementation.
-
-### Short dense replay
-
-Only explicit dense Int16/UInt16 spans below 8,192 samples use the F#
-[shortDense16](../src/Chunk/ChunkReplay.fs) loop. Rust prepares the prefix,
-but its application call rechecks 65,536 bins each time. The map produced by
-`imageHistogramDense` uses exact-key replay and does not take this path.
-
-Request [prepared dense replay](CHUNKPROCESSING_REQUIREMENTS.md#ordered-equalization)
-with safe one-time validation and work proportional to active samples per call.
-Keep ordered ranks across chunks and reset them per enumeration. Test mixed
-lengths around 8,192, signed offsets, zero counts, ties, rank wrap and invalid
-state. Compare with the [small-span baseline](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise)
-before removing the host loop. Never concatenate chunks to amortize validation.
 
 ### Keypoint windows
 
@@ -217,7 +191,7 @@ binding or equivalent behavior.
 | Connected objects and holes | Dense Rust labeling cannot replace a streaming frontier. Investigate local labeling, face equivalences and relabeling on borrowed planes. | Cross-slab identity, frontier retirement, boundary protection and ordered emission |
 | Mesh and measurements | Avoid copying each plane pair. Preserve the six-tetrahedra split and winding; support bounded output or just area. Voxel counting must reject bytes other than 0 and 1. | Global Z, spacing, seam ownership and output order |
 | Registration and resampling | Rust matching, slice shift and affine sampling need suitable .NET bindings. Check ties, sign, origins and independent input planes. | Draws, iteration, transform conventions, bounds and scheduling |
-| Thresholds and Complex64 | Rust has Otsu/moments and complex component operations, not the required .NET routes. Check bin coordinates, ties and layout. | Histogram reduction, metadata and FFTW plans |
+| Thresholds and Complex64 | Rust has Otsu/moments and complex component operations, not the required .NET routes. Check bin coordinates, ties and layout. | Histogram reduction, metadata and FFT plan lifetime |
 
 Revisit [multi-plane convolution](CHUNKPROCESSING_REQUIREMENTS.md#optional-batch-experiment)
 only if measured call overhead warrants it. Compare batches of 1, 2, 4 and 8

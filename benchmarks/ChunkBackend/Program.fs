@@ -153,5 +153,7 @@ let private kernels (args: string[]) =
 [<EntryPoint>]
 let main args =
     match args with
-    | [|"fft";_;_;_;_;_;_|] -> Fft.run args; 0
+    | [|"batched"|] -> Batched.run(); 0
+    | [|"fft";_;_;_;_;_|] -> Fft.run args; 0
+    | _ when args.Length>0 && args[0]="fft" -> invalidArg "args" "Expected fft W H D (full-xy|xy|3d|zarr) rounds."
     | _ -> kernels args

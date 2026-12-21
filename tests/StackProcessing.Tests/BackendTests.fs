@@ -203,6 +203,104 @@ let suite =
                         (draw (first + uint64 i) 15).CopyTo(actual,i)) |> ignore
                     Expect.sequenceEqual actual expected "Reverse scheduling")
 
+        testCase "batched eigen: signed, tiny, repeated roots and nonfinite samples" <| fun _ ->
+            balanced (fun () ->
+                let columns =
+                    [| [|2.f;1.f;0.f;2.f;0.f;-4.f|]
+                       [|2.e-22f;1.e-22f;0.f;2.e-22f;0.f;-4.e-22f|]
+                       [|1.f;2.f;0.f;4.f;0.f;0.f|]
+                       [|1.f;0.f;0.f;nanf;0.f;0.f|]
+                       [|1.f;0.f;infinityf;2.f;0.f;0.f|] |] |> Array.transpose
+                let source : StackCore.VectorChunk<float32> =
+                    { SpatialSize = (5UL,1UL,1UL); Components = Array.map plane columns }
+                let saved = source.Components |> Array.map (fun c -> Array.copy c.Bytes)
+                let run stage n =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let rents = (Chunk.stats()).Created
+                    let results =
+                        AsyncSeq.init 5L (fun _ -> Chunk.incRefVector source) |> apply stage
+                        |> AsyncSeq.map (fun (v:StackCore.VectorChunk<float32>) ->
+                            try
+                                Expect.equal v.SpatialSize source.SpatialSize "Spatial size"
+                                v.Components |> Array.map (fun c -> (Chunk.span c).ToArray())
+                            finally Chunk.decRefVector v)
+                        |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                    checkCalls before 5L
+                    Expect.equal ((Chunk.stats()).Created-rents) (5L*n) "Only requested outputs"
+                    Expect.equal results.Length 5 "Partial batch"
+                    for row in results |> Array.concat do
+                        Expect.isTrue (Single.IsNaN row[3] && Single.IsNaN row[4]) "Local NaNs"
+                    results[0] |> Array.map (Array.take 3)
+                try
+                    let close expected actual =
+                        Expect.isTrue (Math.Abs(float actual-expected)<2.e-5) $"Expected {expected}, got {actual}"
+                    let all = run (StackChunk.symmetricMatrixEigensystemFloat32 3) 12L
+                    let values = run (StackChunk.symmetricMatrixEigenvaluesFloat32 1) 3L
+                    Expect.equal values all[..2] "Same eigenvalues"
+                    for i = 0 to 2 do
+                        let v = run (StackChunk.symmetricMatrixEigenvectorFloat32 2 (uint i)) 3L
+                        Expect.equal v all[3+i*3..5+i*3] "Selected eigenvector"
+                        for k,scale in [0,1.f;1,1.e-22f] do
+                            let e = values[i][k]/scale
+                            close ([|3.;1.;-4.|].[i]) e
+                            let x,y,z = v[0][k],v[1][k],v[2][k]
+                            close 1. (x*x+y*y+z*z)
+                            close 0. ((2.f-e)*x+y)
+                            close 0. (x+(2.f-e)*y)
+                            close 0. ((-4.f-e)*z)
+                    close 5. values[0].[2]
+                    let axis = [|1.f;2.f;0.f|]
+                    for i = 0 to 2 do
+                        for j = 0 to 2 do
+                            let projection = all[6+i][2]*all[6+j][2]+all[9+i][2]*all[9+j][2]
+                            close (float (if i=j then 1 else 0) - float (axis[i]*axis[j])/5.) projection
+                    Expect.throwsT<ArgumentException> (fun () -> symmetricMatrixEigenvector 3u |> ignore) "Check index"
+                    Array.iter2 (fun (c:Chunk<float32>) bytes -> Expect.equal c.Bytes bytes "Borrow inputs") source.Components saved
+                finally Chunk.decRefVector source)
+
+        testCase "replay: dense prefix snapshot, empty spans and restart after cancellation" <| fun _ ->
+            balanced (fun () ->
+                let counts = Array.zeroCreate<uint64> 256
+                counts[0] <- 2UL
+                counts[255] <- 2UL
+                let before = (KernelBackend.snapshot()).Calls
+                let stage : Stage<Chunk<byte>,Chunk<byte>> = histogramEqualization (ChunkCore.ChunkFunctions.UInt8Counts counts)
+                Array.Clear counts
+                let stream = asyncSeq {
+                    yield plane [|0uy|]
+                    yield plane Array.empty<byte>
+                    yield plane [|0uy;255uy;255uy;0uy|]
+                }
+                let replay = stream |> apply stage |> AsyncSeq.map (fun c ->
+                    try (Chunk.span c).ToArray()
+                    finally Chunk.decRef c)
+                use cts = new Threading.CancellationTokenSource()
+                let stop = replay |> AsyncSeq.iterAsync (fun _ -> async { cts.Cancel(); do! Async.Sleep 1 })
+                Expect.throwsT<OperationCanceledException> (fun () ->
+                    Async.RunSynchronously(stop,cancellationToken=cts.Token)) "Cancel after first rank"
+                for _ in 1..2 do
+                    let output = replay |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                    Expect.equal output [|[|32uy|];[||];[|96uy;159uy;223uy;32uy|]|] "Private rank per enumeration"
+                checkCalls before 8L)
+
+        testCase "replay: overlapping dense enumerations have independent ranks" <| fun _ ->
+            balanced (fun () ->
+                let counts = Array.zeroCreate<uint64> 65536
+                counts[0] <- 2UL
+                counts[65535] <- 2UL
+                let stage : Stage<Chunk<int16>,Chunk<int16>> = histogramEqualization (ChunkCore.ChunkFunctions.Int16Counts counts)
+                let replay =
+                    AsyncSeq.init 3L (fun _ -> plane [|Int16.MinValue;Int16.MaxValue|] |> Chunk.withIndex (1,2,3))
+                    |> apply stage
+                    |> AsyncSeq.map (fun c ->
+                        try
+                            Expect.equal c.Index (Some(1,2,3)) "Preserve index"
+                            (Chunk.span c).ToArray()
+                        finally Chunk.decRef c)
+                let pairs = AsyncSeq.zip replay replay |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                let expected = [| [|-24576s;8191s|]; [|-8192s;24575s|]; [|-24576s;8191s|] |]
+                Expect.equal pairs (expected |> Array.map (fun x -> x,x)) "Independent signed rank cycle")
+
         testCase "replay: dense 16-bit short spans share the Rust rank cursor and rounding" <| fun _ ->
             balanced (fun () ->
                 let check (convert:int -> 'T) dense =
@@ -218,10 +316,10 @@ let suite =
                             |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
                         output, (KernelBackend.snapshot()).Calls - before
                     let whole,calls = run [values]
-                    Expect.equal calls 2L "Prepare and native dense"
+                    Expect.equal calls 1L "Prepared at construction, one call per span"
                     let split,calls = run [values[..256];values[257..32768];values[32769..]]
-                    Expect.sequenceEqual split whole "Host tails and native body agree"
-                    Expect.equal calls 2L "Avoid full table validation on short tails"
+                    Expect.sequenceEqual split whole "Prepared tails and body agree"
+                    Expect.equal calls 3L "One prepared call per span including both short tails"
                 let counts = Array.init 65536 (fun i -> uint64 (i % 7))
                 check uint16 (ChunkCore.ChunkFunctions.UInt16Counts counts)
                 check (fun i -> int16 (i-32768)) (ChunkCore.ChunkFunctions.Int16Counts counts)
@@ -1487,6 +1585,10 @@ let suite =
                 let selections =
                     [ (fun () -> threshold<int16> -1.5 |> ignore)
                       (fun () -> histogramEqualization<uint16,_> (Map.ofList [0us,1UL]) |> ignore)
+                      (fun () -> histogramEqualization<byte,_> (ChunkCore.ChunkFunctions.UInt8Counts (Array.create 256 1UL)) |> ignore)
+                      (fun () -> symmetricMatrixEigensystem () |> ignore)
+                      (fun () -> fft.Build() |> ignore)
+                      (fun () -> (fft3DRealXY 2).Build() |> ignore)
                       (fun () -> addNormalNoise<float32> 0. 1. |> ignore)
                       (fun () -> addPoissonNoiseWithSeed<byte> 42UL 3. |> ignore)
                       (fun () -> addSaltAndPepperNoise<double> 0.5 None None |> ignore)

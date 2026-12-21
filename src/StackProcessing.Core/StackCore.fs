@@ -54,14 +54,6 @@ type NumberStats<'T when 'T: comparison> =
       Minimum: 'T
       Maximum: 'T }
 
-module NativeSp =
-    let ensureAvailable () = ChunkPrimitive.NativeSp.ensureAvailable ()
-    let fftwfComplexXYInplace(interleaved, width, height, inverse) =
-        ChunkPrimitive.NativeSp.fftwfComplexXYInplace(interleaved, width, height, inverse)
-    let fftwfComplexZInplace(interleaved, width, height, depth, inverse) =
-        ChunkPrimitive.NativeSp.fftwfComplexZInplace(interleaved, width, height, depth, inverse)
-    let checkStatus operation status = ChunkPrimitive.NativeSp.checkStatus operation status
-
 module Histogram =
     let ofMap counts =
         { Counts = counts

@@ -8,40 +8,24 @@ open Chunk
 
 module internal ChunkReplay =
 
-    // Avoid validating 65,536 bins per short plane. Use the checked prefix
-    // and exactly the same rank representation as EqualizeDenseInto.
-    let private shortDense16 (prefix:uint64[]) (rank:uint64[]) (src:Chunk<'T>) =
-        let dst = Chunk.create<'T> src.Size
-        try
-            let x = MemoryMarshal.Cast<byte,uint16>(src.Bytes.AsSpan(0,src.ByteLength))
-            let y = MemoryMarshal.Cast<byte,uint16>(dst.Bytes.AsSpan(0,dst.ByteLength))
-            let sign = if typeof<'T> = typeof<int16> then 32768 else 0
-            let low = float -sign
-            let scale = 65535. / float prefix[65536]
-            for i = 0 to x.Length - 1 do
-                let bin = int x[i] ^^^ sign
-                let first = prefix[bin]
-                let count = prefix[bin+1] - first
-                let mass =
-                    if count = 0UL then float first
-                    else
-                        let r = rank[bin]
-                        rank[bin] <- if r+1UL = count then 0UL else r+1UL
-                        float (first+r) + 0.5
-                y[i] <- uint16 (int (Math.Round(Math.FusedMultiplyAdd(mass, scale, low))))
-            dst
-        with _ ->
-            Chunk.decRef dst
-            reraise()
+    // Only the checked immutable prefix is shared between enumerations.
+    let prepareDense<'T when 'T:equality> counts =
+        let prefix,initial = NativeKernels.prepareReplay counts
+        let mutable first = initial
+        fun () ->
+            // Preparation already zeroed one cursor. Transfer it exactly once.
+            let rank =
+                match Threading.Interlocked.Exchange(&first,null) with
+                | null -> Array.zeroCreate<uint64> (prefix.Length-1)
+                | cursor -> cursor
+            fun (chunk:Chunk<'T>) ->
+                NativeKernels.preparedDense prefix rank chunk |> Chunk.withSameIndex chunk
 
     let replayMapper (model: NativeKernels.Replay<'T>) counts =
         let prefix, rank = NativeKernels.prepareReplay counts
         fun (chunk: Chunk<'T>) ->
-            match model with
-            | _ when chunk.ByteLength = 0 -> Chunk.create<'T> chunk.Size
-            | NativeKernels.Dense when counts.Length = 65536 && chunk.ByteLength < 8192 * 2 ->
-                shortDense16 prefix rank chunk
-            | _ -> NativeKernels.replay model counts prefix rank chunk
+            (if chunk.ByteLength = 0 then Chunk.create<'T> chunk.Size
+             else NativeKernels.replay model counts prefix rank chunk)
             |> Chunk.withSameIndex chunk
 
     // Sparse and left-edge helpers below retain the unbound Int64/UInt64 paths.

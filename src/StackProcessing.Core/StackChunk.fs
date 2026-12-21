@@ -1061,339 +1061,19 @@ let private gaussianSmoothVectorComponentsFloat32 (sigma: float) (radius: int) (
     | None -> identityStage "chunkGaussianSmoothVectorComponentsFloat32.identity"
     | Some kernel -> convolveVectorComponentsFloat32NativeParallelCollect kernel kernel kernel workers
 
-let private sortValuesDescending3 a b c =
-    let mutable x = a
-    let mutable y = b
-    let mutable z = c
-    if x < y then
-        let t = x
-        x <- y
-        y <- t
-    if y < z then
-        let t = y
-        y <- z
-        z <- t
-    if x < y then
-        let t = x
-        x <- y
-        y <- t
-    struct (x, y, z)
+let private eigenStage name workers result =
+    KernelBackend.require name true
+    let components = if result = NativeKernels.System3 then 12 else 3
+    releaseUnaryVectorToVectorChunkParallel name workers (NativeKernels.eigen3 result)
+        (fun n -> uint64 (6 + workers * components) * chunkMemoryNeed<float32> n)
 
-let inline private normalize3 x y z =
-    let n = sqrt (x * x + y * y + z * z)
-    if n <= 1e-18 then
-        struct (1.0, 0.0, 0.0)
-    else
-        let inv = 1.0 / n
-        let mutable x = x * inv
-        let mutable y = y * inv
-        let mutable z = z * inv
-        let ax = abs x
-        let ay = abs y
-        let az = abs z
-        let sign =
-            if ax >= ay && ax >= az then x
-            elif ay >= az then y
-            else z
-        if sign < 0.0 then
-            x <- -x
-            y <- -y
-            z <- -z
-        struct (x, y, z)
+let symmetricMatrixEigenvaluesFloat32 workers =
+    eigenStage "chunkSymmetricMatrixEigenvaluesFloat32" workers NativeKernels.Values
 
-let inline private cross3 ax ay az bx by bz =
-    struct (ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
-
-let inline private trySymmetricEigenvector3 xx xy xz yy yz zz lambda tolerance =
-    let r00 = xx - lambda
-    let r01 = xy
-    let r02 = xz
-    let r10 = xy
-    let r11 = yy - lambda
-    let r12 = yz
-    let r20 = xz
-    let r21 = yz
-    let r22 = zz - lambda
-    let struct (c01x, c01y, c01z) = cross3 r00 r01 r02 r10 r11 r12
-    let struct (c02x, c02y, c02z) = cross3 r00 r01 r02 r20 r21 r22
-    let struct (c12x, c12y, c12z) = cross3 r10 r11 r12 r20 r21 r22
-    let n01 = c01x * c01x + c01y * c01y + c01z * c01z
-    let n02 = c02x * c02x + c02y * c02y + c02z * c02z
-    let n12 = c12x * c12x + c12y * c12y + c12z * c12z
-    let struct (cx, cy, cz, n) =
-        if n01 >= n02 && n01 >= n12 then struct (c01x, c01y, c01z, n01)
-        elif n02 >= n12 then struct (c02x, c02y, c02z, n02)
-        else struct (c12x, c12y, c12z, n12)
-    if n <= tolerance * tolerance then
-        struct (false, 1.0, 0.0, 0.0)
-    else
-        let struct (x, y, z) = normalize3 cx cy cz
-        struct (true, x, y, z)
-
-let inline private orthonormalComplement3 ax ay az =
-    let aax = abs ax
-    let aay = abs ay
-    let aaz = abs az
-    let struct (rx, ry, rz) =
-        if aax <= aay && aax <= aaz then struct (1.0, 0.0, 0.0)
-        elif aay <= aaz then struct (0.0, 1.0, 0.0)
-        else struct (0.0, 0.0, 1.0)
-    let struct (u0, u1, u2) = cross3 ax ay az rx ry rz
-    let struct (u0, u1, u2) = normalize3 u0 u1 u2
-    let struct (v0, v1, v2) = cross3 ax ay az u0 u1 u2
-    let struct (v0, v1, v2) = normalize3 v0 v1 v2
-    struct (u0, u1, u2, v0, v1, v2)
-
-let inline private symmetricEigenvalues3Raw xx xy xz yy yz zz =
-    let p1 = xy * xy + xz * xz + yz * yz
-    if p1 = 0.0 then
-        sortValuesDescending3 xx yy zz
-    else
-        let q = (xx + yy + zz) / 3.0
-        let axx = xx - q
-        let ayy = yy - q
-        let azz = zz - q
-        let p2 = axx * axx + ayy * ayy + azz * azz + 2.0 * p1
-        let p = sqrt (p2 / 6.0)
-        let bxx = axx / p
-        let bxy = xy / p
-        let bxz = xz / p
-        let byy = ayy / p
-        let byz = yz / p
-        let bzz = azz / p
-        let detB =
-            bxx * (byy * bzz - byz * byz)
-            - bxy * (bxy * bzz - byz * bxz)
-            + bxz * (bxy * byz - byy * bxz)
-        let r = detB / 2.0
-        let phi =
-            if r <= -1.0 then Math.PI / 3.0
-            elif r >= 1.0 then 0.0
-            else Math.Acos(r) / 3.0
-        let e0 = q + 2.0 * p * Math.Cos(phi)
-        let e2 = q + 2.0 * p * Math.Cos(phi + 2.0 * Math.PI / 3.0)
-        let e1 = 3.0 * q - e0 - e2
-        sortValuesDescending3 e0 e1 e2
-
-let inline private symmetricEigenvectors3Raw xx xy xz yy yz zz e0 e1 e2 scale =
-    let gap = 1e-10 * scale
-    let vectorTol = 1e-12 * scale
-    let mutable x0 = 1.0
-    let mutable y0 = 0.0
-    let mutable z0 = 0.0
-    let mutable x1 = 0.0
-    let mutable y1 = 1.0
-    let mutable z1 = 0.0
-    let mutable x2 = 0.0
-    let mutable y2 = 0.0
-    let mutable z2 = 1.0
-    if abs (e0 - e1) <= gap && abs (e1 - e2) <= gap then
-        ()
-    elif abs (e0 - e1) <= gap then
-        let struct (ok, tx, ty, tz) = trySymmetricEigenvector3 xx xy xz yy yz zz e2 vectorTol
-        if ok then
-            x2 <- tx; y2 <- ty; z2 <- tz
-            let struct (u0, u1, u2, w0, w1, w2) = orthonormalComplement3 x2 y2 z2
-            x0 <- u0; y0 <- u1; z0 <- u2
-            x1 <- w0; y1 <- w1; z1 <- w2
-    elif abs (e1 - e2) <= gap then
-        let struct (ok, tx, ty, tz) = trySymmetricEigenvector3 xx xy xz yy yz zz e0 vectorTol
-        if ok then
-            x0 <- tx; y0 <- ty; z0 <- tz
-            let struct (u0, u1, u2, w0, w1, w2) = orthonormalComplement3 x0 y0 z0
-            x1 <- u0; y1 <- u1; z1 <- u2
-            x2 <- w0; y2 <- w1; z2 <- w2
-    else
-        let struct (ok0, tx0, ty0, tz0) = trySymmetricEigenvector3 xx xy xz yy yz zz e0 vectorTol
-        if ok0 then
-            x0 <- tx0; y0 <- ty0; z0 <- tz0
-        let struct (ok1, tx1, ty1, tz1) = trySymmetricEigenvector3 xx xy xz yy yz zz e1 vectorTol
-        if ok1 then
-            x1 <- tx1; y1 <- ty1; z1 <- tz1
-        let struct (ok2, tx2, ty2, tz2) = trySymmetricEigenvector3 xx xy xz yy yz zz e2 vectorTol
-        if ok2 then
-            x2 <- tx2; y2 <- ty2; z2 <- tz2
-    struct (x0, y0, z0, x1, y1, z1, x2, y2, z2)
-
-let private symmetricMatrixEigensystemFloat32Stage workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
-    let mapper (tensor: VectorChunk<float32>) =
-        if Chunk.vectorComponentCount tensor <> 6u then
-            invalidArg "matrix" $"chunkSymmetricMatrixEigensystemFloat32 expected a 6-component symmetric matrix, got {Chunk.vectorComponentCount tensor}."
-
-        let output = Array.init 12 (fun _ -> Chunk.create<float32> tensor.SpatialSize)
-        try
-            let outputVector: VectorChunk<float32> =
-                { SpatialSize = tensor.SpatialSize
-                  Components = output }
-            let xxPixels = Chunk.span<float32> tensor.Components[0]
-            let xyPixels = Chunk.span<float32> tensor.Components[1]
-            let xzPixels = Chunk.span<float32> tensor.Components[2]
-            let yyPixels = Chunk.span<float32> tensor.Components[3]
-            let yzPixels = Chunk.span<float32> tensor.Components[4]
-            let zzPixels = Chunk.span<float32> tensor.Components[5]
-            let out0 = Chunk.span<float32> output[0]
-            let out1 = Chunk.span<float32> output[1]
-            let out2 = Chunk.span<float32> output[2]
-            let out3 = Chunk.span<float32> output[3]
-            let out4 = Chunk.span<float32> output[4]
-            let out5 = Chunk.span<float32> output[5]
-            let out6 = Chunk.span<float32> output[6]
-            let out7 = Chunk.span<float32> output[7]
-            let out8 = Chunk.span<float32> output[8]
-            let out9 = Chunk.span<float32> output[9]
-            let out10 = Chunk.span<float32> output[10]
-            let out11 = Chunk.span<float32> output[11]
-            let spatialCount = xxPixels.Length
-            let mutable i = 0
-            while i < spatialCount do
-                let xx = float xxPixels[i]
-                let xy = float xyPixels[i]
-                let xz = float xzPixels[i]
-                let yy = float yyPixels[i]
-                let yz = float yzPixels[i]
-                let zz = float zzPixels[i]
-                let scale =
-                    max 1.0
-                        (max (abs xx)
-                            (max (abs xy)
-                                (max (abs xz)
-                                    (max (abs yy)
-                                        (max (abs yz) (abs zz))))))
-                let struct (e0, e1, e2) = symmetricEigenvalues3Raw xx xy xz yy yz zz
-                let struct (x0, y0, z0, x1, y1, z1, x2, y2, z2) =
-                    symmetricEigenvectors3Raw xx xy xz yy yz zz e0 e1 e2 scale
-                out0[i] <- float32 e0
-                out1[i] <- float32 e1
-                out2[i] <- float32 e2
-                out3[i] <- float32 x0
-                out4[i] <- float32 y0
-                out5[i] <- float32 z0
-                out6[i] <- float32 x1
-                out7[i] <- float32 y1
-                out8[i] <- float32 z1
-                out9[i] <- float32 x2
-                out10[i] <- float32 y2
-                out11[i] <- float32 z2
-                i <- i + 1
-            outputVector
-        with
-        | _ ->
-            output |> Array.iter Chunk.decRef
-            reraise()
-
-    releaseUnaryVectorToVectorChunkParallel
-        "chunkSymmetricMatrixEigensystemFloat32"
-        workers
-        mapper
-        (fun n -> uint64 (6 + workers * 12) * chunkMemoryNeed<float32> n)
-
-let symmetricMatrixEigenvaluesFloat32 workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
-    let mapper (matrix: VectorChunk<float32>) =
-        if Chunk.vectorComponentCount matrix <> 6u then
-            invalidArg "matrix" $"chunkSymmetricMatrixEigenvaluesFloat32 expected a 6-component symmetric matrix, got {Chunk.vectorComponentCount matrix}."
-
-        let output = Array.init 3 (fun _ -> Chunk.create<float32> matrix.SpatialSize)
-        try
-            let outputVector: VectorChunk<float32> =
-                { SpatialSize = matrix.SpatialSize
-                  Components = output }
-            let xxPixels = Chunk.span<float32> matrix.Components[0]
-            let xyPixels = Chunk.span<float32> matrix.Components[1]
-            let xzPixels = Chunk.span<float32> matrix.Components[2]
-            let yyPixels = Chunk.span<float32> matrix.Components[3]
-            let yzPixels = Chunk.span<float32> matrix.Components[4]
-            let zzPixels = Chunk.span<float32> matrix.Components[5]
-            let out0 = Chunk.span<float32> output[0]
-            let out1 = Chunk.span<float32> output[1]
-            let out2 = Chunk.span<float32> output[2]
-            let spatialCount = xxPixels.Length
-            let mutable i = 0
-            while i < spatialCount do
-                let struct (e0, e1, e2) =
-                    symmetricEigenvalues3Raw
-                        (float xxPixels[i])
-                        (float xyPixels[i])
-                        (float xzPixels[i])
-                        (float yyPixels[i])
-                        (float yzPixels[i])
-                        (float zzPixels[i])
-                out0[i] <- float32 e0
-                out1[i] <- float32 e1
-                out2[i] <- float32 e2
-                i <- i + 1
-            outputVector
-        with
-        | _ ->
-            output |> Array.iter Chunk.decRef
-            reraise()
-
-    releaseUnaryVectorToVectorChunkParallel
-        "chunkSymmetricMatrixEigenvaluesFloat32"
-        workers
-        mapper
-        (fun n -> uint64 (6 + workers * 3) * chunkMemoryNeed<float32> n)
-
-let symmetricMatrixEigenvectorFloat32 workers eigenIndex : Stage<VectorChunk<float32>, VectorChunk<float32>> =
+let symmetricMatrixEigenvectorFloat32 workers eigenIndex =
     if eigenIndex > 2u then
         invalidArg "eigenIndex" $"chunkSymmetricMatrixEigenvectorFloat32 expects eigenIndex 0, 1, or 2, got {eigenIndex}."
-
-    let mapper (tensor: VectorChunk<float32>) =
-        if Chunk.vectorComponentCount tensor <> 6u then
-            invalidArg "matrix" $"chunkSymmetricMatrixEigenvectorFloat32 expected a 6-component symmetric matrix, got {Chunk.vectorComponentCount tensor}."
-
-        let output = Array.init 3 (fun _ -> Chunk.create<float32> tensor.SpatialSize)
-        try
-            let outputVector: VectorChunk<float32> =
-                { SpatialSize = tensor.SpatialSize
-                  Components = output }
-            let xxPixels = Chunk.span<float32> tensor.Components[0]
-            let xyPixels = Chunk.span<float32> tensor.Components[1]
-            let xzPixels = Chunk.span<float32> tensor.Components[2]
-            let yyPixels = Chunk.span<float32> tensor.Components[3]
-            let yzPixels = Chunk.span<float32> tensor.Components[4]
-            let zzPixels = Chunk.span<float32> tensor.Components[5]
-            let outX = Chunk.span<float32> output[0]
-            let outY = Chunk.span<float32> output[1]
-            let outZ = Chunk.span<float32> output[2]
-            let spatialCount = xxPixels.Length
-            let mutable i = 0
-            while i < spatialCount do
-                let xx = float xxPixels[i]
-                let xy = float xyPixels[i]
-                let xz = float xzPixels[i]
-                let yy = float yyPixels[i]
-                let yz = float yzPixels[i]
-                let zz = float zzPixels[i]
-                let scale =
-                    max 1.0
-                        (max (abs xx)
-                            (max (abs xy)
-                                (max (abs xz)
-                                    (max (abs yy)
-                                        (max (abs yz) (abs zz))))))
-                let struct (e0, e1, e2) = symmetricEigenvalues3Raw xx xy xz yy yz zz
-                let struct (x0, y0, z0, x1, y1, z1, x2, y2, z2) =
-                    symmetricEigenvectors3Raw xx xy xz yy yz zz e0 e1 e2 scale
-                let struct (x, y, z) =
-                    match eigenIndex with
-                    | 0u -> struct (x0, y0, z0)
-                    | 1u -> struct (x1, y1, z1)
-                    | _ -> struct (x2, y2, z2)
-                outX[i] <- float32 x
-                outY[i] <- float32 y
-                outZ[i] <- float32 z
-                i <- i + 1
-            outputVector
-        with
-        | _ ->
-            output |> Array.iter Chunk.decRef
-            reraise()
-
-    releaseUnaryVectorToVectorChunkParallel
-        $"chunkSymmetricMatrixEigenvectorFloat32.{eigenIndex}"
-        workers
-        mapper
-        (fun n -> uint64 (6 + workers * 3) * chunkMemoryNeed<float32> n)
+    eigenStage $"chunkSymmetricMatrixEigenvectorFloat32.{eigenIndex}" workers (NativeKernels.Vector(int eigenIndex))
 
 let private vectorDerivative name op components workers =
     KernelBackend.require name true
@@ -1434,7 +1114,7 @@ let structureTensorNativeParallelCollect workers sigma radius rho rhoRadius : St
     --> gaussianSmoothVectorComponentsFloat32 rho rhoRadius workers
 
 let symmetricMatrixEigensystemFloat32 workers : Stage<VectorChunk<float32>, VectorChunk<float32>> =
-    symmetricMatrixEigensystemFloat32Stage workers
+    eigenStage "chunkSymmetricMatrixEigensystemFloat32" workers NativeKernels.System3
 
 let hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers : Stage<Chunk<float32>, VectorChunk<float32>> =
     let smooth = StackConvolve.gaussianFilterNativeParallelCollectXYZ<float32> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ workers
@@ -2532,8 +2212,9 @@ let private replayStage name bins keyBytes (start: unit -> Chunk<'T> -> Chunk<'T
 
 let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> dense =
     let counts = ChunkKernel.denseCounts<'T> dense
-    replayStage $"chunkHistogramEqualizationDense.{typeof<'T>.Name}" counts.Length 0UL
-        (fun () -> ChunkKernel.histogramEqualizationDenseMapper<'T> dense)
+    let name = $"chunkHistogramEqualizationDense.{typeof<'T>.Name}"
+    KernelBackend.require name true
+    orderedMap name (16UL * uint64 counts.Length + 8UL) (ChunkCore.ChunkReplay.prepareDense<'T> counts)
 
 let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (histogram: LeftEdgeHistogram) =
     replayStage $"chunkHistogramEqualizationLeftEdges.{typeof<'T>.Name}" histogram.Counts.Length 8UL

@@ -3323,14 +3323,6 @@ let private runChunkFftNativeFloat32Zarr opts =
     writeInternalSeconds stopwatch.Elapsed
     0
 
-type Fft3DKernelVariant =
-    | Fft3DSimpleItk
-    | Fft3DLowlevel
-    | Fft3DLowlevelXYPlan
-    | Fft3DLowlevelXYZPlan
-    | Fft3DLowlevelFull
-    | Fft3DLowlevelRealToComplexFull
-
 type ChunkFft3DStageVariant =
     | ChunkFft3DComplexXY
     | ChunkFft3DRealXY
@@ -3341,26 +3333,6 @@ type ChunkFft3DSpectralZarrVariant =
     | ChunkFft3DSpectralZarrWritePrecomputed
     | ChunkFft3DSpectralZarrRead
     | ChunkFft3DSpectralZarrRoundTrip
-
-let private parseFft3DKernelVariant value =
-    match value with
-    | "simpleitk" | "SimpleITK" | "sitk" -> [ Fft3DSimpleItk ]
-    | "lowlevel" | "native" | "fftw" | "xy-z" -> [ Fft3DLowlevel ]
-    | "lowlevel-xy-plan-z" | "xy-plan-z" | "xyplan-z" -> [ Fft3DLowlevelXYPlan ]
-    | "lowlevel-xy-z-plan" | "xy-z-plan" | "xyz-plan" -> [ Fft3DLowlevelXYZPlan ]
-    | "lowlevel-3d" | "native-3d" | "fftw-3d" -> [ Fft3DLowlevelFull ]
-    | "lowlevel-r2c-3d" | "native-r2c-3d" | "fftw-r2c-3d" | "r2c-3d" -> [ Fft3DLowlevelRealToComplexFull ]
-    | "all" | "All" | "ALL" -> [ Fft3DSimpleItk; Fft3DLowlevel; Fft3DLowlevelXYPlan; Fft3DLowlevelXYZPlan; Fft3DLowlevelFull; Fft3DLowlevelRealToComplexFull ]
-    | _ -> failwith $"unsupported FFT3D kernel variant '{value}'"
-
-let private fft3DKernelVariantName variant =
-    match variant with
-    | Fft3DSimpleItk -> "simpleitk"
-    | Fft3DLowlevel -> "lowlevel-xy-z"
-    | Fft3DLowlevelXYPlan -> "lowlevel-xy-plan-z"
-    | Fft3DLowlevelXYZPlan -> "lowlevel-xy-z-plan"
-    | Fft3DLowlevelFull -> "lowlevel-3d"
-    | Fft3DLowlevelRealToComplexFull -> "lowlevel-r2c-3d"
 
 let private parseChunkFft3DStageVariant value =
     match value with
@@ -3398,29 +3370,6 @@ let private fft3DInputArray (shape: Shape) =
     let height = int shape.Height
     let depth = int shape.Depth
     Array3D.init width height depth fft3DInputValue
-
-let private fillInterleavedComplex64FromReal (source: float32[,,]) (target: float32[]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let mutable offset = 0
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                target[offset] <- source[x, y, z]
-                target[offset + 1] <- 0.0f
-                offset <- offset + 2
-
-let private checksumComplex64Interleaved (values: float32[]) =
-    let stride = max 2 ((values.Length / 4096) &&& ~~~1)
-    let mutable checksum = 2166136261u
-    let mutable i = 0
-    while i < values.Length do
-        checksum <- (checksum * 16777619u) ^^^ uint32 (BitConverter.SingleToInt32Bits values[i])
-        checksum <- (checksum * 16777619u) ^^^ uint32 (BitConverter.SingleToInt32Bits values[i + 1])
-        i <- i + stride
-    checksum <- (checksum * 16777619u) ^^^ uint32 values.Length
-    checksum
 
 let private checksumComplex64InterleavedChunks (chunks: StackCore.Chunk<float32>[]) =
     let totalValues = chunks |> Array.sumBy (fun chunk -> (StackCore.Chunk.span<float32> chunk).Length)
@@ -3503,155 +3452,6 @@ let private runSimpleItkFft3DKernel iterations (input: Image<float32>) =
         if not (isNull (box last)) then
             last.decRefCount()
 
-let private runLowlevelFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYInplace(planePointer, width, height, 0)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy"
-            Chunk.NativeSp.fftwfComplexZInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        handle.Free()
-
-let private runLowlevelXYPlanFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    let mutable xyPlan = nativeint 0
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        fillInterleavedComplex64FromReal source values
-        xyPlan <- Chunk.NativeSp.fftwfComplexXYPlanCreate(basePointer, width, height, 0)
-        if xyPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.xy.plan create failed in native helper."
-
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYPlanExecute(xyPlan, planePointer)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy.plan.execute"
-            Chunk.NativeSp.fftwfComplexZInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        if xyPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexXYPlanDestroy(xyPlan)
-        handle.Free()
-
-let private runLowlevelXYZPlanFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    let mutable xyPlan = nativeint 0
-    let mutable zPlan = nativeint 0
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        fillInterleavedComplex64FromReal source values
-        xyPlan <- Chunk.NativeSp.fftwfComplexXYPlanCreate(basePointer, width, height, 0)
-        if xyPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.xy.plan create failed in native helper."
-        zPlan <- Chunk.NativeSp.fftwfComplexZPlanCreate(basePointer, width, height, depth, 0)
-        if zPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.z.plan create failed in native helper."
-
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYPlanExecute(xyPlan, planePointer)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy.plan.execute"
-            Chunk.NativeSp.fftwfComplexZPlanExecute(zPlan, basePointer)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z.plan.execute"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        if zPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexZPlanDestroy(zPlan)
-        if xyPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexXYPlanDestroy(xyPlan)
-        handle.Free()
-
-let private runLowlevelFullFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let complexCount = width * height * depth
-    let values = Array.zeroCreate<float32> (complexCount * 2)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            Chunk.NativeSp.fftwfComplex3DInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.full"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        handle.Free()
-
-let private fillRealVolumeFromReal (source: float32[,,]) (target: float32[]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let mutable offset = 0
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                target[offset] <- source[x, y, z]
-                offset <- offset + 1
-
-let private runLowlevelRealToComplexFullFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let realCount = width * height * depth
-    let complexWidth = width / 2 + 1
-    let complexCount = complexWidth * height * depth
-    let real = Array.zeroCreate<float32> realCount
-    let values = Array.zeroCreate<float32> (complexCount * 2)
-    let realHandle = GCHandle.Alloc(real, GCHandleType.Pinned)
-    let complexHandle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let realPointer = realHandle.AddrOfPinnedObject()
-        let complexPointer = complexHandle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillRealVolumeFromReal source real
-            Chunk.NativeSp.fftwfReal3DToComplex(realPointer, complexPointer, width, height, depth)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.r2c.full"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        complexHandle.Free()
-        realHandle.Free()
-
 let private runFft3DKernel opts =
     let shape = require "shape" opts |> parseShape
     let iterations = optional "iterations" "1" opts |> Int32.Parse
@@ -3660,41 +3460,23 @@ let private runFft3DKernel opts =
     if shape.Width > uint Int32.MaxValue || shape.Height > uint Int32.MaxValue || shape.Depth > uint Int32.MaxValue then
         invalidArg "shape" $"FFT3D kernel benchmark dimensions must fit Int32, got {shape.Width}x{shape.Height}x{shape.Depth}."
 
-    let variants = optional "variant" "all" opts |> parseFft3DKernelVariant
-    let source = fft3DInputArray shape
-    let inputImage =
-        if variants |> List.contains Fft3DSimpleItk then
-            Some (Image<float32>.ofArray3D(source, "fft3d.input", 0))
-        else
-            None
+    match optional "variant" "all" opts with
+    | "simpleitk" | "SimpleITK" | "sitk" | "all" | "All" | "ALL" -> ()
+    | value -> invalidArg "variant" $"Unsupported FFT3D variant '{value}'. Use run-chunk-fft3d-stage for ChunkProcessing."
 
+    let inputImage = Image<float32>.ofArray3D(fft3DInputArray shape, "fft3d.input", 0)
     try
-        let mutable total = TimeSpan.Zero
-        for variant in variants do
-            let elapsed, checksum =
-                match variant with
-                | Fft3DSimpleItk -> runSimpleItkFft3DKernel iterations inputImage.Value
-                | Fft3DLowlevel -> runLowlevelFft3DKernel iterations source
-                | Fft3DLowlevelXYPlan -> runLowlevelXYPlanFft3DKernel iterations source
-                | Fft3DLowlevelXYZPlan -> runLowlevelXYZPlanFft3DKernel iterations source
-                | Fft3DLowlevelFull -> runLowlevelFullFft3DKernel iterations source
-                | Fft3DLowlevelRealToComplexFull -> runLowlevelRealToComplexFullFft3DKernel iterations source
-            total <- total + elapsed
-            printfn
-                "variant=%s shape=%ux%ux%u iterations=%d totalSeconds=%s perIterationSeconds=%s checksum=%u"
-                (fft3DKernelVariantName variant)
-                shape.Width
-                shape.Height
-                shape.Depth
-                iterations
-                (elapsed.TotalSeconds.ToString("F9", invariant))
-                ((elapsed.TotalSeconds / float iterations).ToString("F9", invariant))
-                checksum
-
-        writeInternalSeconds total
+        let elapsed, checksum = runSimpleItkFft3DKernel iterations inputImage
+        printfn
+            "variant=simpleitk shape=%ux%ux%u iterations=%d totalSeconds=%s perIterationSeconds=%s checksum=%u"
+            shape.Width shape.Height shape.Depth iterations
+            (elapsed.TotalSeconds.ToString("F9", invariant))
+            ((elapsed.TotalSeconds / float iterations).ToString("F9", invariant))
+            checksum
+        writeInternalSeconds elapsed
         0
     finally
-        inputImage |> Option.iter (fun image -> image.decRefCount())
+        inputImage.decRefCount()
 
 let private fft3DInputChunks (shape: Shape) =
     if shape.Width > uint Int32.MaxValue || shape.Height > uint Int32.MaxValue || shape.Depth > uint Int32.MaxValue then

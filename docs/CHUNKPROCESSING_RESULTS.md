@@ -1,7 +1,8 @@
 # ChunkProcessing experiments
 
-See the [FFT comparison](FFT_INTEGRATION.md#measurements) for the later
-FFTW, hybrid and Rust runs, including Zarr.
+See [current tensor and replay results](CHUNKPROCESSING_NUMERICS.md)
+and the [historical FFT comparison](FFT_INTEGRATION.md#measurements).
+FFTW and short-span host replay are no longer available.
 
 ## Geometry and phase follow-up
 

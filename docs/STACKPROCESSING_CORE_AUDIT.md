@@ -86,8 +86,8 @@ and scale extrema. Four additional signatures cover boundary options
 for axis convolution, gradient, Hessian and Laplacian. Six more add
 UInt32 and Float64 geometry. This
 is static linkage, not execution frequency or a percentage of work migrated.
-No explicit SIMD types appeared in those assemblies. The 21 P/Invoke
-declarations in Chunk.Core target lowlevel (TIFF and FFTW).
+No explicit SIMD types appeared in those assemblies. The 21 FFTW P/Invoke
+declarations present at audit time were subsequently removed from Chunk.Core.
 
 - **Integrated:** `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
   each use all eight scalar overloads. The [geometry gate](../src/StackProcessing.Core/KernelBackend.fs#L54)
@@ -347,11 +347,9 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
 - [Tensor and PCA](../src/StackProcessing.Core/StackChunk.fs):
   gradient, axis passes, three-component Float32 magnitude, covariance and
   basis projection and the [six products](CHUNKPROCESSING.md#structure-tensor)
-  are delegated. The per-voxel eigensystem remains managed. The DSL `pcaFloat32` aliases covariance, not the generic
-  `PCAFloat32` reducer. Keep small matrix-level solves separate. Rust
-  `tensor.rs` has `TensorPlan`, `Pca` and `eigen3`; request batched spans,
-  not a call per voxel. Compare eigenvectors up to sign and degenerate
-  subspaces by projector.
+  are delegated. The [batched eigensystem stages](CHUNKPROCESSING_NUMERICS.md)
+  now call Rust once per active chunk. The DSL `pcaFloat32` aliases covariance,
+  not the generic `PCAFloat32` reducer. Keep small matrix-level solves separate.
 - [Vector geometry](../src/StackProcessing.Core/StackChunk.fs):
   `components.rs` dot/cross/angle use three Float32 planes and a **constant**
   reference. Pairwise dot and cross take two fields here, and some routes
@@ -379,7 +377,7 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
 | [StackSerialSections](../src/StackProcessing.Core/StackSerialSections.fs) | **Rust only:** `registration::slice_shift` is a Float32 SSD candidate after fixing state. Test step rounding, sign, ties and overlap. Applying the manifest uses inverse nearest sampling with an origin and background; not automatically Euler or linear resize. The duplicate private polynomial solver was unused and is gone. Active fitting remains in StackBias. |
 | [StackRegistration](../src/StackProcessing.Core/StackRegistration.fs#L145) and [StackRansac](../src/StackProcessing.Core/StackRansac.fs#L61) | **Rust only:** `registration.rs` has distances, matching, registration and RANSAC. Verify equal-size Hungarian vs unequal greedy matching, fit direction, ties and degeneracy before binding. Budget pairwise workspace. Keep seed/draw order, generic fit callbacks, iteration policy and manifests here. |
 | [StackAffineResampler](../src/StackProcessing.Core/StackAffineResampler.fs#L58) | **Rust only:** `geometry::affine_into` is Float32 with explicit output coordinates. A specialized trilinear plane binding could use independent source planes. Preserve the existing generic interpolation callback, physical-to-index mapping and full-footprint background policy. |
-| [StackFFT](../src/StackProcessing.Core/StackFFT.fs#L57) | [FFT trial](FFT_INTEGRATION.md): the host schedules reusable XY and Z plans for Rust or keeps FFTW (default). Complex assembly, component and conjugation kernels are separate from transforms. |
+| [StackFFT](../src/StackProcessing.Core/StackFFT.fs#L57) | [FFT](FFT_INTEGRATION.md): the host schedules reusable ChunkProcessing XY and Z plans. Complex assembly, component and conjugation kernels are separate from transforms. |
 
 ### Host infrastructure to retain
 

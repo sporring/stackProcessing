@@ -7,10 +7,9 @@ three comparison-only APIs.** This is a breaking change for direct callers of th
 not for the StackProcessing DSL. See the [migration table](#api-review).
 The split and cleanup reduced [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs)
 from 2,346 lines at `c4b6ad3b` to 1,163 after the clamp integration based on `36d54f54`. Most of the
-implementation moved to internal modules. The 621 lines of
-[FFTW transforms and plan caches](../src/Chunk/ChunkFunctions.fs#L89)
-remain unchanged. The [Rust FFT trial](FFT_INTEGRATION.md) dispatches
-at the stage level, leaving this direct FFTW API available.
+implementation moved to internal modules. The [direct FFT calls](../src/Chunk/ChunkFunctions.fs#L88) now share
+[ChunkProcessing plans](../src/Chunk/ChunkFft.fs) with the streaming stages.
+The counts below predate this change.
 
 ## Current callers
 
@@ -69,7 +68,7 @@ historical comparisons use a separate pre-migration build, e.g.
 ## Responsibility map
 
 - **ChunkFunctions** preserves the public module, nested types and F#
-  inline folds. It still owns FFTW, callback maps, statistics records,
+  inline folds. It still exposes FFT calls, callback maps, statistics records,
   histogram representation and conversions between those types and spans.
 - **ChunkLayoutOps** owns shape checks, copy, pad, crop, squeeze,
   concatenate and permute. Inputs are borrowed. Raw results are independent
@@ -105,11 +104,8 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
   Nonempty aliasing and overflow fail without mutating the destination.
 - **Replay is not a second general-purpose backend.** The [dense reducer](../src/StackProcessing.Core/StackChunk.fs)
   returns a map, so its replay uses exact keys. Tagged left edges use
-  bins, including zero counts. Only explicit dense 16-bit spans below
-  8,192 samples use [shortDense16](../src/Chunk/ChunkReplay.fs#L13),
-  with Rust-prepared prefixes and shared ranks. Keep it until the
-  [prepared dense request](CHUNKPROCESSING_REQUIREMENTS.md#ordered-equalization)
-  matches mixed-size results and small-span timings. Do not join chunks.
+  bins, including zero counts. [Prepared replay](CHUNKPROCESSING_NUMERICS.md)
+  now handles all explicit dense 8/16-bit models. Do not join chunks.
 - **64-bit integers are not Float64.** Preserve direct Int64/UInt64 to
   Float32 conversion, saturation, sparse and binned replay, and the
   unseeded samplers until their contracts are replaced or explicitly

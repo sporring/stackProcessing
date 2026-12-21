@@ -351,28 +351,26 @@ let fftShiftZComplex64InterleavedViaTempChunks : Stage<Chunk<float32>, Chunk<flo
 let fftShift3DComplex64Interleaved : Stage<Chunk<float32>, Chunk<float32>> =
     fftShiftXYComplex64Interleaved --> fftShiftZComplex64InterleavedViaTempChunks
 
-let private xyStage name packed (run: StackFftPlans.XY -> 'T -> 'U) : Stage<'T,'U> =
+let private xyStage name packed (run: ChunkCore.ChunkFft.XY -> 'T -> 'U) : Stage<'T,'U> =
     let apply _ (input:AsyncSeq<'T>) = asyncSeq {
-        use plan = if StackFftPlans.backend() = StackFftPlans.Rust then new StackFftPlans.XY(packed) else Unchecked.defaultof<_>
+        use plan = new ChunkCore.ChunkFft.XY(packed)
         for item in input do yield run plan item
     }
     Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
         (StageMemoryModel.fromSinglePeak Map (fun n -> n * 12UL)) id
+    |> KernelBackend.checkedStage
 
-let private fullForward (plan:StackFftPlans.XY) input =
+let private fullForward (plan:ChunkCore.ChunkFft.XY) input =
     try
-        if isNull (box plan) then ChunkKernel.fftXYFloat32ToComplex64InterleavedChunk input
-        else plan.Forward input
+        plan.Forward input
     finally Chunk.decRef input
 
-let private fullInverse (plan:StackFftPlans.XY) (input:Chunk<float32>) =
+let private fullInverse (plan:ChunkCore.ChunkFft.XY) (input:Chunk<float32>) =
     let mutable data = input
     try
-        if isNull (box plan) then ChunkKernel.invFftXYComplex64InterleavedToFloat32Chunk input
-        else
-            data <- StackFftPlans.exclusive input
-            let w,_,_ = data.Size
-            plan.Inverse(Checked.int (w/2UL),data)
+        data <- StackFftPlans.exclusive input
+        let w,_,_ = data.Size
+        plan.Inverse(Checked.int (w/2UL),data)
     finally Chunk.decRef data
 
 let fftXYFloat32ToComplex64Interleaved =
@@ -384,21 +382,17 @@ let invFftXYComplex64InterleavedToFloat32 =
 let fftRealXYFloat32ToHermitianPackedComplex64Interleaved : Stage<Chunk<float32>, SpectralChunk> =
     xyStage "chunkFftRealXYFloat32ToHermitianPackedComplex64Interleaved" true (fun plan input ->
         try
-            if isNull (box plan) then ChunkKernel.fftRealXYFloat32ToHermitianPackedComplex64InterleavedChunk input
-            else StackFftPlans.packedPlane input.Size 1 (plan.Forward input)
+            ChunkCore.ChunkFft.packedPlane input.Size 1 (plan.Forward input)
         finally Chunk.decRef input)
 
 let invFftXYHermitianPackedComplex64InterleavedToFloat32 : Stage<SpectralChunk, Chunk<float32>> =
     xyStage "chunkInvFftXYHermitianPackedComplex64InterleavedToFloat32" true (fun plan input ->
         let mutable data = input.Chunk
         try
-            StackFftPlans.validatePacked 1UL input
+            ChunkCore.ChunkFft.validatePacked 1UL input
             data <- StackFftPlans.exclusive data
-            if isNull (box plan) then
-                ChunkKernel.invFftXYHermitianPackedComplex64InterleavedToFloat32Chunk {input with Chunk=data}
-            else
-                let w,_,_ = input.LogicalSize
-                plan.Inverse(int w,data)
+            let w,_,_ = input.LogicalSize
+            plan.Inverse(int w,data)
         finally Chunk.decRef data)
 
 let private parallelXY workers (stage:Stage<Chunk<float32>,Chunk<float32>>) run =
@@ -408,49 +402,27 @@ let private parallelXY workers (stage:Stage<Chunk<float32>,Chunk<float32>>) run 
         let name = $"{stage.Name}.parallelCollect.workers{workers}"
         let memory n = n * 12UL * uint64 workers
         let apply debug input = asyncSeq {
-            let rust = StackFftPlans.backend() = StackFftPlans.Rust
-            let plans = Collections.Concurrent.ConcurrentBag<StackFftPlans.XY>()
+            let plans = Collections.Concurrent.ConcurrentBag<ChunkCore.ChunkFft.XY>()
             let mapper _ (window:Window<Chunk<float32>>) =
                 let plan =
-                    if not rust then Unchecked.defaultof<_>
-                    else
-                        match plans.TryTake() with
-                        | true,p -> p
-                        | _ -> new StackFftPlans.XY(false)
+                    match plans.TryTake() with
+                    | true,p -> p
+                    | _ -> new ChunkCore.ChunkFft.XY(false)
                 try [run plan (List.exactlyOne window.Items)]
-                finally if rust then plans.Add plan
+                finally plans.Add plan
             let worker = parallelCollectWithResourceWindow name 1 workers 1 0 (fun _ c -> c) mapper memory id
             try yield! (worker.Build()).Apply debug input
             finally for p in plans do (p :> IDisposable).Dispose()
         }
         Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
             (StageMemoryModel.fromSinglePeak Map memory) id
+        |> KernelBackend.checkedStage
 
 let fftXYFloat32ToComplex64InterleavedParallelCollect workers =
     parallelXY workers fftXYFloat32ToComplex64Interleaved fullForward
 
 let invFftXYComplex64InterleavedToFloat32ParallelCollect workers =
     parallelXY workers invFftXYComplex64InterleavedToFloat32 fullInverse
-
-let private fftwBatches (length:int) create execute releaseInput releaseOutput (input:AsyncSeq<'T>) = asyncSeq {
-    use plans = create()
-    let batch = ResizeArray<'T>(length)
-    let release () =
-        for item in batch do releaseInput item
-        batch.Clear()
-    let flush () =
-        let outputs = execute plans batch
-        release()
-        StackFftPlans.transfer releaseOutput outputs
-    try
-        for item in input do
-            batch.Add item
-            if batch.Count = length then yield! flush()
-        if batch.Count > 0 then yield! flush()
-    finally release()
-}
-
-let private releaseSpectrum (s:SpectralChunk) = Chunk.decRef s.Chunk
 
 let fftXYThenZFloat32ToComplex64InterleavedPlanned (windowLength: int) : Stage<Chunk<float32>, Chunk<float32>> =
     if windowLength < 1 then
@@ -463,16 +435,11 @@ let fftXYThenZFloat32ToComplex64InterleavedPlanned (windowLength: int) : Stage<C
             (Custom name)
             (fun nPixels -> nPixels * uint64 windowLength * uint64 (sizeof<float32> + 2 * sizeof<float32> + 2 * sizeof<float32>))
 
-    let apply _debug (input: AsyncSeq<Chunk<float32>>) = asyncSeq {
-        match StackFftPlans.backend() with
-        | StackFftPlans.Fftw ->
-            yield! fftwBatches windowLength (fun () -> new ChunkKernel.FftXYAndZPlanCache())
-                (fun p batch -> p.ForwardFloat32SlicesToComplex64Interleaved batch)
-                Chunk.decRef Chunk.decRef input
-        | backend -> yield! StackFftPlans.forward backend false windowLength (fun _ _ c -> c) input
-    }
+    let apply _debug (input: AsyncSeq<Chunk<float32>>) =
+        StackFftPlans.forward false windowLength (fun _ _ c -> c) input
 
     Stage.fromAsyncSeq name apply transition memoryModel id
+    |> KernelBackend.checkedStage
 
 let fft3DFloat32ToComplex64Interleaved (windowLength: int) : Stage<Chunk<float32>, Chunk<float32>> =
     fftXYThenZFloat32ToComplex64InterleavedPlanned windowLength
@@ -488,16 +455,11 @@ let fft3DRealXYFloat32ToComplex64Interleaved (windowLength: int) : Stage<Chunk<f
             (Custom name)
             (fun nPixels -> nPixels * uint64 windowLength * uint64 (sizeof<float32> + 2 * sizeof<float32> + 2 * sizeof<float32>))
 
-    let apply _debug (input: AsyncSeq<Chunk<float32>>) = asyncSeq {
-        match StackFftPlans.backend() with
-        | StackFftPlans.Fftw ->
-            yield! fftwBatches windowLength (fun () -> new ChunkKernel.FftRealXYAndZPlanCache())
-                (fun p batch -> p.ForwardFloat32SlicesToComplex64Interleaved batch)
-                Chunk.decRef releaseSpectrum input
-        | backend -> yield! StackFftPlans.forward backend true windowLength StackFftPlans.packedPlane input
-    }
+    let apply _debug (input: AsyncSeq<Chunk<float32>>) =
+        StackFftPlans.forward true windowLength ChunkCore.ChunkFft.packedPlane input
 
     Stage.fromAsyncSeq name apply transition memoryModel id
+    |> KernelBackend.checkedStage
 
 let invFft3DRealXYComplex64InterleavedToFloat32 (windowLength: int) : Stage<SpectralChunk, Chunk<float32>> =
     if windowLength < 1 then
@@ -510,13 +472,8 @@ let invFft3DRealXYComplex64InterleavedToFloat32 (windowLength: int) : Stage<Spec
             (Custom name)
             (fun nPixels -> nPixels * uint64 windowLength * uint64 (2 * sizeof<float32> + sizeof<float32>))
 
-    let apply _debug (input: AsyncSeq<SpectralChunk>) = asyncSeq {
-        match StackFftPlans.backend() with
-        | StackFftPlans.Fftw ->
-            yield! fftwBatches windowLength (fun () -> new ChunkKernel.InvFftRealXYAndZPlanCache())
-                (fun p batch -> p.InverseHermitianPackedToFloat32Slices batch)
-                releaseSpectrum Chunk.decRef input
-        | backend -> yield! StackFftPlans.inverse backend windowLength input
-    }
+    let apply _debug (input: AsyncSeq<SpectralChunk>) =
+        StackFftPlans.inverse windowLength input
 
     Stage.fromAsyncSeq name apply transition memoryModel id
+    |> KernelBackend.checkedStage

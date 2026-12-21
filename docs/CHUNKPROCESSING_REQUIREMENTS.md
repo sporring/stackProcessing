@@ -5,12 +5,14 @@ Start with the [migration backlog](CHUNKPROCESSING_REMAINING.md) to distinguish 
 Host update: the required Rust binding replaces all custom computational
 C++ exports. No further upstream work is needed to remove those exports.
 See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating
-older requests below as outstanding. FFTW and TIFF are retained.
+older requests below as outstanding. Only TIFF remains in lowlevel.
+[Batched symmetric eigensystems and prepared replay](CHUNKPROCESSING_NUMERICS.md)
+are integrated as of ChunkProcessing `a6a1ef9`.
 
 Handover baseline: ChunkProcessing `68f9e20` with its working-tree
 handover, StackProcessing `92a533c0`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
-for the host side. TIFF I/O and FFTW remain available; see section 9 for the FFT trial.
+for the host side. See section 9 for the historical FFT request.
 Mirror new calls in a versioned
 C ABI with checked element counts and status codes. Ship and test matching
 wrapper/native builds; verify exports at build time, not by runtime operation
@@ -232,8 +234,8 @@ specified. Reversed stretch input is invalid; inverted output is supported.
 **Delivered and integrated**: ordered equalization and noise (`Replay.g.cs`).
 All five priorities are now connected. See the [host contract](CHUNKPROCESSING.md#ordered-replay-and-noise)
 and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
-The signatures below describe the delivered overloads for T. Only the
-prepared dense optimization is a new request.
+The signatures below describe the delivered overloads for T, including
+the [prepared dense optimization](CHUNKPROCESSING_NUMERICS.md).
 
 ### Ordered equalization
 
@@ -255,8 +257,7 @@ support all eight types. StackProcessing owns the first sweep, ordered
 replay and per-enumeration state. For historical comparisons use host
 `b9f7a42b`: the current direct mapper factories also call Rust.
 
-**Follow-up: avoid repeated full-domain validation for small dense spans.**
-Keep the existing fully checked API. Consider a separate overload for
+**Integrated: prepared dense replay (issue #3).** The following overload is used for
 models built by PrepareEqualization:
 
 ```csharp
@@ -591,7 +592,7 @@ anisotropic spacing and exact integer agreement with the native exports.
 
 ## 9. Packed real FFTs
 
-**First delivery integrated.** See the [host trial](FFT_INTEGRATION.md)
+**Integrated, FFTW retired.** See the [host comparison](FFT_INTEGRATION.md)
 with ChunkProcessing `14dcd12`. The original request below is a design
 reference. StackProcessing uses split XY and Z without assembling a
 contiguous volume. The dense XYZ bindings are not required for this path.
@@ -646,7 +647,7 @@ concatenation, boundary padding or implicit FFT per chunk.
 | Resident StackProcessing with independent pooled slices | Same XY plan per incoming slice, release the real input after its last use, then Z across the unpublished packed planes. No contiguous spectral batch. | Inverse Z on exclusive planes, then inverse XY into pooled real planes. Shared input needs a budgeted writable destination or fallback. |
 | StackProcessing larger than RAM | Stream packed XY planes to temporary Zarr. Read a bounded XY tile spanning **all D** planes, transform Z in place, write the tile, reuse the buffer. | Inverse Z over full-depth tiles, store results, then stream complete planes through inverse XY. |
 
-For the existing [windowed stages](../src/StackProcessing.Core/StackFFT.fs#L504),
+For the existing [windowed stages](../src/StackProcessing.Core/StackFFT.fs),
 use the actual batch depth B instead of D, including a short final batch.
 Those are independent transforms; never split a global transform at storage
 chunk boundaries. A Zarr tile is [D,validY,validX] **complex** values, not

@@ -1,19 +1,15 @@
-# FFT backend trial
+# FFT integration
 
-Baseline StackProcessing 2786511c, ChunkProcessing 14dcd12, Release.
-Rebuild with `dotnet msbuild scripts/ChunkProcessing.proj`. Use the same
-DSL in separate processes with `STACKPROCESSING_FFT` set to:
+ChunkProcessing is the sole FFT implementation. Rebuild the managed and
+native bindings with `dotnet msbuild scripts/ChunkProcessing.proj` and rebuild
+the TIFF-only helper to remove old binaries. The FFT backend variable,
+hybrid path and FFTW exports were retired after the comparison below.
 
-| Value | XY | Window Z and Zarr Z |
-|---|---|---|
-| `fftw` (unset) | existing FFTW | existing FFTW |
-| `rust-z` | existing per-plane FFTW | ChunkProcessing |
-| `rust` | ChunkProcessing | ChunkProcessing |
-
-Select per enumeration or Zarr operation. Reject unknown values. No
-fallback after errors. Keep lowlevel for FFTW and TIFF. The legacy direct
-Chunk.Core functions and plan caches remain FFTW references. No changes
-to shifts, storage formats or unrelated numerical operations.
+[ChunkFft](../src/Chunk/ChunkFft.fs) owns reusable plans and pooled scratch.
+The direct ChunkFunctions calls borrow inputs. [StackFFT](../src/StackProcessing.Core/StackFFT.fs)
+and [StackFftPlans](../src/StackProcessing.Core/StackFftPlans.fs) control
+transfer, scheduling, window sizes and release. No contiguous staging
+volume in the streaming path. Shifts and storage formats are unchanged.
 
 ## Contract
 
@@ -46,16 +42,20 @@ to shifts, storage formats or unrelated numerical operations.
 
 ## Measurements
 
+Historical comparison at StackProcessing `2d6d11a5`, before FFTW retirement.
 macOS arm64, .NET SDK 10.0.203, Release, one FFT worker. ChunkProcessing
 working tree based on `14dcd12` (RealFFT 3.5.1 and RustFFT 6.4.1).
 Run the [benchmark](../benchmarks/ChunkBackend/Fft.fs) from the repository root:
 
 ```sh
 dotnet build benchmarks/ChunkBackend/ChunkBackend.fsproj -c Release --artifacts-path tmp/fft
-DOTNET_TieredCompilation=0 dotnet tmp/fft/bin/ChunkBackend/release/ChunkBackend.dll fft 256 256 256 3d rust 5
+DOTNET_TieredCompilation=0 dotnet tmp/fft/bin/ChunkBackend/release/ChunkBackend.dll fft 256 256 256 3d 5
 ```
 
-Arguments: W H D, mode, backend, odd repeat count. Use a fresh process for
+Current arguments: W H D, mode, odd repeat count. The historical benchmark
+took an extra backend argument before the count. The current benchmark checks
+reconstruction and compares Zarr spectra to resident results; independent
+small DFT comparisons live in the tests. Use a fresh process for
 each row. `full-xy` runs `fft` and `invFft` independently on D planes;
 `xy` uses their packed real counterparts. `3d` runs one packed real
 window spanning D. `zarr` writes packed XY to local uncompressed Zarr
@@ -129,7 +129,7 @@ equal creation/release counts.
   storage and scheduling before attributing differences to arithmetic.
   These small disk jobs do not prove larger-than-memory performance.
 
-## Verification and rollout
+## Historical verification
 
 [FFT suite](../tests/StackProcessing.Tests/FftTests.fs): 25 cases including
 all three routes, shared imaginary input, constant, zero and Nyquist
@@ -149,9 +149,10 @@ input. Across the table the worst relative L2 errors were 3.47e-7 for
 spectra and 4.56e-7 for reconstruction. Bitwise spectral equality is not
 required.
 
-**Recommendation:** use `rust` for resident trials; keep FFTW as default
-pending Linux/Windows validation and a disk workload beyond RAM. Do not
-adopt the hybrid as a default. Test deep windows separately: the binding
+## Follow-up
+
+Repeat on Linux and Windows and measure a disk workload beyond RAM.
+Test deep windows separately: the binding
 checks slab overlaps pairwise. The existing stage estimates do not model
 native plan tables, scratch capacity, descriptor arrays, extra copies of
 shared spectra or Zarr buffers separately. Measure these before tightening

@@ -2,15 +2,15 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs the ChunkProcessing FFT delivery
-(`14dcd12` or compatible, including `ChunkProcessing.FftPlan`).
+The current build needs ChunkProcessing `a6a1ef9` or compatible.
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
 
-## FFT plans
+## FFT and tensor plans
 
-The [FFT trial](FFT_INTEGRATION.md) provides opt-in Rust XY, windowed 3D
-and Zarr Z transforms. FFTW stays the default. This is an FFT-only selector,
-not a switch for the other kernels. There is no fallback after dispatch.
+[FFT](FFT_INTEGRATION.md) uses ChunkProcessing throughout: XY, windowed 3D,
+Zarr Z and direct calls. There is no FFT selector. [Symmetric 3x3 stages](CHUNKPROCESSING_NUMERICS.md)
+borrow six planes and request just the eigenvalues, one vector or the complete
+eigensystem. The host still controls workers, rentals, and lifetimes.
 
 ## Rolling keypoints
 
@@ -133,20 +133,16 @@ No halo, concatenation, nested workers, extra image or per-sample interop.
 * Equalization: preserve the first sweep and model selection below.
   `Native.PrepareEqualization(counts, prefix, rank)` checks the total and
   initializes B+1 prefixes and B ranks. Use independent ranks on each
-  enumeration, even after cancellation. Apply `EqualizeDenseInto` (8/16-bit
-  integers only), `EqualizeKeysInto` or `EqualizeBinsInto` in stream order.
-  Budget 24B+8 bytes plus typed keys or double edges, excluding input
+  enumeration, even after cancellation. Explicit dense 8/16-bit models use
+  `EqualizePreparedDenseInto` for every span, including empty spans. Prepare
+  once at stage construction. Budget 16B+8 bytes for B bins, plus 8B for
+  each additional concurrent replay. Keys and bins use `EqualizeKeysInto` or
+  `EqualizeBinsInto` with 24B+8 bytes plus keys or edges, excluding input
   maps. Never merge independently rented chunks to amortize validation.
   Float64 FMA and final nearest-even saturation supersede dense Float32
   intermediate rounding. Missing keys interpolate without consuming ranks.
   Test exact fixtures, signed offsets, zero counts, wrapping and nonfinite
   samples. Keep Int64/UInt64 sparse and binned host paths.
-  Exception for explicit dense 16-bit models: the checked Rust call
-  validates 65,536 entries per span, even at 257 pixels. For spans below
-  8,192 samples, index the Rust-prepared prefix directly on the host;
-  derive each count from adjacent prefixes. Require bit-exact equality
-  across mixed-size spans, including rank wrap and final rounding. This
-  is a size rule, not a selectable backend or a retry on failure.
 * Noise: `addNormalNoiseWithSeed seed mean stddev`,
   `addPoissonNoiseWithSeed seed lambda` and
   `addSaltAndPepperNoiseWithSeed seed probability pepper salt` accept a
@@ -176,7 +172,7 @@ remain exact-key models and must match the pixel type.
 
 ## Current migration contract (supersedes earlier experiments)
 
-The native `lowlevel` ABI is now **FFTW and TIFF only**. ChunkProcessing
+The native `lowlevel` ABI is now **TIFF only**. ChunkProcessing
 is required for fixed and axis convolution (including vector components,
 Gaussian planning and finite differences), fused stencils, native median,
 planar geometry and banded signed distance. Direct chunk calls and stages
@@ -436,7 +432,9 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | [clamp](#float32-clamp) | Float32, including reversed and non-finite bounds | One per nonempty input |
 | cast, vectorCast, scalar intensityStretch | Eight scalar types above | One per nonempty component or scalar chunk; zero for same-type copy |
 | computeStats, sumProjection, imageHistogramLeftEdges/FixedBins | Eight scalar types | One per chunk plus ordered statistics merges |
-| histogramEqualization | Eight types for keys and left edges, 8/16-bit integers for dense | One preparation per enumeration and one call per chunk except [short dense spans](#ordered-replay-and-noise) |
+| histogramEqualization | Eight types for keys and left edges, 8/16-bit integers for dense | Dense: one preparation per model and one call per chunk. Keys/bins: one preparation per enumeration and one call per nonempty chunk |
+| symmetricMatrixEigenvalues, symmetricMatrixEigenvector, symmetricMatrixEigensystem | Six Float32 components | One per tensor chunk |
+| FFT | Full and packed XY, windowed XYZ, Zarr | One per XY plane and one per Z window or tile per direction |
 | addNormalNoise, addPoissonNoise, addSaltAndPepperNoise and WithSeed variants | Eight scalar types | One per active nonempty chunk; no-op copies on host |
 | Three-component covariance | Float32 inputs | Ordered accumulation plus finalization |
 | maskAnd, maskOr, maskXor, maskNot | Nonempty byte chunks | One per output |

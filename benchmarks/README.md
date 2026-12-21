@@ -196,10 +196,10 @@ local stencil operations. It compares:
 
 ```text
 C++/ITK:          read TIFF slices -> full-volume FFT3D -> inverse FFT3D -> write TIFF slices
-StackProcessing: read TIFF slices -> real-to-complex FFTW XY -> compact spectral Zarr
-                 -> FFTW Z -> compact spectral Zarr
-                 -> inverse FFTW Z -> compact spectral Zarr
-                 -> complex-to-real inverse FFTW XY -> write TIFF slices
+StackProcessing: read TIFF slices -> real-to-complex ChunkProcessing XY -> compact spectral Zarr
+                 -> ChunkProcessing Z -> compact spectral Zarr
+                 -> inverse ChunkProcessing Z -> compact spectral Zarr
+                 -> complex-to-real inverse ChunkProcessing XY -> write TIFF slices
 ```
 
 Build both binaries once:
