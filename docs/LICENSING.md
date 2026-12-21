@@ -42,10 +42,12 @@ See [MPL-2.0 sections 1.7, 1.10 and 3.1-3.4](https://www.mozilla.org/en-US/MPL/2
 
 ## Native Libraries and GPL Combinations
 
-The current native helper links LibTIFF, not FFTW. Carry the matching
+Production TIFF I/O uses BitMiracle.LibTiff.NET. The optional `lowlevel`
+benchmark helper links native LibTIFF and is not shipped with the library.
+Carry the matching
 [ChunkProcessing FFT notices](../THIRD_PARTY_NOTICES.md) with its shared
 library. Check older binaries and external ITK benchmarks separately:
-they can still link FFTW. Rebuild stale copies of lowlevel before release.
+they can still link FFTW. Exclude stale copies of `lowlevel` from releases.
 StackProcessing.Core still references the Zarr.NET fork whose reviewed
 revision carries GPLv3. Review the actual distribution and linking arrangement.
 [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html),

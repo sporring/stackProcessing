@@ -174,7 +174,8 @@ remain exact-key models and must match the pixel type.
 
 ## Current migration contract (supersedes earlier experiments)
 
-The native `lowlevel` ABI is now **TIFF only**. ChunkProcessing
+StackProcessing uses BitMiracle.LibTiff.NET for TIFF I/O and no longer
+ships the optional `lowlevel` benchmark helper. ChunkProcessing
 is required for fixed and axis convolution (including vector components,
 Gaussian planning and finite differences), fused stencils, native median,
 planar geometry and banded signed distance. Direct chunk calls and stages
@@ -483,7 +484,6 @@ With Rust, Cargo, .NET 10 and the sibling checkouts in place (see
 
 ```bash
 dotnet msbuild scripts/ChunkProcessing.proj
-bash lowlevel/build.sh
 dotnet build tests/StackProcessing.Tests -c Release
 dotnet tests/StackProcessing.Tests/bin/Release/net10.0/StackProcessing.Tests.dll --sequenced
 dotnet fsi --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/AxisProbe.fsx
@@ -498,11 +498,10 @@ sibling sources under `tmp/chunkprocessing/` and stages the matched pair
 in `lib/`. Alternatively supply absolute MSBuild properties
 `ChunkProcessingAssembly` and `ChunkProcessingNative` for prebuilt files.
 Use binaries for the host OS and architecture. Both are required by the
-core builds and copied to application outputs. A stale local CMake cache
-after a system library upgrade may require a fresh configure of lowlevel.
+core builds and copied to application outputs.
 
 In isolated copies of the Release test output, run the test DLL with
-`--sequenced --filter-test-list Backend` without lowlevel, then separately
+`--sequenced --filter-test-list Backend`, then separately
 omit either the wrapper or Rust library and run with `SP_TEST_MISSING=1`
 and `--sequenced --filter-test-case "missing wrapper"`. This variable only
 selects a test. Keep copies isolated from other native search paths.

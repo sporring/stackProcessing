@@ -17,18 +17,6 @@
       <Error Text="Zarr.NET project not found at '$(ZarrNetProject)'. Clone https://github.com/sporring/Zarr.NET.git next to stackProcessing, or build with /p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj." />
     </Target>
 
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-      <None Include="../../lib/lowlevel.dll" Condition="Exists('../../lib/lowlevel.dll')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-      <None Include="../../lib/liblowlevel.so" Condition="Exists('../../lib/liblowlevel.so')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-      <None Include="../../lib/liblowlevel.dylib" Condition="Exists('../../lib/liblowlevel.dylib')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
     <ItemGroup>
         <PackageReference Include="DIKU.Graph" Version="1.0.0" />
         <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />

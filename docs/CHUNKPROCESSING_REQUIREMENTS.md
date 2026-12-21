@@ -5,7 +5,8 @@ Start with the [migration backlog](CHUNKPROCESSING_REMAINING.md) to distinguish 
 Host update: the required Rust binding replaces all custom computational
 C++ exports. No further upstream work is needed to remove those exports.
 See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating
-older requests below as outstanding. Only TIFF remains in lowlevel.
+older requests below as outstanding. TIFF I/O is host-owned. The
+optional `lowlevel` helper is outside the production build.
 [Batched symmetric eigensystems and prepared replay](CHUNKPROCESSING_NUMERICS.md)
 are integrated as of ChunkProcessing `a6a1ef9`. [Issue #8](CHUNKPROCESSING_INTEGER64.md)
 is integrated for the .NET operations delivered in `1b2cb73`.

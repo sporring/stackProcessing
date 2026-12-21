@@ -34,7 +34,10 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 
 - Rust is required and defines the numerical standard for delegated operations.
   There is no backend switch. The 33 custom C++ kernel exports and
-  21 FFTW exports are retired. **Only TIFF remains in lowlevel.**
+  21 FFTW exports are retired. The production library no longer ships `lowlevel`.
+  TIFF uses BitMiracle.LibTiff.NET. Compare any proposed Rust reader in
+  [TiffPathBench](../benchmarks/TiffPathBench/Program.fs) against the
+  [existing buffer and streaming contract](../notes/NativeTiffLowLevelNotes.md).
   [FFT](FFT_INTEGRATION.md) uses Rust. Repeat on Linux and Windows,
   profile larger-than-memory Zarr jobs and budget scratch and plan tables
   separately from chunk payloads.

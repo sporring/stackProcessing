@@ -5,7 +5,9 @@ chunkprocessing_ffi native library with Rust/Cargo and .NET 10:
 
 dotnet msbuild scripts/ChunkProcessing.proj
 
-Build the separate TIFF helper from the repository root:
+Production TIFF I/O uses BitMiracle.LibTiff.NET from NuGet. Do not ship
+lowlevel with StackProcessing. For historical TIFF benchmarks only, the
+optional native helper can be built from the repository root:
 
 ```bash
 bash lowlevel/build.sh

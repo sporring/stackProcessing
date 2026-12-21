@@ -52,9 +52,9 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK and Rust with Cargo. For TIFF support, also
-install CMake, a C++ compiler and LibTIFF. On Unix
-the native build uses pkg-config.
+Install the .NET 10 SDK and Rust with Cargo. TIFF I/O uses the managed
+BitMiracle.LibTiff.NET package restored by .NET. No separate native
+LibTIFF installation or `lowlevel` build is needed.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
@@ -62,18 +62,16 @@ git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 cd stackProcessing
 dotnet msbuild scripts/ChunkProcessing.proj
-bash lowlevel/build.sh
 dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
-On Windows use `lowlevel/build.ps1` instead of the Bash script. For other
-checkout locations set `-p:ChunkProcessingRoot=...` on the preparation
+For other checkout locations set `-p:ChunkProcessingRoot=...` on the preparation
 command and `-p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` on builds.
 
 ChunkProcessing supplies the numerical kernels. Re-run the preparation
 command when that checkout changes. The matching .NET and native libraries
-go into `lib/`. The separate `lowlevel/` library provides TIFF only.
+go into `lib/`.
 [FFT plans](docs/FFT_INTEGRATION.md), [batched symmetric eigensystems and
 prepared replay](docs/CHUNKPROCESSING_NUMERICS.md) require ChunkProcessing
 `1b2cb73` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md)). There is no backend selector. See the
