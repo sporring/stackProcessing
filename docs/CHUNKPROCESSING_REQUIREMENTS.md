@@ -29,10 +29,10 @@ and weak-reference/pin cleanup in every wrapper. Compare against pinned
 StackProcessing API behavior; ChunkProcessing defines migrated arithmetic.
 Preserve MPL and applicable Gorpho/pygorpho MIT attribution.
 
-## Harris and Forstner (delivered, host integration pending)
+## Harris and Forstner (integrated)
 
 [Audit and allocation baseline](STACKPROCESSING_CORE_AUDIT.md#current-audit),
-StackProcessing `8761ca98`, ChunkProcessing working tree after `366d8a7`.
+Integrated with ChunkProcessing `0fffbca`.
 Use `PlanTensorKeypoints(sigma, rho)` and the rolling composition in
 ChunkProcessing's `benchmarks/keypoints/Streaming.cs`, not a packed volume.
 The benchmark favors composition over the resident Rust `TensorPlan`.
@@ -73,8 +73,10 @@ int StrictMaximaPlaneInto(Shape2 shape, ReadOnlySpan<float> previous,
   Benchmark the composed streaming path before adding a fused detector.
   See [host acceptance criteria](CHUNKPROCESSING_REMAINING.md#keypoint-windows).
 
-## Hessian, LoG and DoG (proposed)
+## Hessian, LoG and DoG (integrated)
 
+Delivered in ChunkProcessing `0fffbca` and [integrated in the host](CHUNKPROCESSING_RESULTS.md#rolling-detectors).
+The following records the contract, not an open request.
 Reuse Gaussian axis passes and independent full XY planes. The host manages
 scale and Z scheduling, buffer reuse, halo availability, output grouping
 and global coordinates. ChunkProcessing owns numerical kernels, required
@@ -85,14 +87,14 @@ support and local selection. Do not require a contiguous volume or pyramid.
    Keep zero as the existing default. Replicate XY including diagonal
    accesses; use supplied Z neighbors. With Gaussian radius r, source
    support is r+2 per side including strict spatial maxima. Reuse
-   `StrictMaximaPlaneInto`. [LoG](../src/StackProcessing.Core/StackPoints.fs#L739)
+   `StrictMaximaPlaneInto`. [LoG](../src/StackProcessing.Core/StackKeypoints.fs#L104)
    scores are sigma^2 * abs(laplacian), not signed Laplacian. Float32
    can compose existing Abs and Multiply calls; consider a fused score
    only if it saves significant traffic. No tensor or eigenvalues needed.
 2. **Hessian scores.** Provide `HessianResponse3Into(xx, xy, xz, yy, yz,
    zz, kind, sigma, dst)` on six borrowed Float32 spans and one caller
    output, or benchmark a fused plane stencil that avoids six rentals.
-   [Current formulas](../src/StackProcessing.Core/StackPoints.fs#L806):
+   [Current formulas](../src/StackProcessing.Core/StackKeypoints.fs#L110):
    scale all three by sigma^6. Blob uses abs(det H), no eigensolver.
    With a >= b >= c the absolute eigenvalues in descending order, Tube
    uses b*c/(a+1e-12), Sheet a*c/(b+1e-12). Preserve these definitions
@@ -123,7 +125,7 @@ support and local selection. Do not require a contiguous volume or pyramid.
    and its lifetime. ChunkProcessing must not advance a window, construct
    a pyramid or emit point sets. See the [host responsibilities](CHUNKPROCESSING_REMAINING.md#dog-scheduling).
 
-Current LoG and DoG work in Float64. Before adopting Float32, set error
+Historical LoG and DoG used Float64. For Float32 comparisons, set error
 budgets against independent high-precision references, including nearly
 equal blurs, threshold crossings and ties. Separate arithmetic differences
 from partitioning: require identical results for the same arithmetic

@@ -2,9 +2,45 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs ChunkProcessing `83bbf98` or compatible, including
-`Native.ClampExtendedInto` and the matching `cp_v1_clamp_extended_f32` export.
+The current build needs the ChunkProcessing scale-detector delivery
+(`0fffbca` or compatible, including `Native.StrictScaleExtremaPlaneInto`).
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
+
+## Rolling keypoints
+
+[Results and reproduction](CHUNKPROCESSING_RESULTS.md#rolling-detectors).
+[Host stages](../src/StackProcessing.Core/StackPoints.fs#L506) schedule
+[plane kernels](../src/StackProcessing.Core/StackKeypoints.fs). Each stage
+has one sequential lane per enumeration. Its native dispatch counter counts
+logical advances (real planes plus the right flush), not individual interop
+calls. Conversions count independently. These stages preserve grouping (including the existing empty tail at an
+exact stride), indexed XYZ coordinates and scale/Z/Y/X order within groups.
+StackProcessing owns one workspace per enumeration. Feed each input once,
+borrowing Float32 or converting once. Release slices after their last use.
+Pad only the physical Z source with zeros; replicate XY at each Gaussian
+and stencil. Process real intermediate halo planes even beyond physical Z.
+Never pack input planes or store a stack. Budget the rolling buffers,
+conversion and index scratch separately from data-dependent point lists.
+
+- LoG and Hessian need r+2 neighbors at each end. Use planned XYZ blurs,
+  three smoothed planes, Laplacian/absolute value/sigma squared or six
+  Hessian components and a Blob, Tube or Sheet response, then three scores
+  for strict spatial maxima.
+- Harris and Forstner use the tensor plan's source radius, gradient, outer
+  product, six integration blurs, tensor response and the same selector.
+- DoG and SIFT candidates need max(r)+1. Delay smaller passes by max(r)-r
+  source planes to align all blurred centers. Reuse adjacent Gaussian
+  outputs for higher minus lower. Retain three differences per scale;
+  pass matching triples to the stateless selector. Omit only true scale
+  endpoints. Preserve signed scores and the lower Gaussian scale.
+
+LoG and DoG now use Float32 instead of Float64. DoG requires finite,
+nonnegative contrast. For comparison with the old profile use normalized inputs (radii <= 9) against the
+old implementations: absolute score budgets 3e-4*sigma^2 and 4e-5,
+respectively. Record changes at ties and thresholds separately. No fuzzy
+comparisons in production. Require exact same-build scores and coordinates
+across strides. Check empty, singleton, sparse indices, short tails,
+physical ends, early disposal, failure, cancellation and depth scaling.
 
 ## Float32 clamp
 
@@ -148,6 +184,8 @@ tables are historical comparisons with the retired kernels.
   Not the reflected wide Gaussian. Native gradient/Hessian/Laplacian/Sobel
   use the stack-plane stencil contract, including mixed Float32 stores,
   component order and trace order.
+* [Keypoint stages](#rolling-keypoints) use dedicated replicated XY
+  overloads, explicit Z padding and their own rolling storage model.
 * Native.MedianPlaneInto: UInt8/UInt16/Int32/Float32, total float order,
   count exterior zeros, collapse only singleton logical axes. Explicit
   algorithm selections remain explicit.

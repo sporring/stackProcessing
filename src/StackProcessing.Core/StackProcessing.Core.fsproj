@@ -53,6 +53,7 @@
         <Compile Include="StackOptimizer.fs" />
         <Compile Include="StackCharts.fs" />
         <Compile Include="StackIO.fs" />
+        <Compile Include="StackKeypoints.fs" />
         <Compile Include="StackPoints.fs" />
         <Compile Include="StackRegistration.fs" />
         <Compile Include="StackRansac.fs" />

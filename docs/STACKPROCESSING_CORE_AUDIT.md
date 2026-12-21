@@ -1,5 +1,13 @@
 # StackProcessing.Core audit
 
+## Detector migration
+
+The [rolling detectors](CHUNKPROCESSING.md#rolling-keypoints) supersede the
+Harris, Forstner, Hessian, LoG and DoG implementation findings below.
+[Follow-up measurements](CHUNKPROCESSING_RESULTS.md#rolling-detectors)
+distinguish pooled peak bytes from allocation traffic. The phase detector
+still uses managed volumes. The inventory and bindings below are historical.
+
 ## Current audit
 
 StackProcessing `8761ca98`, ChunkProcessing `83bbf98` including local changes.
@@ -11,8 +19,7 @@ StackProcessing tests passed again (169/169). No production code was changed.
 
 ### Harris and Forstner: first migration priority
 
-[Harris](../src/StackProcessing.Core/StackPoints.fs#L869) and
-[Forstner](../src/StackProcessing.Core/StackPoints.fs#L933) each implement
+At the audit revision Harris and Forstner each implemented
 the same Float32 tensor calculation in F#. Neither uses the existing
 [streaming structure tensor](../src/StackProcessing.Core/StackChunk.fs#L1428).
 They differ only at the response calculation. These are numerical kernels,
@@ -38,10 +45,10 @@ and pool counters cannot capture this managed work:
   It allocates 29 Float32 volumes (input, seven three-pass blurs, six
   products, response), 21.75 MiB of payload in total, not all live together.
 - Each full window makes 51,314,688 calls to the generic
-  [coordinate clamp](../src/StackProcessing.Core/StackPoints.fs#L374)
+  coordinate clamp
   across smoothing and central differences. Release IL uses generic
   comparisons. This is unrelated to the Rust pixel clamp.
-- Isolated the [Float32 blur](../src/StackProcessing.Core/StackPoints.fs#L418)
+- Isolated the former Float32 blur
   in optimized FSI, sigma 3, 16 x 16 x 48, values `x + 23*y + 7*z`.
   Warmed both variants, then measured one call with
   `GC.GetAllocatedBytesForCurrentThread()`. Specializing just the coordinate
@@ -171,9 +178,7 @@ Input slice size does not tell the planner how many points will be detected.
 
 ### 1. Keypoint coordinates and support depend on stride
 
-[LoG and phase](../src/StackProcessing.Core/StackPoints.fs#L548),
-[Float32 detectors](../src/StackProcessing.Core/StackPoints.fs#L572) and
-[DoG](../src/StackProcessing.Core/StackPoints.fs#L721) store the array index
+At the original baseline, LoG, phase, Float32 detectors and DoG stored the array index
 `z`. [EmitRange](../src/SlimPipeline/SlimPipeline.fs#L633) selects which
 window elements to emit; it is not an absolute position. The returned
 `PointSet` carries no window origin. The DSL forwards these results directly.
@@ -194,8 +199,7 @@ sigma=rho=1 and threshold 0 returned **35 points at stride 1 versus 36 at
 stride 36**. After subtracting pad 5 and adding the window start, all 35
 shared positions differed in score. At (1,5,18): 714.4818115 vs 713.5880127.
 
-[Harris](../src/StackProcessing.Core/StackPoints.fs#L893) and
-[Forstner](../src/StackProcessing.Core/StackPoints.fs#L956) use
+At that revision Harris and Forstner used
 `ceil(3 * max(sigma,rho)) + 2` padding. Their actual dependency chain is
 initial Gaussian, central difference, integration Gaussian and a 3-wide
 peak test. For a self-contained interior window the required radius is
@@ -237,7 +241,7 @@ rentals from `ChunkStats`, not GC heap size, pool bucket sizes or RSS.
 |---|---:|---:|---:|---|
 | [Slab labeling](../src/StackProcessing.Core/StackConnectedComponents.fs), window 4, workers 2 | 8 | 7 | 2,268 | Unsent UInt32 labels |
 | [Affine](../src/StackProcessing.Core/StackAffineResampler.fs#L241), identity, same shape | 8 | 7 | 567 | Unsent outputs, inputs released |
-| [LoG](../src/StackProcessing.Core/StackPoints.fs#L609), sigma 0.5, stride 1 | 18 | 8 | 648 | Remaining window incl. padding |
+| LoG, sigma 0.5, stride 1 | 18 | 8 | 648 | Remaining window incl. padding |
 | [Mesh](../src/StackProcessing.Core/StackMesh.fs#L166), level 127.5 | 8 | 2 | 162 | Overlap and prefetched input |
 | [Dilation](../src/StackProcessing.Core/StackBinaryMorphology.fs#L522), radius 3, batch 3 | 8 | 5 | 405 | Computed but unsent batch results across passes |
 | Same dilation, serial | 8 | 0 | 0 | Control |
@@ -353,7 +357,7 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
 
 | Module | Host work and binding assessment |
 |---|---|
-| [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L348) | **Proposed:** streamed responses and strict local peaks. Harris/Forstner materialize Float32 XYZ arrays; seven separable blurs each allocate three arrays, plus input, six products and response: 29 full-window arrays allocated per full window, **not** 29 simultaneously live. LoG and DoG use Double; DoG retains scales. Track managed allocations separately. The current Gaussian clamps locally, unlike a zero-exterior axis pass. Hessian Blob uses a determinant; Tube/Sheet use eigenvalues. |
+| [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L506) | **Integrated:** pooled rolling Float32 detector planes and strict local peaks. Only the phase approximation still uses the managed Double volume helpers in this detector family. |
 | [StackConnectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs) | **Rust only:** `objects::connected_components_into` requires the full six-connected domain and contiguous labels. Use [local labels, face pairs and relabeling](CHUNKPROCESSING_REQUIREMENTS.md#later-requests-not-drop-in-replacements) instead. Keep global identity, deterministic compaction and spill policy here. |
 | [StackObjects](../src/StackProcessing.Core/StackObjects.fs#L264) | **Proposed:** local labels/runs on borrowed planes. The separate 6/26 frontier copies each plane, compares active/local pairs and keeps positions for unfinished objects. Edits also [copy original bytes](../src/StackProcessing.Core/StackObjects.fs#L504) but prune uneditable positions. A long component can still grow with depth in the object stream. Keep completion order, boundary protection, disk ordering and empty slices. Consider a counts-only route for size statistics. |
 | [StackMesh](../src/StackProcessing.Core/StackMesh.fs#L113) | **Proposed:** use two borrowed planes and bounded triangle batches or an area-only reducer. Currently both planes are copied and each cube is split into six tetrahedra with per-cell arrays. Preserve topology, winding, origins, boundary caps and anisotropic units. Test unindexed origins as well as indexed planes. Keep OBJ/STL output on the host. |

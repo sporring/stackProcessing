@@ -1,5 +1,69 @@
 # ChunkProcessing experiments
 
+## Rolling detectors
+
+macOS arm64, .NET 10 Release. Compared pre-migration StackPoints with
+the [rolling stages](CHUNKPROCESSING.md#rolling-keypoints) using the
+ChunkProcessing working tree subsequently committed as `0fffbca`.
+Use separate Release test directories, one per build:
+
+```sh
+dotnet fsi --optimize+ --lib:"$OLD" --exec benchmarks/ChunkBackend/Keypoints.fsx
+dotnet fsi --optimize+ --lib:"$NEW" --exec benchmarks/ChunkBackend/Keypoints.fsx
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$OLD" --exec benchmarks/ChunkBackend/Keypoints.fsx --timings
+DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:"$NEW" --exec benchmarks/ChunkBackend/Keypoints.fsx --timings --depth
+```
+
+The [driver](../benchmarks/ChunkBackend/Keypoints.fsx) emits ordered
+coordinates, scales and scores for seeded random, impulse, two adjacent
+impulses and constant Float32 volumes, 11 x 9 x 10, stride 4. In all four
+fixtures the LoG and DoG selections agreed exactly (17 and 51 points
+total); maximum absolute score changes were 2.11e-7 and 2.44e-7, inside
+the declared budgets. These are selected-point checks, not bounds on
+every intermediate. Harris and Forstner selections also matched. Blob
+picked X=5 rather than X=4 on the symmetric pair at Y=Z=4.
+
+Selection is strict, not epsilon-based. For the isolated unit impulse,
+setting LoG threshold to 0.25817883 changed zero detections to one
+(0.2581788114 to 0.2581788599). DoG contrast 0.18538626 changed one
+to zero (-0.1853862766 to -0.1853862405). On the UInt8 TIFF fixtures
+at k=0.005, Harris retained the eight large cuboid corners in `objects`
+and added (7,6,7), score 5.29211, on the small cube. Identical results
+at strides 1, 7, 16 and 64. Both builds found 34 points on
+`rotatingBoxes`. See [parameters](CHUNKPROCESSING_REMAINING.md#keypoint-windows).
+
+Median of seven warmed runs on the small random fixture, one stream,
+including input generation, scheduling and draining point sets, excluding
+planning and file I/O. Managed bytes are process-wide allocation traffic
+from GC.GetTotalAllocatedBytes, not RSS. Last column is a **separate**
+64 x 64 depth sweep of the new code; peak active chunk payload was
+unchanged at depths 16, 32 and 128. No live chunks remained.
+
+| Detector | Old ms | New ms | Ratio | Old managed bytes | New managed bytes | 64 x 64 peak chunk bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| LoG | 17.798 | 0.465 | 38x | 10,677,624 | 151,808 | 262,144 |
+| DoG | 127.880 | 0.636 | 201x | 75,091,552 | 170,560 | 1,277,952 |
+| Hessian Blob | 41.499 | 0.445 | 93x | 24,074,496 | 153,584 | 360,448 |
+| Harris | 246.039 | 0.655 | 376x | 143,470,480 | 168,968 | 1,490,944 |
+| Forstner | 252.964 | 0.646 | 392x | 143,470,472 | 168,832 | 1,490,944 |
+
+These ratios reflect eliminating repeated halo work and generic comparisons
+as well as Rust arithmetic. They are not isolated kernel speedups or
+predictions for larger volumes. Scratch now appears in chunk counters;
+the old managed XYZ arrays did not. The counters exclude pooled index
+storage, descriptor tables, allocator slack and emitted points.
+Repeating the [earlier zero-input allocation probe](STACKPROCESSING_CORE_AUDIT.md#current-audit)
+at 64 x 64 x 16, sigma 3, rho 1.5, k 0.04, stride 16, gave 256,264
+managed bytes for Harris and 274,792 for Forstner after warm-up versus
+4.89 GB each previously. Both now peaked at 1,691,648 active chunk bytes
+at depths 16 and 32, previously 196,608.
+
+Release StackProcessing.Tests: 179/179 passed, including shape errors,
+cancellation, partial consumption, signed contrast, global index offsets,
+singleton axes, 67 taps, multiple strides and concurrent enumerations.
+The detector itself is sequential per stream. No multi-worker speedup,
+Windows or Linux execution was measured here.
+
 ## Streamed structure tensor
 
 The [driver](../benchmarks/ChunkBackend/StructureTensor.fsx) compares the

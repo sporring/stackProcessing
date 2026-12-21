@@ -33,6 +33,7 @@ let private labels = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt
 let private serial = StackSerialSections.serialEstTransChunk<byte> 1 "SSDAffine" 0.5 1.
 let private dilate () = StackBinaryMorphology.binaryDilateZonohedralParallel 3u 3
 let private log stride = StackPoints.logBlobKeypointsChunk<byte> 0.5 1.0 stride
+let private dog stride = StackPoints.dogKeypointsChunk<byte> 0.6 1.4 5u 0.0001 stride
 let private mesh = StackMesh.marchingCubesChunk<byte> 127.5
 
 let private early name makeStage release =
@@ -68,6 +69,8 @@ let private interrupted name makeStage releaseOutput =
 let suite =
     testList "Streaming ownership" [
         early "LoG" (fun () -> log 1u) ignore
+        early "DoG" (fun () -> dog 1u) ignore
+        early "Harris" (fun () -> StackPoints.harris3DKeypointsChunk<byte> 1. 1.5 0.005 0. 1u) ignore
         early "mesh" (fun () -> mesh) ignore
         early "serial" (fun () -> serial) (fst >> release)
         early "batched dilation" dilate release
@@ -75,6 +78,8 @@ let suite =
         early "serial labels" StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32 release
         early "affine" (fun () -> affine 8) release
         interrupted "LoG" (fun () -> log 1u) ignore
+        interrupted "DoG" (fun () -> dog 1u) ignore
+        interrupted "Hessian" (fun () -> StackPoints.hessianKeypointsChunk<byte> 1. "Blob" 0. 1u) ignore
         interrupted "mesh" (fun () -> mesh) ignore
         interrupted "serial" (fun () -> serial) (fst >> Chunk.decRef)
         interrupted "batched dilation" dilate Chunk.decRef
@@ -114,6 +119,122 @@ let suite =
                         |> List.filter (fun (x,y,_) -> if indexed then x=14. && y=24. else x=4. && y=4.)
                     Expect.equal points [point 3; point 13] "Two distinct global impulses"
                     checkPool ()
+
+        testCase "scale detectors dispatch, preserve signed impulse scores and include both Z ends" <| fun _ ->
+            let run (stage:Stage<Chunk<float32>,StackPoints.PointSet>) z0 =
+                Chunk.resetStats()
+                let input z =
+                    let c = Chunk.create<float32> (11UL,9UL,1UL)
+                    let data = Chunk.span c
+                    data.Clear()
+                    if z = z0 then data[48] <- 1.f
+                    Chunk.withIndex (10,20,50+2*z) c
+                let before = KernelBackend.snapshot()
+                let groups = source 10 input |> apply stage |> drain
+                checkPool()
+                Expect.isGreaterThan (KernelBackend.snapshot()).Calls before.Calls "Rust processed Float32 planes"
+                Expect.equal groups.Length 3 "Two full groups and a partial tail"
+                groups |> List.collect _.Points
+                |> List.find (fun p -> p.X = 14. && p.Y = 24. && p.Z = float (50+2*z0))
+            // Frozen center scores (Float64 LoG/DoG, Float32 Hessian).
+            for stage,score,tol in
+                [ StackPoints.logBlobKeypointsChunk 0.8 0.0001 4u, 0.25817881144817822, 3e-4*0.8*0.8
+                  StackPoints.dogKeypointsChunk 0.6 1.4 5u 0.0001 4u, -0.18538627661894846, 4e-5
+                  StackPoints.hessianKeypointsChunk 0.8 "Blob" 0. 4u, 0.00063737970776855946, 2e-5 ] do
+                for z in [0;4;9] do
+                    let peak = run stage z
+                    Expect.isLessThan (abs (peak.Response-score)) tol "Centered response including physical Z ends"
+
+        testCase "DoG uses the double contrast boundary and leaves borrowed input untouched" <| fun _ ->
+            Chunk.resetStats()
+            let c = Chunk.create<float32> (11UL,9UL,1UL)
+            try
+                let values = Chunk.span c
+                values.Clear()
+                values[48] <- 1.f
+                let original = Array.copy c.Bytes
+                let run threshold =
+                    let stage = StackPoints.dogKeypointsChunk<float32> 0.6 1.4 5u threshold 4u
+                    AsyncSeq.singleton (Chunk.incRef c) |> apply stage |> drain |> List.collect _.Points
+                    |> List.tryFind (fun p -> p.X=4. && p.Y=4. && p.Scale=0.6)
+                let peak = (run 0.).Value
+                let contrast = abs peak.Response
+                Expect.equal (run contrast) (Some peak) "Include exact threshold"
+                Expect.isNone (run (Math.BitIncrement contrast)) "Do not narrow the threshold"
+                Expect.equal c.Bytes original "Active bytes and pool slack are unchanged"
+                Expect.equal c.RefCount.Value 1 "Only the caller retains the input"
+            finally Chunk.decRef c
+            checkPool()
+
+        testCase "keypoint strides preserve scores, global coordinates and scale grouping" <| fun _ ->
+            let input z =
+                let c = Chunk.create<byte> (13UL,9UL,1UL)
+                Random(z+17).NextBytes(c.Bytes.AsSpan(0,c.ByteLength))
+                c
+            for detector in
+                [ dog; log
+                  StackPoints.hessianKeypointsChunk 0.8 "Tube" 0.
+                  StackPoints.hessianKeypointsChunk 0.8 "Sheet" 0. ] do
+                let run stride =
+                    Chunk.resetStats()
+                    let groups = source 17 input |> apply (detector stride) |> drain
+                    checkPool()
+                    for i,g in List.indexed groups do
+                        let order = g.Points |> List.map (fun p -> p.Scale,p.Z,p.Y,p.X)
+                        Expect.equal order (List.sort order) "Scale first within each group"
+                        for p in g.Points do Expect.equal (int p.Z / int stride) i "Correct emission group"
+                    groups |> List.collect _.Points |> List.sort
+                let expected = run 17u
+                Expect.isNonEmpty expected "Actual peaks"
+                for stride in [1u;4u;25u] do Expect.equal (run stride) expected "Same peaks at every stride"
+
+        testCase "DoG storage is independent of depth and releases after invalid input" <| fun _ ->
+            let stage = dog 4u
+            let run depth =
+                Chunk.resetStats()
+                source depth (slice 9) |> apply stage |> drain |> ignore
+                checkPool()
+                (Chunk.stats()).PeakLiveBytes
+            Expect.equal (run 32) (run 128) "No pyramid or accumulated history"
+            Expect.throws (fun () ->
+                source 15 (fun z -> slice (if z=11 then 8 else 9) z) |> apply stage |> drain |> ignore)
+                "Shape change after warm-up"
+            checkPool()
+
+        testCase "keypoint rings survive singleton axes, long support and cancellation" <| fun _ ->
+            let stage = StackPoints.logBlobKeypointsChunk<byte> 11. 0. 1u
+            Chunk.resetStats()
+            Expect.isEmpty (source 0 (slice 9) |> apply stage |> drain) "Empty stream"
+            for width,height in [1UL,4UL;4UL,1UL;1UL,1UL] do
+                let singleton _ = Chunk.create<byte> (width,height,1UL)
+                let groups = source 1 singleton |> apply stage |> drain
+                Expect.equal (groups |> List.map _.Points) [[];[]] "No XY interior; preserve terminal group"
+                checkPool()
+
+            use cts = new Threading.CancellationTokenSource()
+            let input = asyncSeq {
+                yield! source 16 (slice 9)
+                cts.Cancel()
+                do! Async.Sleep 1
+            }
+            let work = input |> apply (dog 3u) |> AsyncSeq.iter ignore
+            Expect.throwsT<OperationCanceledException>
+                (fun () -> Async.RunSynchronously(work,cancellationToken=cts.Token)) "Cancellation must propagate"
+            checkPool()
+
+        testCase "concurrent streams share plans but never keypoint scratch" <| fun _ ->
+            Chunk.resetStats()
+            let stage = dog 3u
+            let run seed =
+                let input z =
+                    let c = slice 9 z
+                    Random(seed+z).NextBytes(c.Bytes.AsSpan(0,c.ByteLength))
+                    c
+                source 15 input |> apply stage |> AsyncSeq.toListAsync
+            let expected = Array.init 3 (fun i -> run i |> Async.RunSynchronously)
+            let actual = Array.init 3 run |> Async.Parallel |> Async.RunSynchronously
+            Expect.equal actual expected "Each enumeration has its own buffers and coordinates"
+            checkPool()
 
         testCase "tensor peaks and scores match single-window processing including seams" <| fun _ ->
             let input z =
