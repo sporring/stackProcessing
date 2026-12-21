@@ -43,16 +43,16 @@ let require operation supported =
 let checkedStage (stage:Stage<'T,'U>) =
     { stage with Build = fun () -> require stage.Name true; stage.Build() }
 
-let private planeType<'T> =
+let private convolutionType<'T> =
     let t = typeof<'T>
     t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> ||
     t = typeof<int16> || t = typeof<int32> || t = typeof<float32>
 
 let requireConvolution<'T> operation (weights:float32[]) =
-    require operation (planeType<'T> && Array.forall Single.IsFinite weights)
+    require operation (convolutionType<'T> && Array.forall Single.IsFinite weights)
 
 let requireGeometry<'T> name =
-    require $"{name}.{typeof<'T>.Name}" planeType<'T>
+    require $"{name}.{typeof<'T>.Name}" ChunkCore.NativeKernels.isScalar<'T>
 
 type ByteLogic = And | Or | Xor | Difference
 

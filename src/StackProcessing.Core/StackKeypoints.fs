@@ -7,6 +7,7 @@ open StackCore
 
 type Detector =
     | Laplacian of sigma:float
+    | Phase
     | Hessian of HessianResponse * sigma:float
     | Tensor of TensorResponse * k:float32 * integration:GaussianPass
     | Differences
@@ -48,6 +49,7 @@ let memory plan inputSize =
         match plan.Detector with
         | Differences -> 2L + 3L * int64 plan.Scales.Length
         | Laplacian _ -> 6L
+        | Phase -> 6L + 3L
         | Hessian _ -> 6L + 6L
         | Tensor(_,_,pass) -> 6L + 9L + 6L * int64 (taps pass)
     // XY scratch, zero source, index capacity, optional conversion and live input.
@@ -96,15 +98,30 @@ let processor plan (shape:Shape2) (rent:unit -> Chunk<float32>) (workspace:byte[
                 let center = scores[(t-1)%3]
                 Native.StrictMaximaPlaneInto(shape,read scores[(t-2)%3],read center,read dst,threshold,indices.AsSpan())
                 |> emitIndices 0 center
+        let gradient (g:Chunk<float32>[]) =
+            Native.GradientPlaneInto(stencilShape,1UL,ReadOnlySpan<Plane>(table,0,3),
+                PlaneBoundary.Replicate,Chunk.span g[0],Chunk.span g[1],Chunk.span g[2])
+        let laplacian dst =
+            Native.LaplacianPlaneInto(stencilShape,1UL,ReadOnlySpan<Plane>(table,0,3),
+                PlaneBoundary.Replicate,Chunk.span dst)
         let stencil =
             match plan.Detector with
             | Laplacian sigma ->
                 let scale = float32 (sigma*sigma)
                 fun p -> score p (fun dst ->
-                    Native.LaplacianPlaneInto(stencilShape,1UL,ReadOnlySpan<Plane>(table,0,3),
-                        PlaneBoundary.Replicate,Chunk.span dst)
+                    laplacian dst
                     Native.UnaryInto(Unary.Abs,read dst,Chunk.span scratch)
                     Native.ArithmeticInto(Arithmetic.Multiply,read scratch,scale,Chunk.span dst))
+            | Phase ->
+                let g = ring 3
+                fun p -> score p (fun dst ->
+                    gradient g
+                    Native.MagnitudeInto(read g[0],read g[1],read g[2],Chunk.span scratch)
+                    // Reuse dead gradient planes for the stabilized denominator and numerator.
+                    Native.ArithmeticInto(Arithmetic.Add,read scratch,1e-6f,Chunk.span g[0])
+                    laplacian scratch
+                    Native.UnaryInto(Unary.Abs,read scratch,Chunk.span g[1])
+                    Native.ArithmeticInto(Arithmetic.DivideIeee,read g[1],read g[0],Chunk.span dst))
             | Hessian(kind,sigma) ->
                 let h = ring 6
                 fun p -> score p (fun dst ->
@@ -117,8 +134,7 @@ let processor plan (shape:Shape2) (rent:unit -> Chunk<float32>) (workspace:byte[
                 let m = ring 6
                 let integration = Array.init 6 (fun _ -> ring (taps pass))
                 fun p ->
-                    Native.GradientPlaneInto(stencilShape,1UL,ReadOnlySpan<Plane>(table,0,3),
-                        PlaneBoundary.Replicate,Chunk.span g[0],Chunk.span g[1],Chunk.span g[2])
+                    gradient g
                     Native.OuterProduct3Into(read g[0],read g[1],read g[2],
                         Chunk.span m[0],Chunk.span m[1],Chunk.span m[2],Chunk.span m[3],Chunk.span m[4],Chunk.span m[5])
                     for i = 0 to 5 do xy pass m[i] integration[i].[p % taps pass]

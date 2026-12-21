@@ -33,6 +33,7 @@ let private labels = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt
 let private serial = StackSerialSections.serialEstTransChunk<byte> 1 "SSDAffine" 0.5 1.
 let private dilate () = StackBinaryMorphology.binaryDilateZonohedralParallel 3u 3
 let private log stride = StackPoints.logBlobKeypointsChunk<byte> 0.5 1.0 stride
+let private phase stride = StackPoints.phaseCongruencyKeypointsChunk<byte> 0.8 0.0001 stride
 let private dog stride = StackPoints.dogKeypointsChunk<byte> 0.6 1.4 5u 0.0001 stride
 let private mesh = StackMesh.marchingCubesChunk<byte> 127.5
 
@@ -69,6 +70,7 @@ let private interrupted name makeStage releaseOutput =
 let suite =
     testList "Streaming ownership" [
         early "LoG" (fun () -> log 1u) ignore
+        early "Phase" (fun () -> phase 1u) ignore
         early "DoG" (fun () -> dog 1u) ignore
         early "Harris" (fun () -> StackPoints.harris3DKeypointsChunk<byte> 1. 1.5 0.005 0. 1u) ignore
         early "mesh" (fun () -> mesh) ignore
@@ -78,6 +80,7 @@ let suite =
         early "serial labels" StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32 release
         early "affine" (fun () -> affine 8) release
         interrupted "LoG" (fun () -> log 1u) ignore
+        interrupted "Phase" (fun () -> phase 1u) ignore
         interrupted "DoG" (fun () -> dog 1u) ignore
         interrupted "Hessian" (fun () -> StackPoints.hessianKeypointsChunk<byte> 1. "Blob" 0. 1u) ignore
         interrupted "mesh" (fun () -> mesh) ignore
@@ -139,11 +142,59 @@ let suite =
             // Frozen center scores (Float64 LoG/DoG, Float32 Hessian).
             for stage,score,tol in
                 [ StackPoints.logBlobKeypointsChunk 0.8 0.0001 4u, 0.25817881144817822, 3e-4*0.8*0.8
+                  // At the center gradient=0, so divide the unscaled LoG by epsilon.
+                  StackPoints.phaseCongruencyKeypointsChunk 0.8 0.0001 4u, 403404.39288777841, 4.034
                   StackPoints.dogKeypointsChunk 0.6 1.4 5u 0.0001 4u, -0.18538627661894846, 4e-5
                   StackPoints.hessianKeypointsChunk 0.8 "Blob" 0. 4u, 0.00063737970776855946, 2e-5 ] do
                 for z in [0;4;9] do
                     let peak = run stage z
                     Expect.isLessThan (abs (peak.Response-score)) tol "Centered response including physical Z ends"
+
+        testCase "phase scores use the shared blur and inclusive Double threshold" <| fun _ ->
+            let run threshold =
+                Chunk.resetStats()
+                let input z =
+                    let c = Chunk.create<float32> (11UL,9UL,1UL)
+                    let rng = Random(z+123)
+                    let pixels = Chunk.span c
+                    for i = 0 to pixels.Length-1 do pixels[i] <- rng.NextSingle()
+                    c
+                let stage = StackPoints.phaseCongruencyKeypointsChunk<float32> 0.8 threshold 4u
+                let before = (KernelBackend.snapshot()).Calls
+                let groups = source 10 input |> apply stage |> drain
+                checkPool()
+                Expect.equal ((KernelBackend.snapshot()).Calls-before) 15L "Ten advances and five flush planes"
+                groups |> List.collect _.Points
+            let points = run 0.0001
+            Expect.equal points.Length 21 "Seeded Double baseline"
+            let p = points.Head
+            Expect.equal (p.X,p.Y,p.Z,p.Scale) (2.,1.,1.,0.8) "First strict peak"
+            let score = 6.1414129320000086
+            Expect.isLessThan (abs (p.Response-score)) (1e-3*(1.+score)) "Double score baseline"
+            Expect.contains (run p.Response) p "Threshold is inclusive"
+            Expect.isFalse (List.contains p (run (Math.BitIncrement p.Response))) "Do not narrow the threshold"
+
+        testCase "phase scratch does not grow with stride or depth" <| fun _ ->
+            let run depth stride =
+                Chunk.resetStats()
+                source depth (slice 9) |> apply (phase stride) |> drain |> ignore
+                checkPool()
+                (Chunk.stats()).PeakLiveBytes
+            Expect.equal (run 16 1u) (run 128 64u) "Fixed plane budget"
+
+        testCase "phase rejects flat plateaus without mutating a borrowed singleton" <| fun _ ->
+            Chunk.resetStats()
+            let c = Chunk.create<double> (11UL,9UL,1UL)
+            try
+                (Chunk.span c).Fill 0.75
+                let saved = Array.copy c.Bytes
+                let stage = StackPoints.phaseCongruencyKeypointsChunk<double> 0.8 0. 1u
+                let groups = AsyncSeq.singleton (Chunk.incRef c) |> apply stage |> drain
+                Expect.equal (groups |> List.map _.Points) [[];[]] "Strict selector and exact-stride tail"
+                Expect.equal c.Bytes saved "Source and guard unchanged"
+                Expect.equal c.RefCount.Value 1 "Only the caller retains the source"
+            finally Chunk.decRef c
+            checkPool()
 
         testCase "DoG uses the double contrast boundary and leaves borrowed input untouched" <| fun _ ->
             Chunk.resetStats()
@@ -172,7 +223,7 @@ let suite =
                 Random(z+17).NextBytes(c.Bytes.AsSpan(0,c.ByteLength))
                 c
             for detector in
-                [ dog; log
+                [ dog; log; phase
                   StackPoints.hessianKeypointsChunk 0.8 "Tube" 0.
                   StackPoints.hessianKeypointsChunk 0.8 "Sheet" 0. ] do
                 let run stride =
@@ -211,16 +262,17 @@ let suite =
                 Expect.equal (groups |> List.map _.Points) [[];[]] "No XY interior; preserve terminal group"
                 checkPool()
 
-            use cts = new Threading.CancellationTokenSource()
-            let input = asyncSeq {
-                yield! source 16 (slice 9)
-                cts.Cancel()
-                do! Async.Sleep 1
-            }
-            let work = input |> apply (dog 3u) |> AsyncSeq.iter ignore
-            Expect.throwsT<OperationCanceledException>
-                (fun () -> Async.RunSynchronously(work,cancellationToken=cts.Token)) "Cancellation must propagate"
-            checkPool()
+            for detector in [dog;phase] do
+                use cts = new Threading.CancellationTokenSource()
+                let input = asyncSeq {
+                    yield! source 16 (slice 9)
+                    cts.Cancel()
+                    do! Async.Sleep 1
+                }
+                let work = input |> apply (detector 3u) |> AsyncSeq.iter ignore
+                Expect.throwsT<OperationCanceledException>
+                    (fun () -> Async.RunSynchronously(work,cancellationToken=cts.Token)) "Cancellation must propagate"
+                checkPool()
 
         testCase "concurrent streams share plans but never keypoint scratch" <| fun _ ->
             Chunk.resetStats()

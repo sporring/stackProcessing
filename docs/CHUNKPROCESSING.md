@@ -9,7 +9,7 @@ Rebuild both libraries together. See [local setup](#local-build-and-verification
 ## Rolling keypoints
 
 [Results and reproduction](CHUNKPROCESSING_RESULTS.md#rolling-detectors).
-[Host stages](../src/StackProcessing.Core/StackPoints.fs#L506) schedule
+[Host stages](../src/StackProcessing.Core/StackPoints.fs#L322) schedule
 [plane kernels](../src/StackProcessing.Core/StackKeypoints.fs). Each stage
 has one sequential lane per enumeration. Its native dispatch counter counts
 logical advances (real planes plus the right flush), not individual interop
@@ -26,6 +26,18 @@ conversion and index scratch separately from data-dependent point lists.
   three smoothed planes, Laplacian/absolute value/sigma squared or six
   Hessian components and a Blob, Tube or Sheet response, then three scores
   for strict spatial maxima.
+- Preserve the phase detector's approximation, not a new phase congruency
+  algorithm: `abs(Laplacian) / (gradient magnitude + 1e-6)`. Use the same
+  r+2 support and strict selector as LoG, without sigma scaling. Compute
+  both stencils from the same three smoothed planes. Rent three additional
+  Float32 planes for the gradient and reuse them and XY scratch for the
+  ratio. No Double volumes, packed halos or per-window reprocessing.
+  Keep the Double threshold inclusive. Require exact stride invariance.
+  Compare normalized fixtures against the previous Double build: for
+  gradient magnitudes >= 0.01 allow 1e-3 * (1 + abs(score)) (Float32
+  stencil errors amplified by division). Check the zero-gradient impulse
+  separately against its analytical score within 1e-5 relative. Report
+  near-zero, threshold and tie changes separately, never soften selection.
 - Harris and Forstner use the tensor plan's source radius, gradient, outer
   product, six integration blurs, tensor response and the same selector.
 - DoG and SIFT candidates need max(r)+1. Delay smaller passes by max(r)-r
@@ -358,9 +370,12 @@ The new overloads take contiguous spans, not lists of borrowed planes.
   mode. `Euler2DInto` uses linear sampling, inverse mapping for transforms
   (including the public chunk function), forward mapping for rotation.
   Supply H,W, radians and XY coordinates. Rent one unindexed result per
-  call; do not copy, preconvert, or retain sources. Use the six existing
-  types (UInt8, Int8, UInt16, Int16, Int32, Float32). Require exact integer
-  results and 1e-6 absolute plus relative tolerance for finite Float32.
+  call; do not copy, preconvert, or retain sources. Support UInt8, Int8,
+  UInt16, Int16, UInt32, Int32, Float32 and Float64. Do not widen the
+  convolution gate. Require exact integer results, exact representable
+  identity samples, and absolute plus relative tolerance of 1e-6 for
+  finite Float32 and 1e-12 for Float64 interpolation. Test UInt32 values
+  beyond 2^24, Z ties, singleton axes, both Euler directions and pool balance.
   Verification so far is on macOS arm64.
 - Keep the radius r, stride B and shared-window ownership for
   `signedDistanceBand`. Represent exterior Z slots with empty markers on
@@ -402,13 +417,14 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 |---|---|---|
 | threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64 to byte | One per input |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
-| convolve | Six plane types above, finite odd kernels | One per output |
+| convolve | Int8, UInt8, Int16, UInt16, Int32, Float32; finite odd kernels | One per output |
 | convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
 | gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
 | medianUInt8, medianUInt16, medianInt32, medianFloat32 | Nonnegative radius with feasible clipped input and scratch | One per output |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
-| resize, resample, resample2DNative, euler2DTransform and Euler stages | Int8, UInt8, Int16, UInt16, Int32, Float32 | One per emitted plane, including repeated end pairs |
+| resize, resample, resample2DNative, euler2DTransform and Euler stages | Eight scalar types | One per emitted plane, including repeated end pairs |
+| [Rolling keypoints](#rolling-keypoints), including phase | Float32 planes or cast once on input | One logical advance per slice plus right flush; conversion counted separately |
 | signedDistanceBand | UInt8 mask to Float32 | One per nonempty slab, including a partial final slab |
 | Pointwise arithmetic, comparisons and ranges | Compatible typed spans (see KernelBackend) | One per operation per chunk |
 | [clamp](#float32-clamp) | Float32, including reversed and non-finite bounds | One per nonempty input |

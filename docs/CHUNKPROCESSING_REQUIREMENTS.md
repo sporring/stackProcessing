@@ -87,14 +87,14 @@ support and local selection. Do not require a contiguous volume or pyramid.
    Keep zero as the existing default. Replicate XY including diagonal
    accesses; use supplied Z neighbors. With Gaussian radius r, source
    support is r+2 per side including strict spatial maxima. Reuse
-   `StrictMaximaPlaneInto`. [LoG](../src/StackProcessing.Core/StackKeypoints.fs#L104)
+   `StrictMaximaPlaneInto`. [LoG](../src/StackProcessing.Core/StackKeypoints.fs#L109)
    scores are sigma^2 * abs(laplacian), not signed Laplacian. Float32
    can compose existing Abs and Multiply calls; consider a fused score
    only if it saves significant traffic. No tensor or eigenvalues needed.
 2. **Hessian scores.** Provide `HessianResponse3Into(xx, xy, xz, yy, yz,
    zz, kind, sigma, dst)` on six borrowed Float32 spans and one caller
    output, or benchmark a fused plane stencil that avoids six rentals.
-   [Current formulas](../src/StackProcessing.Core/StackKeypoints.fs#L110):
+   [Current formulas](../src/StackProcessing.Core/StackKeypoints.fs#L125):
    scale all three by sigma^6. Blob uses abs(det H), no eigensolver.
    With a >= b >= c the absolute eigenvalues in descending order, Tube
    uses b*c/(a+1e-12), Sheet a*c/(b+1e-12). Preserve these definitions
@@ -565,7 +565,7 @@ transforms and out-of-bounds fill. Keep physical metadata in the host.
 ### Explicit geometry kernels (integrated on macOS arm64)
 
 Match [the sampling contract](CHUNKPROCESSING.md#geometry-and-banded-distance-a782057) for
-Float32, byte, sbyte, UInt16, Int16 and Int32. Concrete overloads:
+Float32, Float64, byte, sbyte, UInt16, Int16, UInt32 and Int32. Concrete overloads:
 
 ```csharp
 void Resample2DInto(Shape2 input, Shape2 output, double sx, double sy,

@@ -1,5 +1,41 @@
 # ChunkProcessing experiments
 
+## Geometry and phase follow-up
+
+macOS arm64, .NET 10 Release, baseline StackProcessing `fa4ee514` versus
+the working tree with the same scale-detector libraries. The sequenced
+StackProcessing suite passed 185/185. Release IL references all eight
+overloads each of `Resample2DInto`, `ResizePairInto` and `Euler2DInto`.
+UInt32 and Float64 tests include 16,777,217, UInt32.MaxValue and
+1.00000000001, fractional non-square transforms, both Euler directions,
+Z ties, singleton axes, repeated end planes, guards and balanced rentals.
+The convolution rejection cases still pass.
+
+Run the [driver](../benchmarks/ChunkBackend/Keypoints.fsx) from this tree
+against both Release directories as below, adding `--phase-only`. Use
+sigma 0.8, threshold 0.0001, stride 4. All ordered coordinates and scales
+matched: 21 random, 12 impulse, 9 adjacent impulses and 0 flat. Across
+these 42 peaks, max `abs(new-old)/(1+abs(old))` was 3.30e-6 or less.
+The zero-gradient impulse center changed from 403404.39288777841 to
+403404.46875. A threshold between them would change selection. These
+results are not an error bound for arbitrary near-zero gradients.
+
+Three processes per version, seven warmed 11 x 9 x 10 random runs per
+process with tiering disabled. Medians over 21 runs:
+
+| Phase approximation | Time (ms) | Managed bytes allocated | Peak active chunk bytes |
+|---|---:|---:|---:|
+| Double windows | 1.268 | 783,032 | 5,544 |
+| Rolling Float32 | 0.675 | 153,104 | 7,524 |
+
+About 1.88x faster on this small fixture. Timing varied (process medians
+1.150-1.389 ms before, 0.526-1.005 ms after). Pool counters now include
+the scratch planes; they never included the old managed XYZ arrays.
+With `--timings --depth`, peak active chunk payload stayed at 311,296
+bytes for 64 x 64 planes at depths 16, 32 and 128, with zero live chunks
+after each run. This excludes index storage, allocator slack and emitted
+points. No RSS reduction or cross-platform speedup is inferred.
+
 ## Rolling detectors
 
 macOS arm64, .NET 10 Release. Compared pre-migration StackPoints with

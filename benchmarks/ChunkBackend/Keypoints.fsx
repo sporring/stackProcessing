@@ -43,7 +43,9 @@ let detectors =
       "dog", dogKeypointsChunk<float32> 0.6 1.4 5u 0.0001 4u
       "blob", hessianKeypointsChunk<float32> 0.8 "Blob" 0.000001 4u
       "harris", harris3DKeypointsChunk<float32> 1. 1.5 0.005 0. 4u
-      "forstner", forstner3DKeypointsChunk<float32> 1. 1.5 0. 4u ]
+      "forstner", forstner3DKeypointsChunk<float32> 1. 1.5 0. 4u
+      "phase", phaseCongruencyKeypointsChunk<float32> 0.8 0.0001 4u ]
+    |> List.filter (fun (name,_) -> name = "phase" || not (Array.contains "--phase-only" fsi.CommandLineArgs))
 for name,stage in detectors do
     for pattern in ["random";"impulse";"tie";"flat"] do run name stage 11 9 10 pattern
 if fsi.CommandLineArgs |> Array.contains "--timings" then

@@ -5,10 +5,19 @@
 The [rolling detectors](CHUNKPROCESSING.md#rolling-keypoints) supersede the
 Harris, Forstner, Hessian, LoG and DoG implementation findings below.
 [Follow-up measurements](CHUNKPROCESSING_RESULTS.md#rolling-detectors)
-distinguish pooled peak bytes from allocation traffic. The phase detector
-still uses managed volumes. The inventory and bindings below are historical.
+distinguish pooled peak bytes from allocation traffic. The [phase approximation](CHUNKPROCESSING_RESULTS.md#geometry-and-phase-follow-up)
+now shares that scheduler and the last managed detector volumes are gone.
 
 ## Current audit
+
+StackProcessing after `fa4ee514`, ChunkProcessing `1ac3f94`. Rechecked 21 Core
+source files (15,308 lines), including `StackKeypoints.fs`, and the three
+production assemblies below. Reran the sequenced Release suite: 185/185
+passed. The [remaining work](CHUNKPROCESSING_REMAINING.md#recommended-next-steps)
+now separates host dispatch from new binding requests. See the updated
+[binding coverage](#binding-coverage) and [direct callers](CHUNKFUNCTIONS_AUDIT.md#current-callers).
+
+## Historical detector baseline
 
 StackProcessing `8761ca98`, ChunkProcessing `83bbf98` including local changes.
 Follow-up: `366d8a7` changed morphology and numerical policy, not the .NET
@@ -17,7 +26,7 @@ Audited the 20 Core files and the Release call sites in `Chunk.Core`,
 `StackProcessing.Core` and `StackProcessing`. The sequenced Release
 StackProcessing tests passed again (169/169). No production code was changed.
 
-### Harris and Forstner: first migration priority
+### Harris and Forstner before migration
 
 At the audit revision Harris and Forstner each implemented
 the same Float32 tensor calculation in F#. Neither uses the existing
@@ -56,34 +65,39 @@ and pool counters cannot capture this managed work:
   output. This identifies a major source of traffic, not a measured
   end-to-end speedup. Input conversion also boxes pixels.
 
-**Target:** one shared, streaming tensor calculation using ChunkProcessing
+**Implemented since this baseline:** one shared, streaming tensor calculation using ChunkProcessing
 axis smoothing, gradient and `OuterProduct3Into`, then integration smoothing
-of the six components. Delegate response and strict peak selection too.
+of the six components. Rust also computes responses and selects strict peaks.
 StackProcessing owns buffers, support, stride, emission and global indices.
 See the [migration criteria](CHUNKPROCESSING_REMAINING.md#keypoint-windows).
 Avoid investing in two optimized F# detectors.
 
-### Binding coverage
+## Binding coverage
 
-Matched distinct method references in the three production assemblies to
+Matched distinct Release method references in `Chunk.Core`,
+`StackProcessing.Core` and `StackProcessing` to
 public non-special methods on the .NET wrapper's `Native` and `BinaryPass`.
-**51 of 62 method families, 214 of 292 signatures** are referenced. This
+The Release wrapper built from `0fffbca` has the same audited public
+signatures as `1ac3f94`. Count families by declaring type and method name.
+**57 of 68 families, 230 of 302 signatures** are referenced, up from
+51 of 62 and 214 of 292. The six new families plan Gaussian and tensor
+support, compute tensor and Hessian responses, and select spatial maxima
+and scale extrema. Four additional signatures cover boundary options
+for axis convolution, gradient, Hessian and Laplacian. Six more add
+UInt32 and Float64 geometry. This
 is static linkage, not execution frequency or a percentage of work migrated.
 No explicit SIMD types appeared in those assemblies. The 21 P/Invoke
 declarations in Chunk.Core target lowlevel (TIFF and FFTW).
 
-- **Available now:** `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
-  each have UInt32 and Float64 overloads missing from the
-  [geometry gate](../src/StackProcessing.Core/KernelBackend.fs#L46) and
-  [typed wrappers](../src/Chunk/NativeKernels.fs#L512). All 12 direct
-  identity probes passed: three operations, two types, nearest and linear,
-  2 x 3 planes including UInt32.MaxValue and 1.00000000001, identical
-  resize inputs with weight 0.5. Separate geometry from convolution's
-  six-type gate. Test nonidentity transforms, borders, ties, precision,
-  metadata and pool balance before enabling the additional types.
-- The other partially used families are plane convolution, axis convolution
-  and plane median. The host uses workspace overloads, not both variants.
-- Unused families include alternatives to extended clamp, accumulating
+- **Integrated:** `Resample2DInto`, `ResizePairInto` and `Euler2DInto`
+  each use all eight scalar overloads. The [geometry gate](../src/StackProcessing.Core/KernelBackend.fs#L54)
+  is independent of convolution. [Tests](CHUNKPROCESSING_RESULTS.md#geometry-and-phase-follow-up)
+  cover identity, fractional transforms, borders, ties, precision,
+  metadata and pool balance.
+- The partially used families are plane convolution, axis convolution
+  and plane median. The host uses workspace overloads; the other 6, 6 and 4
+  signatures respectively are convenience alternatives.
+- The 11 unused families (56 signatures) include alternatives to extended clamp, accumulating
   histograms and shape-aware median planning; whole-volume operations;
   spatial min/max; and RGB table mapping. They do not imply missing
   streaming equivalents. In particular grayscale morphology is not a
@@ -357,7 +371,7 @@ host arithmetic and direct aliases. In addition to the [integrated operations](C
 
 | Module | Host work and binding assessment |
 |---|---|
-| [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L506) | **Integrated:** pooled rolling Float32 detector planes and strict local peaks. Only the phase approximation still uses the managed Double volume helpers in this detector family. |
+| [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L322) | **Integrated:** pooled rolling Float32 detector planes and strict local peaks. The phase approximation shares one blur between both derivative stencils. |
 | [StackConnectedComponents](../src/StackProcessing.Core/StackConnectedComponents.fs) | **Rust only:** `objects::connected_components_into` requires the full six-connected domain and contiguous labels. Use [local labels, face pairs and relabeling](CHUNKPROCESSING_REQUIREMENTS.md#later-requests-not-drop-in-replacements) instead. Keep global identity, deterministic compaction and spill policy here. |
 | [StackObjects](../src/StackProcessing.Core/StackObjects.fs#L264) | **Proposed:** local labels/runs on borrowed planes. The separate 6/26 frontier copies each plane, compares active/local pairs and keeps positions for unfinished objects. Edits also [copy original bytes](../src/StackProcessing.Core/StackObjects.fs#L504) but prune uneditable positions. A long component can still grow with depth in the object stream. Keep completion order, boundary protection, disk ordering and empty slices. Consider a counts-only route for size statistics. |
 | [StackMesh](../src/StackProcessing.Core/StackMesh.fs#L113) | **Proposed:** use two borrowed planes and bounded triangle batches or an area-only reducer. Currently both planes are copied and each cube is split into six tetrahedra with per-cell arrays. Preserve topology, winding, origins, boundary caps and anisotropic units. Test unindexed origins as well as indexed planes. Keep OBJ/STL output on the host. |

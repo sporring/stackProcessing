@@ -525,8 +525,12 @@ let resample2D nearest (width:uint) (height:uint) (sx:float) (sy:float) (src:Chu
             Native.Resample2DInto(input,output,sx,sy,mode,samples<int16> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int16>(active))
         elif typeof<'T> = typeof<int32> then
             Native.Resample2DInto(input,output,sx,sy,mode,samples<int32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<uint32> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<uint32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,uint32>(active))
         elif typeof<'T> = typeof<float32> then
             Native.Resample2DInto(input,output,sx,sy,mode,samples<float32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        elif typeof<'T> = typeof<double> then
+            Native.Resample2DInto(input,output,sx,sy,mode,samples<double> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,double>(active))
         else invalidArg "src" "Unsupported resampling type.")
 
 let resizePair nearest (width:uint) (height:uint) (sx:float) (sy:float) (fraction:float)
@@ -552,9 +556,15 @@ let resizePair nearest (width:uint) (height:uint) (sx:float) (sy:float) (fractio
         elif typeof<'T> = typeof<int32> then
             Native.ResizePairInto(input,output,sx,sy,fraction,mode,
                 samples<int32> lower.Bytes lower.ByteLength,samples<int32> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<uint32> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<uint32> lower.Bytes lower.ByteLength,samples<uint32> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,uint32>(active))
         elif typeof<'T> = typeof<float32> then
             Native.ResizePairInto(input,output,sx,sy,fraction,mode,
                 samples<float32> lower.Bytes lower.ByteLength,samples<float32> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        elif typeof<'T> = typeof<double> then
+            Native.ResizePairInto(input,output,sx,sy,fraction,mode,
+                samples<double> lower.Bytes lower.ByteLength,samples<double> upper.Bytes upper.ByteLength,MemoryMarshal.Cast<byte,double>(active))
         else invalidArg "lower" "Unsupported resize type.")
 
 let euler2D (inverse:bool) (cx:float,cy:float,angle:float) (dx:float,dy:float) (src:Chunk<'T>) : Chunk<'T> =
@@ -576,9 +586,15 @@ let euler2D (inverse:bool) (cx:float,cy:float,angle:float) (dx:float,dy:float) (
         elif typeof<'T> = typeof<int32> then
             Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
                 samples<int32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,int32>(active))
+        elif typeof<'T> = typeof<uint32> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<uint32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,uint32>(active))
         elif typeof<'T> = typeof<float32> then
             Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
                 samples<float32> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,float32>(active))
+        elif typeof<'T> = typeof<double> then
+            Native.Euler2DInto(shape,cx,cy,angle,dx,dy,inverse,Interpolation.Linear,
+                samples<double> src.Bytes src.ByteLength,MemoryMarshal.Cast<byte,double>(active))
         else invalidArg "src" "Unsupported Euler type.")
 
 let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : Chunk<float32> list =

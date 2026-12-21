@@ -13,36 +13,39 @@ remain unchanged. FFT migration is still on hold.
 
 ## Current callers
 
-Rechecked at StackProcessing `8761ca98`. The six modules still have 155
-bindings: 61 direct production entries, 56 supporting bindings, 37 with
+Rechecked after StackProcessing `fa4ee514`. The six modules still have 155
+bindings: 62 direct production entries, 56 supporting bindings, 36 with
 only local test or benchmark roots and one with no local root. The latter,
 `thresholdToUInt8Chunk`, is among 13 names used by ChunkProcessing
 reference or benchmark code. No further deletion follows from these counts.
 
 The inventory covers the original module and the five files extracted
 from it on `chunkProcessingBackend`. Sibling check: ChunkProcessing
-`83bbf98`. Each entry counts module-level lets,
+`1ac3f94`. Each entry counts module-level lets,
 not types, source lines or number of calls.
 
 | Module | Direct production | Production helpers | Local tests/benchmarks only | No local root | Total |
 |---|---:|---:|---:|---:|---:|
-| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 54 | 4 | 16 | 1 | 75 |
+| [ChunkFunctions](../src/Chunk/ChunkFunctions.fs) | 55 | 4 | 15 | 1 | 75 |
 | [ChunkLayoutOps](../src/Chunk/ChunkLayoutOps.fs) | 0 | 13 | 0 | 0 | 13 |
 | [ChunkScalarOps](../src/Chunk/ChunkScalarOps.fs) | 4 | 15 | 0 | 0 | 19 |
 | [ChunkHistogram](../src/Chunk/ChunkHistogram.fs) | 2 | 8 | 0 | 0 | 10 |
 | [ChunkReplay](../src/Chunk/ChunkReplay.fs) | 0 | 13 | 0 | 0 | 13 |
 | [ChunkFilters](../src/Chunk/ChunkFilters.fs) | 1 | 3 | 21 | 0 | 25 |
-| **Total** | **61** | **56** | **37** | **1** | **155** |
+| **Total** | **62** | **56** | **36** | **1** | **155** |
 
 Before the split the totals were 63, 43, 23 and 17 (146). The extra
-bindings mostly reflect forwarding functions. The 61 distinct production
-references now come from five files:
+bindings mostly reflect forwarding functions. The 62 distinct production
+references now come from six files:
 
 - [StackChunk](../src/StackProcessing.Core/StackChunk.fs): 53,
   including [forwarders](../src/StackProcessing.Core/StackChunk.fs).
   Six now refer to internals directly: vector convolution with supplied
   axes, noise validation, seed selection, application, replacement levels
   and binned accumulation.
+- [StackPoints](../src/StackProcessing.Core/StackPoints.fs#L387): one,
+  `castChunkToFloat32` for non-Float32 inputs to the rolling detectors.
+  This was previously reachable only from local tests or benchmarks.
 - [StackFFT](../src/StackProcessing.Core/StackFFT.fs#L260): five transforms
   and shifts, plus three plan cache classes excluded from the count.
 - [StackConvolve](../src/StackProcessing.Core/StackConvolve.fs#L97): one,
@@ -136,9 +139,9 @@ vector-axis wrappers, `convolveVectorComponentsNativeAxisFloat32` and
 `nativeAxes`. The stage still uses `FloatAxes` and
 `convolveVectorComponentsWith`.
 
-The 37 local test/benchmark-only bindings comprise 16 directly named
+The 36 local test/benchmark-only bindings comprise 15 directly named
 wrappers and 21 filter helpers. They cover generic and byte axis paths,
-distance, four stencils and two cast conveniences. Preserve the
+distance, four stencils and `castFloat32ToChunk`. Preserve the
 [kernel tests](../tests/StackProcessing.Tests/ChunkTests.fs#L1401),
 [backend tests](../tests/StackProcessing.Tests/BackendTests.fs#L1099) and
 [axis benchmark](../benchmarks/StackProcessing.Benchmarks/Program.fs#L7102).

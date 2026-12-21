@@ -573,7 +573,31 @@ let suite =
                 check uint16
                 check int16
                 check int32
-                check float32)
+                check uint32
+                check float32
+                check float)
+
+        testCase "wide geometry preserves low bits through all three plane operations" <| fun _ ->
+            balanced (fun () ->
+                let check (values:'T[]) =
+                    let c = Chunk.create<'T> (3UL,1UL,1UL) |> Chunk.withIndex (11,22,33)
+                    try
+                        values.AsSpan().CopyTo(Chunk.span c)
+                        let before = (KernelBackend.snapshot()).Calls
+                        let runs =
+                            [ (fun () -> ChunkCore.NativeKernels.resample2D false 3u 1u 1. 1. c)
+                              (fun () -> ChunkCore.NativeKernels.resizePair false 3u 1u 1. 1. 0.5 c c)
+                              (fun () -> euler2DTransform (0.,0.,0.) (0.,0.) c) ]
+                        for run in runs do
+                            let result = run ()
+                            try Expect.sequenceEqual ((Chunk.span result).ToArray()) values "No Float32 conversion"
+                            finally Chunk.decRef result
+                        checkCalls before 3L
+                    finally Chunk.decRef c
+                check [|16777217u; UInt32.MaxValue; 1u|]
+                check [|1.00000000001; -2.00000000001; 0.125|]
+                Expect.throwsT<NotSupportedException> (fun () ->
+                    StackChunk.resample2DNative<int64> "linear" 1u 1u 1. 1. |> ignore) "No narrowing fallback")
 
         testCase "geometry resize and resample keep Z ties and repeated end planes" <| fun _ ->
             balanced (fun () ->
@@ -589,6 +613,17 @@ let suite =
                 check (resize 1u 1u 5u "nearest") [0s;1s;1s;2s;2s]
                 check (resize 1u 1u 5u "linear") [0s;0s;1s;2s;2s]
                 check (resample 1. 1. 2. "linear") [0s;0s;1s;2s;2s;2s]
+                let ties expected (plan:SlimPipeline.Plan<unit,Chunk<'T>>) =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let results = plan |> SlimPipeline.Plan.drainList "wide resize"
+                    try
+                        Expect.equal (results |> List.map (fun c -> (Chunk.span c)[0])) expected "Z samples"
+                        checkCalls before (int64 expected.Length)
+                    finally List.iter Chunk.decRef results
+                source (1UL <<< 26) |> coordinateZ<uint32> 1u 1u 3u
+                |> resize 1u 1u 5u "linear" |> ties [0u;0u;1u;2u;2u]
+                source (1UL <<< 26) |> coordinateZ<double> 1u 1u 3u
+                |> resample 1. 1. 2. "linear" |> ties [0.;0.5;1.;1.5;2.;2.]
                 source (1UL <<< 26) |> coordinateZ<int16> 1u 1u 3u
                 |> resize 1u 1u 9u "linear" >=> take 2u |> sink)
 
@@ -1489,6 +1524,9 @@ let suite =
                                         if typeof<'T> = typeof<float32> then
                                             let x,y = Convert.ToDouble(box a[i]),Convert.ToDouble(box b[i])
                                             Expect.isTrue (Math.Abs(x-y) <= 1e-6*(1.+Math.Abs y)) "Float32 interpolation"
+                                        elif typeof<'T> = typeof<double> then
+                                            let x,y = Convert.ToDouble(box a[i]),Convert.ToDouble(box b[i])
+                                            Expect.isTrue (Math.Abs(x-y) <= 1e-12*(1.+Math.Abs y)) "Float64 interpolation"
                                         else Expect.equal a[i] b[i] "Round only after Z"
                                 finally Chunk.decRef actual
                             finally Chunk.decRef expected
@@ -1535,6 +1573,8 @@ let suite =
                     check (fun i -> uint16 (i*521))
                     check (fun i -> int16 ((i-60)*521))
                     check (fun i -> (i-60)*30000001)
+                    check (fun i -> uint32 i * 30000001u)
+                    check (fun i -> float (i-60)/17.)
                     check (fun i -> float32 (i-60)/17.f))
 
             testCase "distance slabs and geometry return rentals on rejected native inputs" <| fun _ ->

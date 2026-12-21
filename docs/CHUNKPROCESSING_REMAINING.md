@@ -5,8 +5,28 @@ records what actually runs, the [caller audit](CHUNKFUNCTIONS_AUDIT.md) covers t
 and the [binding handover](CHUNKPROCESSING_REQUIREMENTS.md) includes historical requests as
 well as open ones. Check the current .NET binding before requesting a new function.
 
-Detector update: StackProcessing after `32760545`, ChunkProcessing `0fffbca`.
-The priorities below are recommendations, not commitments from ChunkProcessing.
+## Audit snapshot
+
+StackProcessing `chunkProcessingBackend` after `fa4ee514`, ChunkProcessing
+`main` at `1ac3f94`. Pending FFT work is outside this audit.
+**StackProcessing owns data movement, lifetime
+and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
+
+- The [Release call-site audit](STACKPROCESSING_CORE_AUDIT.md#binding-coverage)
+  found **57 of 68 method families and 230 of 302 signatures** in use.
+  All ten rolling detector additions and all 24 geometry signatures are
+  referenced. The remaining 72 comprise 56 in unused families and 16
+  convenience overloads of operations using caller workspace.
+  These counts do not measure throughput
+  or the fraction of computation migrated.
+- The [direct caller inventory](CHUNKFUNCTIONS_AUDIT.md#current-callers)
+  found 62 production entry points and 56 helpers among 155 bindings.
+  Rolling detectors now use `castChunkToFloat32`. The other 37 bindings
+  all have local test, benchmark or sibling callers. No further deletion
+  is justified solely by the counts.
+- Reran the sequenced Release StackProcessing suite: **185/185 passed**.
+  See [detector results](CHUNKPROCESSING_RESULTS.md#rolling-detectors)
+  for numerical differences, memory measurements and platform limits.
 
 ## What is complete
 
@@ -27,22 +47,41 @@ The priorities below are recommendations, not commitments from ChunkProcessing.
   The public DSL routes are unchanged. See the [production audit](STACKPROCESSING_CORE_AUDIT.md#production-cleanup-audit).
 - [Float32 clamp](CHUNKPROCESSING.md#float32-clamp) dispatches to Rust for
   every bound pair. The last production F# SIMD fallback is gone.
+- [Geometry](CHUNKPROCESSING_RESULTS.md#geometry-and-phase-follow-up)
+  now uses UInt32 and Float64 directly for resampling, resize and Euler
+  transforms. All eight scalar types are covered. Convolution remains
+  restricted to its six supported types.
+- The [phase approximation](#phase-approximation) uses the rolling detector
+  scheduler. No managed Double volume detector remains.
 
 ## Recommended next steps
 
 The [first host fixes](STACKPROCESSING_CORE_AUDIT.md#host-fixes) are in place
 for window coordinates and support, serial state, partial consumption,
 label replay and affine output streaming. Measure temporary storage and
-replay throughput for multi-slab labels. Budget data-dependent equivalences,
-detector scratch and the dense pair-distance result separately; the planner
-cannot infer point count from input image size.
+replay throughput for multi-slab labels. Budget equivalences, variable-length point lists
+and dense pair-distance results separately from fixed scratch storage.
 
-| Order | Work | Who can act now? | Decision |
-|---|---|---|---|
-| 1 | UInt32 and Float64 geometry | StackProcessing | [Six overloads are available](STACKPROCESSING_CORE_AUDIT.md#binding-coverage). Separate geometry dispatch from convolution. |
-| 2 | Short dense 16-bit equalization | ChunkProcessing, binding improvement needed | Validate once per replay, not once per chunk. |
-| 3 | Direct stats | StackProcessing, API review | Decide whether to retain reconstruction from sample variance before requesting a new merge contract. |
-| 4 | Int64 and UInt64 pixels | Both projects, proposed extension | Specify individual operations, not blanket support. |
+| Priority | Work | Next action |
+|---|---|---|
+| 1. Binding request | Batched symmetric 3 x 3 eigensystems | Expose Rust computation over planar spans, without one call per voxel. |
+| 2. Binding improvement | Short dense 16-bit equalization | Validate once per replay, not once per chunk. |
+
+These are recommendations, not commitments from ChunkProcessing. Direct
+statistics and 64-bit pixel support are separate API decisions below.
+ChunkProcessing lists short dense replay and exact 64-bit pixels in
+`notes/GITHUB_ISSUES.md` as deferred proposals, not shipped APIs.
+
+### Tensor eigensystems: request a batched interface
+
+The migrated Hessian responses do not replace the general
+[per-voxel eigensystem stages](../src/StackProcessing.Core/StackChunk.fs#L1218).
+Rust has `tensor::eigen3`, but no corresponding batched .NET call. Supply
+six independent symmetric component spans and caller-owned output spans.
+Support eigenvalues alone and a selected eigenvector without allocating
+a full eigenbasis. Specify component and eigenvalue order, precision and
+degeneracy policy first. Compare vectors up to sign and repeated-eigenvalue
+subspaces by projector. Keep plane allocation and scheduling in the host.
 
 ### Binary morphology
 
@@ -69,30 +108,34 @@ before removing the host loop. Never concatenate chunks to amortize validation.
 
 [Integrated](CHUNKPROCESSING.md#rolling-keypoints): Harris, Forstner,
 LoG, Hessian and DoG (including SIFT candidates). See [measurements and
-selection changes](CHUNKPROCESSING_RESULTS.md#rolling-detectors). The
-separate phase-congruency approximation still materializes Double volumes.
-Do not equate its absolute Laplacian / (gradient magnitude + epsilon)
-response with a standard phase-congruency kernel. Review its definition
-before requesting another binding. Validate the migrated paths on other
-platforms and account for data-dependent point lists separately.
+selection changes](CHUNKPROCESSING_RESULTS.md#rolling-detectors).
+Peak active chunk bytes stayed constant at depths 16, 32 and 128 for fixed settings. This does not bound emitted
+points or total RSS. Each stream advances sequentially; concurrent
+enumerations were tested, not multi-worker acceleration within a stream.
+Repeat on Windows and Linux and with representative scientific data.
+
+On the four Float32 fixtures LoG and DoG retained all 17 and 51 selected
+points respectively, in order. Near a strict threshold the Float32 scores
+can change selection. Hessian Blob moved one symmetric peak from X=4 to
+X=5. Keep these cases as numerical regressions, not reasons to loosen ties.
 
 Studio now starts Harris at k = 0.005. For a positive semidefinite 3D
 tensor, det <= trace^3 / 27, so the former 0.04 cannot give a positive
 response in exact arithmetic. Explicit k values are still honored.
-Before Rust detector integration, the UInt8 TIFF stacks below gave these
-point counts at rho = 1.5, with zero live chunks after each run:
+UInt8 TIFF checks at rho = 1.5 and k = 0.005:
 
-| Dataset | Sigma | Threshold | Stride | k = 0.04 | k = 0.005 |
+| Dataset | Sigma | Threshold | Stride | Before | Rolling |
 |---|---:|---:|---:|---:|---:|
-| objects | 3 | 0.1 | 16 | 0 | 8 |
-| rotatingBoxes | 1 | 0.03 | 8 | 0 | 34 |
+| objects | 3 | 0.1 | 16 | 8 | 9 |
+| rotatingBoxes | 1 | 0.03 | 8 | 34 | 34 |
 
+The additional point in `objects` was (7,6,7), also at strides 1, 7 and 64.
 These are detection checks, not a quality ranking. Thresholds depend
 on intensity units: scaling input by c scales the Harris response by c^6.
 
 ### DoG scheduling
 
-The [rolling schedule](../src/StackProcessing.Core/StackKeypoints.fs#L143)
+The [rolling schedule](../src/StackProcessing.Core/StackKeypoints.fs#L159)
 is implemented **in StackProcessing**. This also covers the
 current SIFT candidate stage, not descriptors or orientation.
 
@@ -101,15 +144,25 @@ current SIFT candidate stage, not descriptors or orientation.
   across groups and pad only outside the physical stack.
 - Schedule ChunkProcessing blur calls and subtraction
   `D[i] = G[i+1] - G[i]`. Reuse shared blurs. StackProcessing rents,
-  retains, advances and releases all planes, including across workers.
+  retains, advances and releases the planes across output groups.
 - Supply one complete neighborhood to the [stateless selector](CHUNKPROCESSING_REQUIREMENTS.md#hessian-log-and-dog-integrated).
   Read signed scores at the returned offsets before recycling the center.
   Associate scale `sigma[i]`, restore global coordinates and emit in
   scale/Z/Y/X order within each group.
-- Budget live source support, intermediates, selector indices and output
-  separately. At fixed scales, stride and worker count, verify bounded
-  peak storage as depth grows, partition-independent results, and balanced
-  returns on completion, failure and cancellation.
+- For Gaussian radii `r[i]` and maximum `R`, keep `R + r[i] + 1` planes
+  per scale to align the Z positions. Add two shared blur planes and
+  three planes per difference scale, plus XY scratch, padding, selector
+  indices and point groups. Plane storage depends on scale count and
+  radii, not total depth. Check returns on completion, failure and cancellation.
+
+### Phase approximation
+
+[Integrated](../src/StackProcessing.Core/StackPoints.fs#L440) with existing
+plane bindings. This preserves `abs(Laplacian) / (gradient magnitude + 1e-6)`,
+not a standard phase congruency algorithm. The [Float32 comparison](CHUNKPROCESSING_RESULTS.md#geometry-and-phase-follow-up)
+matched all selected coordinates on four fixtures. Recheck near-zero
+gradients on representative inputs before considering any fusion. No
+phase-specific binding is required. A new definition is a separate decision.
 
 ## Remaining direct chunk work
 
@@ -147,13 +200,20 @@ offsets, seeds and object IDs are separate contracts.
 
 ## Other candidates to investigate
 
-| Area | Potential numerical work | What stays in StackProcessing |
+The [module audit](STACKPROCESSING_CORE_AUDIT.md#delegation-by-module)
+details the call paths. These are candidates for profiling, not measured
+bottlenecks. A Rust implementation alone does not establish a usable .NET
+binding or equivalent behavior.
+
+| Area | Remaining work or mismatch | Keep in StackProcessing |
 |---|---|---|
-| Bias correction | Masked and unmasked sufficient statistics, correction | Ordered merges, fitting policy and two-sweep replay |
-| Connected objects and holes | Local labeling, face equivalences, relabeling | Cross-slab identity, connectivity, frontier retirement and ordered emission |
-| Mesh and measurements | Marching cubes cells, area and voxel reductions | Global Z, spacing, seam ownership and output order |
-| Registration and resampling | Matching, scoring supplied RANSAC draws, interpolation | Sampling, transform conventions, origins, bounds and scheduling |
-| Complex64 and thresholds | Pointwise complex operations, Otsu/moments on compact histograms | Stream reduction and metadata; no FFT change |
+| Pointwise and vector math | Generic cases still run in F#. Spatial min/max is not pairwise min/max. Dot/cross against a constant is not field against field. | Type dispatch, vector layout and plane lifetime |
+| Range, shift and clamp | Non-Float32 paths use Float32 temporaries. Specify precision around 2^24 before fusing. Vector stretch extrapolates; scalar stretch clamps. | Active spans and destinations |
+| Bias correction | Avoid per-pixel basis allocations with masked/unmasked normal equations and correction into a supplied slice. | Ordered merges, fitting policy and two-sweep replay |
+| Connected objects and holes | Dense Rust labeling cannot replace a streaming frontier. Investigate local labeling, face equivalences and relabeling on borrowed planes. | Cross-slab identity, frontier retirement, boundary protection and ordered emission |
+| Mesh and measurements | Avoid copying each plane pair. Preserve the six-tetrahedra split and winding; support bounded output or just area. Voxel counting must reject bytes other than 0 and 1. | Global Z, spacing, seam ownership and output order |
+| Registration and resampling | Rust matching, slice shift and affine sampling need suitable .NET bindings. Check ties, sign, origins and independent input planes. | Draws, iteration, transform conventions, bounds and scheduling |
+| Thresholds and Complex64 | Rust has Otsu/moments and complex component operations, not the required .NET routes. Check bin coordinates, ties and layout. | Histogram reduction, metadata and FFTW plans |
 
 Revisit [multi-plane convolution](CHUNKPROCESSING_REQUIREMENTS.md#optional-batch-experiment)
 only if measured call overhead warrants it. Compare batches of 1, 2, 4 and 8
