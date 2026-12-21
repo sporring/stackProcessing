@@ -410,7 +410,8 @@ name = "sp-tiff-probe"
 version = "0.1.0"
 dependencies = [
  "fast-tiff-lib",
- "tiff-reader",
+ "tiff-reader 0.11.1",
+ "tiff-reader 0.11.1 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -447,10 +448,33 @@ dependencies = [
 [[package]]
 name = "tiff-core"
 version = "0.11.1"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "tiff-core"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e31583daf7ed4f02bb4266142e5b8cf64b6ff3518739130706dfef7a220e4b2"
 dependencies = [
  "thiserror",
+]
+
+[[package]]
+name = "tiff-reader"
+version = "0.11.1"
+dependencies = [
+ "flate2",
+ "lerc-core",
+ "lerc-reader",
+ "lru",
+ "memmap2",
+ "ndarray",
+ "parking_lot",
+ "thiserror",
+ "tiff-core 0.11.1",
+ "weezl",
 ]
 
 [[package]]
@@ -467,7 +491,7 @@ dependencies = [
  "ndarray",
  "parking_lot",
  "thiserror",
- "tiff-core",
+ "tiff-core 0.11.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "weezl",
 ]
 

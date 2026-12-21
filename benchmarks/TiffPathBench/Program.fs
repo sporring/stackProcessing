@@ -22,7 +22,7 @@ let private usage () =
 TiffPathBench
 
 Commands:
-  probe --reader bitmiracle|mapped|file --mode read|random|thick|volume|copy|thick-copy|threshold|gaussian --input PATH --pixel-type UInt8|UInt16|Float32 [--repeat N] [--group N]
+  probe --reader bitmiracle|mapped|file|file-uncached|into --mode read|random|thick|volume|copy|thick-copy|threshold|gaussian --input PATH --pixel-type UInt8|UInt16|Float32 [--repeat N] [--group N]
   generate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits]
   copy --pixel-type UInt8|UInt16|Float32 --input DIR --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits] [--repeat N]
 """

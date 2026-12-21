@@ -12,6 +12,7 @@ use tiff_reader::TiffFile;
 enum Input {
     Mapped(TiffStack),
     File(TiffFile),
+    Into(tiff_reader_into::TiffFile),
 }
 
 #[derive(Default)]
@@ -21,6 +22,21 @@ struct Reader {
 }
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+// Registry and checkout have identical APIs but distinct Rust types.
+macro_rules! file_layout {
+    ($file:expr, $page:expr) => {{
+        let f = $file.ifd($page)?;
+        (
+            f.width(),
+            f.height(),
+            f.samples_per_pixel(),
+            f.bits_per_sample()?[0],
+            f.sample_format()?[0],
+            $file.ifd_count(),
+        )
+    }};
+}
 
 impl Input {
     // Limit this experiment to scalar u8, u16 and f32. No display conversion.
@@ -43,17 +59,8 @@ impl Input {
                     stack.frame_count(),
                 )
             }
-            Self::File(file) => {
-                let f = file.ifd(page)?;
-                (
-                    f.width(),
-                    f.height(),
-                    f.samples_per_pixel(),
-                    f.bits_per_sample()?[0],
-                    f.sample_format()?[0],
-                    file.ifd_count(),
-                )
-            }
+            Self::File(file) => file_layout!(file, page),
+            Self::Into(file) => file_layout!(file, page),
         };
         if w == 0
             || h == 0
@@ -91,20 +98,36 @@ unsafe extern "C" fn probe_drop(reader: *mut Reader) {
 
 // layout points to four writable u32s. Discard the previous mapping before opening.
 #[no_mangle]
-unsafe extern "C" fn probe_open(
+unsafe extern "C" fn probe_open_v2(
     reader: *mut Reader,
     path: *const c_char,
-    mapped: i32,
+    backend: i32,
     layout: *mut u32,
 ) -> i32 {
     guard(|| {
         let reader = &mut *reader;
         reader.input = None;
         let path = CStr::from_ptr(path).to_str()?;
-        let input = if mapped != 0 {
-            Input::Mapped(TiffStack::open(path)?)
-        } else {
-            Input::File(TiffFile::open(path)?)
+        let input = match backend {
+            0 => Input::File(TiffFile::open(path)?),
+            1 => Input::Mapped(TiffStack::open(path)?),
+            2 => Input::File(TiffFile::open_with_options(
+                path,
+                tiff_reader::OpenOptions {
+                    block_cache_bytes: 0,
+                    block_cache_slots: 0,
+                    ..Default::default()
+                },
+            )?),
+            3 => Input::Into(tiff_reader_into::TiffFile::open_with_options(
+                path,
+                tiff_reader_into::OpenOptions {
+                    block_cache_bytes: 0,
+                    block_cache_slots: 0,
+                    ..Default::default()
+                },
+            )?),
+            _ => return Err("unknown reader".into()),
         };
         let shape = input.layout(0)?;
         ptr::copy_nonoverlapping(shape.as_ptr(), layout, shape.len());
@@ -113,16 +136,25 @@ unsafe extern "C" fn probe_open(
     })
 }
 
+// Matching sequential layout in Readers.fs. Accumulate over one traversal.
+#[repr(C)]
+struct Metrics {
+    scratch: u64,
+    copied: u64,
+    into_pages: u64,
+    tile_fallback_bytes: u64,
+}
+
 // dst is an exclusive pinned subspan of exactly one active plane.
 #[no_mangle]
-unsafe extern "C" fn probe_read(
+unsafe extern "C" fn probe_read_v2(
     reader: *mut Reader,
     page: u32,
     width: u32,
     height: u32,
     dst: *mut u8,
     len: u32,
-    held: *mut u64,
+    metrics: *mut Metrics,
 ) -> i32 {
     guard(|| {
         let reader = &mut *reader;
@@ -134,6 +166,7 @@ unsafe extern "C" fn probe_read(
             return Err("TIFF shape/type mismatch".into());
         }
         let out = slice::from_raw_parts_mut(dst, len as usize);
+        let stats = &mut *metrics;
         match input {
             Input::Mapped(stack) => {
                 stack.frame(index)?.read_into(
@@ -142,12 +175,20 @@ unsafe extern "C" fn probe_read(
                     &mut [out],
                     &mut reader.scratch,
                 )?;
-                *held = reader.scratch.held_bytes() as u64;
+                stats.scratch = stats.scratch.max(reader.scratch.held_bytes() as u64);
             }
             Input::File(file) => {
                 let plane = file.read_image_bytes(index)?;
-                *held = plane.capacity() as u64;
+                stats.scratch = stats.scratch.max(plane.capacity() as u64);
                 out.copy_from_slice(&plane);
+                stats.copied += u64::from(len);
+            }
+            Input::Into(file) => {
+                file.read_image_bytes_into(index, out)?;
+                stats.into_pages += 1;
+                if file.ifd(index)?.is_tiled() {
+                    stats.tile_fallback_bytes += u64::from(len);
+                }
             }
         }
         Ok(())

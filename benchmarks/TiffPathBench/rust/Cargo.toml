@@ -11,3 +11,4 @@ crate-type = ["cdylib"]
 [dependencies]
 fast-tiff-lib = "=0.29.0"
 tiff-reader = { version = "=0.11.1", default-features = false }
+tiff_reader_into = { package = "tiff-reader", path = "../../../../geotiff-rust/tiff-reader", default-features = false }

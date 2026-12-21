@@ -10,14 +10,21 @@ open SlimPipeline
 open StackProcessing
 module Chunk = StackCore.Chunk
 
+[<Struct; StructLayout(LayoutKind.Sequential)>]
+type private Metrics =
+    val mutable Scratch: uint64
+    val mutable Copied: uint64
+    val mutable IntoPages: uint64
+    val mutable TileFallbackBytes: uint64
+
 [<DllImport("sp_tiff_probe", CallingConvention=CallingConvention.Cdecl)>]
 extern nativeint private probe_new()
 [<DllImport("sp_tiff_probe", CallingConvention=CallingConvention.Cdecl)>]
 extern void private probe_drop(nativeint reader)
 [<DllImport("sp_tiff_probe", CallingConvention=CallingConvention.Cdecl)>]
-extern int private probe_open(nativeint reader, [<MarshalAs(UnmanagedType.LPUTF8Str)>] string path, int mapped, [<Out>] uint32[] layout)
+extern int private probe_open_v2(nativeint reader, [<MarshalAs(UnmanagedType.LPUTF8Str)>] string path, int backend, [<Out>] uint32[] layout)
 [<DllImport("sp_tiff_probe", CallingConvention=CallingConvention.Cdecl)>]
-extern int private probe_read(nativeint reader, uint32 page, uint32 w, uint32 h, nativeint dst, uint32 length, uint64& held)
+extern int private probe_read_v2(nativeint reader, uint32 page, uint32 w, uint32 h, nativeint dst, uint32 length, Metrics& metrics)
 
 [<DllImport("libSystem.dylib")>]
 extern int private getrusage(int who, [<Out>] int64[] usage)
@@ -44,11 +51,18 @@ let private files path =
         ext = ".tiff" || ext = ".tif")
     |> Seq.sort |> Seq.toArray
 
-let private rust<'T when 'T:equality> reader mapped path volume group (order:int[]) (scratch:uint64 ref) =
+let private rust<'T when 'T:equality> reader backend path volume group (order:int[]) (metrics:Metrics ref) =
     let paths = if volume then [|path|] else files path
+    let adapter =
+        match backend with
+        | "file" -> 0
+        | "mapped" -> 1
+        | "file-uncached" -> 2
+        | "into" -> 3
+        | _ -> invalidArg "backend" backend
     let shape = Array.zeroCreate<uint32> 4
     let openFile i =
-        if probe_open(reader,paths[i],mapped,shape) <> 0 then failwith $"Cannot open {paths[i]}"
+        if probe_open_v2(reader,paths[i],adapter,shape) <> 0 then failwith $"Cannot open {paths[i]}"
         if not volume && shape[3] <> 1u then failwith "Use volume mode for multipage TIFF."
     openFile 0
     let w,h = shape[0],shape[1]
@@ -66,14 +80,14 @@ let private rust<'T when 'T:equality> reader mapped path volume group (order:int
                 let z = index (first+j)
                 if not volume && (first+j <> 0 || z <> 0) then openFile z
                 let page = if volume then uint z else 0u
-                let mutable held = 0UL
                 let pin = GCHandle.Alloc(c.Bytes,GCHandleType.Pinned)
                 try
                     let dst = pin.AddrOfPinnedObject() + nativeint (j*bytes)
-                    if probe_read(reader,page,w,h,dst,uint bytes,&held) <> 0 then
+                    if probe_read_v2(reader,page,w,h,dst,uint bytes,&metrics.contents) <> 0 then
                         failwith $"Read failed at Z={z}"
                 finally pin.Free()
-                scratch.Value <- max scratch.Value held
+            if backend = "into" && metrics.Value.IntoPages <> uint64 (first+n) then
+                failwith "Missing read-into dispatch"
             if group > 1 then c
             else c |> Chunk.withIndex (0,0,index first) |> Chunk.withSourceDepth (uint depth)
         with _ ->
@@ -82,7 +96,7 @@ let private rust<'T when 'T:equality> reader mapped path volume group (order:int
     init (1+(count-1)/group) (uint64 bytes * uint64 group) load
 
 let private sourceFor<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
-    backend reader path mode group scratch =
+    backend reader path mode group metrics =
     let order =
         if mode = "random" then
             let indices = Array.init (files path).Length id
@@ -90,7 +104,7 @@ let private sourceFor<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) 
             indices
         else [||]
     if backend <> "bitmiracle" then
-        rust<'T> reader (if backend = "mapped" then 1 else 0) path (mode = "volume") group order scratch
+        rust<'T> reader backend path (mode = "volume") group order metrics
     else
         let src = sourceWithOptimizer false (1UL <<< 40)
         match mode with
@@ -115,17 +129,17 @@ let private digest (plan:Plan<unit,Chunk<'T>>) =
 
 let run<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType>
     backend mode path repeat groupSize =
-    if not (List.contains backend ["mapped";"file";"bitmiracle"]) then invalidArg "backend" backend
     if repeat < 1 || repeat % 2 = 0 then invalidArg "repeat" "Expected a positive odd repeat count"
     if groupSize < 1 then invalidArg "group" "Expected a positive group size"
     let group = if mode = "thick" || mode = "thick-copy" then groupSize else 1
     let writes = List.contains mode ["copy";"thick-copy";"threshold";"gaussian"]
     if not writes && not (List.contains mode ["read";"random";"thick";"volume"]) then invalidArg "mode" mode
     let temp = if writes then Directory.CreateTempSubdirectory("sp-tiff-").FullName else ""
-    let scratch = ref 0UL
+    let metrics = ref (Metrics())
     let withInput consume =
+        metrics.Value <- Metrics()
         let reader = if backend = "bitmiracle" then 0n else probe_new()
-        try sourceFor<'T> backend reader path mode group scratch |> consume
+        try sourceFor<'T> backend reader path mode group metrics |> consume
         finally if reader <> 0n then probe_drop reader
     let measure () =
         if writes then
@@ -144,25 +158,24 @@ let run<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> Valu
         let allocation = GC.GetTotalAllocatedBytes(true) - allocated
         let stats = Chunk.stats()
         if stats.Live <> 0L || stats.Created <> stats.Released then failwith "Unbalanced chunk pool"
-        timer.Elapsed.TotalMilliseconds, allocation, stats
+        timer.Elapsed.TotalMilliseconds, allocation, stats, metrics.Value
     try
-        let first,_,_ = measure()
+        let first,_,_,_ = measure()
         let warm = Array.init repeat (fun _ -> measure())
         let peak = peakRss()
-        let workspace = scratch.Value
-        let ms,allocated,stats = (warm |> Array.sortBy (fun (t,_,_) -> t))[repeat/2]
+        let ms,allocated,stats,native = (warm |> Array.sortBy (fun (t,_,_,_) -> t))[repeat/2]
         let hash,bytes =
             if not writes then withInput digest
             elif mode = "threshold" then source (1UL <<< 40) |> read<byte> temp ".tiff" |> digest
             else source (1UL <<< 40) |> read<'T> temp ".tiff" |> digest
         if (Chunk.stats()).Live <> 0L then failwith "Validation leaked chunks"
-        let copied = if backend = "file" then bytes * (if mode = "threshold" then int64 sizeof<'T> else 1L) else 0L
         let inputBytes = if mode = "threshold" then bytes * int64 sizeof<'T> else bytes
         let result =
             {| reader=backend; mode=mode; bytes=inputBytes; digest=hash; cold_ms=first; ms=ms
-               warm_ms=warm |> Array.map (fun (t,_,_) -> t); allocated=allocated; rss=peak
+               warm_ms=warm |> Array.map (fun (t,_,_,_) -> t); allocated=allocated; rss=peak
                rentals=stats.Created; peak_chunks=stats.PeakLive; peak_bytes=stats.PeakLiveBytes
-               scratch=workspace; copied=copied |}
+               scratch=native.Scratch; copied=native.Copied; into_pages=native.IntoPages
+               tile_fallback_bytes=native.TileFallbackBytes |}
         printfn "%s" (System.Text.Json.JsonSerializer.Serialize result)
     finally
         if writes then Directory.Delete(temp,true)

@@ -11,19 +11,28 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DLL = Path(os.getenv("TIFF_BENCH_DLL", HERE / "bin/Release/net10.0/TiffPathBench.dll")).resolve()
 NATIVE = Path(os.getenv("TIFF_BENCH_NATIVE", ROOT / "tmp/tiff-probe/cargo/release")).resolve()
-READERS = ("bitmiracle", "mapped", "file")
+READERS = ("bitmiracle", "mapped", "file", "file-uncached", "into")
 
 
-def compare(source, dtype, mode, repeat=3, group=8, readers=READERS):
+def probe(source, dtype, mode, reader, repeat, group):
     env = dict(os.environ, DOTNET_TieredCompilation="0")
     loader = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
     env[loader] = os.pathsep.join(filter(None, [str(NATIVE), env.get(loader)]))
+    args = ["dotnet", str(DLL), "probe", "--reader", reader, "--input", str(source),
+            "--mode", mode, "--pixel-type", dtype, "--repeat", str(repeat), "--group", str(group)]
+    record = subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, env=env)
+    row = json.loads(record.stdout.strip().splitlines()[-1])
+    if row["reader"] != reader or (reader == "into") != (row["into_pages"] > 0):
+        raise ValueError(f"Incorrect dispatch for {reader}: {source}, {mode}")
+    if row["copied"] != (row["bytes"] if reader in ("file", "file-uncached") else 0):
+        raise ValueError(f"Unexpected adapter copy count for {reader}: {source}, {mode}")
+    return row
+
+
+def compare(source, dtype, mode, repeat=3, group=8, readers=READERS):
     rows = []
     for reader in readers:
-        args = ["dotnet", str(DLL), "probe", "--reader", reader, "--input", str(source),
-                "--mode", mode, "--pixel-type", dtype, "--repeat", str(repeat), "--group", str(group)]
-        record = subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, env=env)
-        row = json.loads(record.stdout.strip().splitlines()[-1])
+        row = probe(source, dtype, mode, reader, repeat, group)
         row.update(dataset=source.name, dtype=dtype, group=group if mode.startswith("thick") else 1,
                    order="reverse" if readers == READERS[::-1] else "normal")
         if rows and (row["bytes"], row["digest"]) != (rows[0]["bytes"], rows[0]["digest"]):

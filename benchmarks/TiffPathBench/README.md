@@ -15,7 +15,13 @@ case, with separate first and warm passes, peak RSS, managed allocations,
 and chunk counts/bytes. Include opening and planning in timings. Compare
 like-for-like outputs with the same BitMiracle sink. Never clean user data.
 
-## Decision
+## Current experiment
+
+The [read-into comparison](READ_INTO.md) adds the local geotiff-rust
+reader and a cache-matched registry control. The original measurements
+below predate these additions; keep them as a historical baseline.
+
+## Initial decision
 
 Keep BitMiracle in production. Advance **fast-tiff-lib for immutable,
 one-file-per-plane stacks** to a larger trial, not a blanket replacement.
@@ -33,8 +39,8 @@ a highly compressible ramp. Two results matter for predictable streaming:
   reclaimable; this is not evidence of a chunk leak. The file reader
   stayed near 71-73 MiB and beat BitMiracle, but copied every plane.
 
-Next compare a bounded file-backed read-into implementation and a
-persistent BitMiracle volume handle. Vary depth at fixed plane size,
+The follow-up tests a file-backed read-into implementation. A persistent
+BitMiracle volume handle remains untested. Vary depth at fixed plane size,
 measure page faults and run on real data larger than RAM, network storage,
 Linux and Windows. Test malformed files, tiled, RGB, complex, OME and
 BigTIFF semantics before broadening coverage. No writer change proposed.
@@ -123,6 +129,10 @@ reads reduced 64 rentals to eight and raised peak chunk payload from
 From repository root, with the usual [build prerequisites](../../README.md),
 matching ChunkProcessing artifacts, Rust/Cargo, a C toolchain and Python
 with NumPy and tifffile. No Rust TIFF library is needed by normal builds.
+The experimental Cargo project requires a sibling `../geotiff-rust`
+checkout with `tiff-reader`'s `read_image_bytes_into` (tested at `b848415`).
+Cargo uses its working tree in addition to the pinned registry release.
+Rebuild both the Rust probe and .NET benchmark together.
 The native output directory below is the runner default; override it with
 `TIFF_BENCH_NATIVE`. Use a fresh input directory for generation.
 
