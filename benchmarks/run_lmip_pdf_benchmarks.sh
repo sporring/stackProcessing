@@ -23,6 +23,7 @@ Environment overrides:
                           when present, otherwise python3.
   MATLAB_EXE              MATLAB executable. Default: matlab.
   MAIN_BACKENDS           Default: stackprocessing,python-skimage-scipy,cpp-itk,matlab.
+  STACKPROCESSING_TIFF    Report default: chunkprocessing (requires the native TIFF library).
   DATE_STAMP              Output suffix. Default: current date as YYYYMMDD.
 EOF
 }
@@ -76,6 +77,7 @@ fi
 date_stamp="${DATE_STAMP:-$(date +%Y%m%d)}"
 matlab_exe="${MATLAB_EXE:-matlab}"
 main_backends="${MAIN_BACKENDS:-stackprocessing,python-skimage-scipy,cpp-itk,matlab}"
+export STACKPROCESSING_TIFF="${STACKPROCESSING_TIFF:-chunkprocessing}"
 
 stackprocessing_dll="benchmarks/StackProcessing.Benchmarks/bin/Release/net10.0/StackProcessing.Benchmarks.dll"
 itk_exe="benchmarks/cpp-itk/build/benchmark_itk"
@@ -219,6 +221,7 @@ for repeat_index in $(seq 1 "$convolve_repeat"); do
           --input "$input_dir" \
           --output "$output_dir" \
           --kernel-size 7 \
+          --native true \
           --workers "$workers"
       run rm -rf "$output_dir"
     done

@@ -1354,8 +1354,7 @@ let private runChunkThresholdTyped<'T when 'T: equality and 'T: (new: unit -> 'T
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> ReferenceThreshold.thresholdNative<'T> thresholdValue
-    >=> StackChunk.castToUInt8<'T>
+    >=> StackChunk.threshold<'T> (thresholdValue: double)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1398,7 +1397,7 @@ let private runChunkBinaryDilate input output radius thresholdValue workers avai
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ReferenceThreshold.thresholdBinary thresholdByte
+    >=> StackChunk.threshold<uint8> thresholdByte
     >=> dilation
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1434,7 +1433,7 @@ let private runChunkConnectedComponents input output thresholdValue windowSize w
     let labeled =
         src
         |> read<uint8> input ".tiff"
-        >=> ReferenceThreshold.thresholdBinary thresholdByte
+        >=> StackChunk.threshold<uint8> thresholdByte
         >=> labelStage
 
     match output with
@@ -1682,12 +1681,6 @@ let private runChunkMedianNativeNthFloat32 input output radius workers available
     >=> write<float32> output ".tiff"
     |> sink
     0
-
-let private runChunkMedianStandardUInt8 input output radius availableMemory =
-    if radius < 2u || radius > 40u then
-        runChunkMedianNativeNthUInt8 input output radius 3 availableMemory
-    else
-        runChunkMedianPhYBandsUInt8 input output radius 3 availableMemory
 
 let private splitChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     let name = $"splitChunkThick.{typeof<'T>.Name}"
@@ -4058,7 +4051,7 @@ let private run opts =
         | "threshold", UInt8 -> runChunkThresholdTyped<uint8> input output thresholdValue availableMemory
         | "threshold", UInt16 -> runChunkThresholdTyped<uint16> input output thresholdValue availableMemory
         | "threshold", Float32 -> runChunkThresholdTyped<float32> input output thresholdValue availableMemory
-        | "median", UInt8 -> runChunkMedianStandardUInt8 input output radius availableMemory
+        | "median", UInt8 -> runChunkMedianNativeNthUInt8 input output radius workerCount availableMemory
         | "median", UInt16 -> runChunkMedianNativeNthUInt16 input output radius workerCount availableMemory
         | "median", Float32 -> runChunkMedianNativeNthFloat32 input output radius workerCount availableMemory
         | "median-ph", UInt8 -> runChunkMedianPhUInt8 input output radius availableMemory
