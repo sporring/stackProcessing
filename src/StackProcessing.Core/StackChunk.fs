@@ -1300,7 +1300,7 @@ let inline divide<'T when 'T: equality
 let private compareStage name op f =
     let original (a:Chunk<'T>) b = map2Chunk name f a b
     let memory n = n * uint64 (2 * chunkElementBytes<'T> + 1)
-    if typeof<'T> = typeof<byte> || typeof<'T> = typeof<uint16> || typeof<'T> = typeof<float32> then
+    if typeof<'T> = typeof<byte> || typeof<'T> = typeof<uint16> || typeof<'T> = typeof<float32> || NativeKernels.isWideInteger<'T> then
         pairStage name (KernelBackend.comparePair op) memory
     else releaseBinaryChunk name original memory
 
@@ -1477,25 +1477,16 @@ let invertIntensityFloat32 (maximum: double) : Stage<Chunk<float32>, Chunk<float
     floatPass (KernelBackend.Scalar(KernelBackend.Minus,true,float32 maximum)) $"chunkInvertIntensityFloat32.{maximum}"
 
 let private thresholdMask<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> level =
-    let t = typeof<'T>
-    let supported =
-        t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16> ||
-        t = typeof<uint32> || t = typeof<int32> || t = typeof<float32> || t = typeof<double>
-    KernelBackend.require $"threshold {t.Name}" supported
+    KernelBackend.require $"threshold {typeof<'T>.Name}" (NativeKernels.isScalar<'T> || NativeKernels.isWideInteger<'T>)
     NativeKernels.threshold<'T> level
 
 let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (threshold: double)
+    (threshold: IConvertible)
     : Stage<Chunk<'T>, Chunk<uint8>> =
     let compute = thresholdMask<'T> threshold
-    let mapper _debug chunk =
-        try
-            compute chunk |> Chunk.withSameIndex chunk
-        finally
-            Chunk.decRef chunk
-
-    Stage.map $"chunkThreshold.{typeof<'T>.Name}.{threshold}" mapper id id
-
+    releaseUnaryChunk $"chunkThreshold.{typeof<'T>.Name}.{threshold}"
+        (fun chunk -> compute chunk |> Chunk.withSameIndex chunk)
+        (fun n -> chunkMemoryNeed<'T> n + n)
 
 let thresholdLocatedNativeUInt8
     (threshold: double)
@@ -2206,7 +2197,6 @@ let histogramFixedBinsReducer<'T when 'T: equality and 'T: (new: unit -> 'T) and
     histogramLeftEdgesReducer<'T> edges
 
 let private replayStage name bins keyBytes (start: unit -> Chunk<'T> -> Chunk<'T>) =
-    if NativeKernels.isScalar<'T> then KernelBackend.require name true
     let modelBytes = (24UL + keyBytes) * uint64 bins + 8UL
     orderedMap name modelBytes start
 
@@ -2217,11 +2207,15 @@ let histogramEqualizationDense<'T when 'T: equality and 'T: (new: unit -> 'T) an
     orderedMap name (16UL * uint64 counts.Length + 8UL) (ChunkCore.ChunkReplay.prepareDense<'T> counts)
 
 let histogramEqualizationLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (histogram: LeftEdgeHistogram) =
-    replayStage $"chunkHistogramEqualizationLeftEdges.{typeof<'T>.Name}" histogram.Counts.Length 8UL
+    let name = $"chunkHistogramEqualizationLeftEdges.{typeof<'T>.Name}"
+    if NativeKernels.isScalar<'T> then KernelBackend.require name true
+    replayStage name histogram.Counts.Length 8UL
         (fun () -> ChunkKernel.histogramEqualizationLeftEdgesMapper<'T> histogram)
 
 let histogramEqualizationSparse<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (counts: Map<'T,uint64>) =
-    replayStage $"chunkHistogramEqualizationSparse.{typeof<'T>.Name}" counts.Count (uint64 chunkElementBytes<'T>)
+    let name = $"chunkHistogramEqualizationSparse.{typeof<'T>.Name}"
+    KernelBackend.require name (NativeKernels.isScalar<'T> || NativeKernels.isWideInteger<'T>)
+    replayStage name counts.Count (uint64 chunkElementBytes<'T>)
         (fun () -> ChunkKernel.histogramEqualizationSparseMapper<'T> counts)
 
 let private leftEdgeHistogram (FixedEdges(first, last, bins)) (counts: Map<float, uint64>) : LeftEdgeHistogram =
@@ -2379,15 +2373,6 @@ let sobelYNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) a
     StackConvolve.sobelYNativeParallelCollect<'T> workers
 let sobelZNativeParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> workers =
     StackConvolve.sobelZNativeParallelCollect<'T> workers
-
-let medianNativeNthElementUInt8 radius = StackMedian.medianNativeNthElementUInt8 radius
-let medianNativeNthElementUInt8ParallelCollect radius workers = StackMedian.medianNativeNthElementUInt8ParallelCollect radius workers
-let medianNativeNthElementUInt16 radius = StackMedian.medianNativeNthElementUInt16 radius
-let medianNativeNthElementUInt16ParallelCollect radius workers = StackMedian.medianNativeNthElementUInt16ParallelCollect radius workers
-let medianNativeNthElementInt32 radius = StackMedian.medianNativeNthElementInt32 radius
-let medianNativeNthElementInt32ParallelCollect radius workers = StackMedian.medianNativeNthElementInt32ParallelCollect radius workers
-let medianNativeNthElementFloat32 radius = StackMedian.medianNativeNthElementFloat32 radius
-let medianNativeNthElementFloat32ParallelCollect radius workers = StackMedian.medianNativeNthElementFloat32ParallelCollect radius workers
 
 let binaryDilateZonohedral radius =
     StackBinaryMorphology.binaryDilateZonohedral radius

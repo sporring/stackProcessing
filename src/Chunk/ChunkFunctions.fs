@@ -300,7 +300,7 @@ module ChunkFunctions =
         if not inputPixels.IsEmpty then
             NativeKernels.widenBytes inputPixels (outputPixels.Slice(0,inputPixels.Length))
 
-    let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) (chunk: Chunk<'T>) =
+    let thresholdToUInt8Chunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: IConvertible) (chunk: Chunk<'T>) =
         NativeKernels.threshold<'T> threshold chunk
 
 

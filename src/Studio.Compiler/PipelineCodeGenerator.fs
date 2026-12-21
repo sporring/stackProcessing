@@ -84,8 +84,9 @@ module PipelineCodeGenerator =
         if hasSuffix [ suffix ] trimmed then
             trimmed
         else
-            match tryParseFloat trimmed with
-            | Some parsed when Double.IsFinite parsed && parsed = Math.Truncate parsed ->
+            // A Double cannot distinguish adjacent integer literals above 2^53.
+            match Decimal.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture) with
+            | true, parsed when parsed = Decimal.Truncate parsed ->
                 let integerText = parsed.ToString("0", CultureInfo.InvariantCulture)
                 $"{integerText}{suffix}"
             | _ ->
@@ -1627,14 +1628,8 @@ module PipelineCodeGenerator =
             let afterZ = parameterValue "afterZ"
             $">=> cropSides<{pixelType}> {beforeX} {afterX} {beforeY} {afterY} {beforeZ} {afterZ}"
         | "SmoothWMedian" ->
-            let pixelType = pixelTypeNameFromParameter "type" "Float32" node
             let radius = parameterValue "radius"
-            let radius = $"(int ({radius}))"
-            match pixelType with
-            | "uint8" -> $">=> medianUInt8 {radius}"
-            | "uint16" -> $">=> medianUInt16 {radius}"
-            | "int" | "int32" -> $">=> medianInt32 {radius}"
-            | _ -> $">=> medianFloat32 {radius}"
+            $">=> median (int ({radius}))"
         | "GradientMagnitudeSquared" ->
             let sigma = "1.0"
             let windowSize = parameterValue "windowSize" |> optionUInt
@@ -1686,7 +1681,7 @@ module PipelineCodeGenerator =
                 $">=> binaryContourWindowed {fullyConnected} {windowSize}"
         | "BinaryMedian" ->
             let radius = parameterValue "radius"
-            $">=> medianUInt8 (int ({radius}))"
+            $">=> median (int ({radius}))"
         | "RemoveSmallObjects" ->
             let maximumVolume = parameterValue "maximumVolume"
             let connectivity = parameterValue "connectivity"
@@ -1778,7 +1773,19 @@ module PipelineCodeGenerator =
             $">=> addPoissonNoise {lambda}"
         | "Threshold" ->
             let pixelType = pipelinePixelType "Float32"
-            let threshold = parameterValue "threshold"
+            let level = parameterExpression "threshold"
+            let threshold =
+                match pixelType, level.IsLinked with
+                | ("int64" | "uint64"), false ->
+                    // Keep fractional levels for the stage's ceiling rule.
+                    match Decimal.TryParse(level.Value, NumberStyles.Float, CultureInfo.InvariantCulture) with
+                    | true, n when n = Decimal.Truncate n ->
+                        let bounded =
+                            if pixelType = "uint64" then Math.Clamp(n, 0M, decimal UInt64.MaxValue)
+                            else Math.Clamp(n, decimal Int64.MinValue, decimal Int64.MaxValue)
+                        numericLiteralForPixelType pixelType (bounded.ToString(CultureInfo.InvariantCulture))
+                    | _ -> parameterValue "threshold"
+                | _ -> parameterValue "threshold"
             $">=> threshold {threshold}"
         | "Erode" ->
             let radius = parameterValue "radius"

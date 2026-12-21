@@ -145,7 +145,7 @@ let suite =
                     Expect.equal src.RefCount.Value 1 "Caller still owns source"
                 finally Chunk.decRef src)
 
-        testCase "replay: unbound 64-bit integers keep sparse interpolation and binned occurrence ranks" <| fun _ ->
+        testCase "replay: wide sparse uses native interpolation while binned occurrence ranks stay local" <| fun _ ->
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
                 let sparse = Map.ofList [-8L,2UL; 8L,2UL]
@@ -154,7 +154,7 @@ let suite =
                     let src = plane pixels
                     try
                         let dst = run src
-                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Host replay"
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Integer replay"
                         finally Chunk.decRef dst
                     finally Chunk.decRef src
                 check signed [|-8L;0L;8L|] [|-6L;0L;2L|]
@@ -163,7 +163,30 @@ let suite =
                     { LeftEdges = [|0.;16.|]; Counts = [|2UL;2UL|] }
                 let unsigned = ChunkCore.ChunkFunctions.histogramEqualizationLeftEdgesMapper<uint64> edges
                 check unsigned [|0UL;15UL;16UL;UInt64.MaxValue|] [|2UL;6UL;10UL;14UL|]
-                checkCalls before 0L)
+                checkCalls before 3L)
+
+        testCase "wide replay keeps adjacent keys, full signed range and partition-independent ranks" <| fun _ ->
+            balanced (fun () ->
+                let b = 1UL <<< 53
+                let pixels = [|b+1UL;b;b+1UL;b|]
+                let model = plane pixels |> AsyncSeq.singleton |> one (imageHistogram ())
+                Expect.equal model.Counts (Map.ofList [b,2UL;b+1UL,2UL]) "Distinct histogram keys"
+                let before = (KernelBackend.snapshot()).Calls
+                let run stage parts =
+                    parts |> AsyncSeq.ofSeq |> AsyncSeq.map plane |> apply stage
+                    |> AsyncSeq.map (fun dst ->
+                        try (Chunk.span dst).ToArray()
+                        finally Chunk.decRef dst)
+                    |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
+                let stage = histogramEqualization model
+                Expect.sequenceEqual (run stage [pixels]) pixels "Adjacent keys above 2^53"
+                let signed = histogramEqualization (Map.ofList [Int64.MinValue,1UL;Int64.MaxValue,1UL])
+                Expect.sequenceEqual (run signed [[|Int64.MinValue;0L;Int64.MaxValue|]])
+                    [|-(1L <<< 62);0L;(1L <<< 62)-1L|] "Exact interpolation across the signed domain"
+                let replay = histogramEqualization (Map.ofList [b,2UL;b+16UL,2UL])
+                for parts in [ [[|b;b+8UL;b|]]; [[|b|];[|b+8UL;b|]] ] do
+                    Expect.sequenceEqual (run replay parts) [|b+2UL;b+8UL;b+6UL|] "Ranks reset; gaps do not advance"
+                checkCalls before 9L)
 
         testCase "replay: nonfinite pixels and native failure cleanup" <| fun _ ->
             balanced (fun () ->
@@ -993,7 +1016,35 @@ let suite =
                 check 1.00000001 [|nanf;0.f;1.f;2.f;3.f;infinityf|] mask
                 check 1.00000001 [|nan;1.;1.00000001;2.;3.;infinity|] mask
                 check nan [|nan;-infinity;-1.;0.;1.;infinity|] (Array.zeroCreate 6)
-                checkCalls before 11L)
+                let b = 1UL <<< 53
+                check (b+1UL) [|0UL;b;b+1UL;b+2UL;UInt64.MaxValue-1UL;UInt64.MaxValue|] mask
+                check (-int64 b-1L) [|Int64.MinValue;-int64 b-2L;-int64 b-1L;-int64 b;0L;Int64.MaxValue|] mask
+                check infinity [|0UL;UInt64.MaxValue-1UL;UInt64.MaxValue;UInt64.MaxValue;UInt64.MaxValue;UInt64.MaxValue|] mask
+                check 1.1 [|Int64.MinValue;1L;2L;3L;4L;Int64.MaxValue|] mask
+                checkCalls before 15L)
+
+        testCase "wide stage contracts reject unsupported calls and budget both buffers" <| fun _ ->
+            let stage = threshold<uint64> UInt64.MaxValue
+            Expect.equal (stage.MemoryNeed (SlimPipeline.Single 7UL)) (SlimPipeline.Single 63UL) "Seven inputs and masks"
+            Expect.throwsT<ArgumentException> (fun () -> threshold<uint64> "123" |> ignore) "No string coercion"
+            Expect.throwsT<ArgumentException> (fun () -> threshold<int64> true |> ignore) "No boolean coercion"
+            Expect.throwsT<NotSupportedException> (fun () -> median<int16> 1 |> ignore) "No Int16 plane binding"
+            Expect.throwsT<NotSupportedException> (fun () -> maximumFilter3D<float32> () |> ignore) "No Float32 plane binding"
+
+        testCase "wide pair comparisons dispatch all six relations without floating conversion" <| fun _ ->
+            balanced (fun () ->
+                let before = (KernelBackend.snapshot()).Calls
+                let check (a:'T) b c =
+                    for stage,expected in
+                        [equal<'T>, [|0uy;0uy;1uy|]; notEqual<'T>, [|1uy;1uy;0uy|]
+                         less<'T>, [|1uy;0uy;0uy|]; lessEqual<'T>, [|1uy;0uy;1uy|]
+                         greater<'T>, [|0uy;1uy;0uy|]; greaterEqual<'T>, [|0uy;1uy;1uy|]] do
+                        let dst = AsyncSeq.singleton (plane [|a;b;c|],plane [|b;a;c|]) |> one stage
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected stage.Name
+                        finally Chunk.decRef dst
+                check (UInt64.MaxValue-1UL) UInt64.MaxValue 0UL
+                check Int64.MinValue (Int64.MinValue+1L) Int64.MaxValue
+                checkCalls before 12L)
 
         testCase "located Zarr byte threshold keeps layout and index" <| fun _ ->
             balanced (fun () ->
@@ -1075,6 +1126,32 @@ let suite =
             checkUInt16 (gaussianFilterXYZ 1. None 1. (Some 1u) 1. (Some 1u)) 3 1 1 3 1
                 [|46155us;32012us;29087us|] [|29629us;35087us;21917us|]
 
+        testCase "wide reflected extrema use independent planes, singleton axes and a partial tail" <| fun _ ->
+            balanced (fun () ->
+                let check (stage:Stage<Chunk<'T>,Chunk<'T>>) rows expected =
+                    let sources = Array.map plane rows
+                    let saved = sources |> Array.map (fun src -> Array.copy src.Bytes)
+                    let before = (KernelBackend.snapshot()).Calls
+                    try
+                        let output =
+                            sources |> AsyncSeq.ofSeq |> AsyncSeq.map Chunk.incRef |> apply stage
+                            |> AsyncSeq.map (fun dst ->
+                                try (Chunk.span dst).ToArray()
+                                finally Chunk.decRef dst)
+                            |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                        Expect.equal output expected "Clipped Z and XY neighborhoods"
+                        sources |> Array.iteri (fun i src -> Expect.sequenceEqual src.Bytes saved[i] "Source and inactive bytes")
+                        checkCalls before (int64 rows.Length)
+                    finally Array.iter Chunk.decRef sources
+                let u = UInt64.MaxValue
+                let rows = [|[|u;u-1UL;u-2UL|];[|u;u;u|];[|u;u;u|];[|0UL;u;u|]|]
+                check (minimumFilter3D ()) rows
+                    [|[|u-1UL;u-2UL;u-2UL|];[|u-1UL;u-2UL;u-2UL|];[|0UL;0UL;u|];[|0UL;0UL;u|]|]
+                check (maximumFilter3D ()) rows (Array.create 4 (Array.create 3 u))
+                let s = Int64.MinValue
+                check (maximumFilter3D ()) [|[|s;s+1L;s|]|] [|[|s+1L;s+1L;s+1L|]|]
+                check (minimumFilter3D ()) [|[|s|]|] [|[|s|]|])
+
         testCase "typed medians match full sorted cubes with zero exterior" <| fun _ ->
             let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (convert:int -> 'T) radius w h d =
                 balanced (fun () ->
@@ -1111,15 +1188,17 @@ let suite =
                         sources |> Array.iteri (fun i c -> Expect.sequenceEqual c.Bytes saved[i] "Source and tails")
                         checkCalls before (int64 d)
                     finally Array.iter Chunk.decRef sources)
-            check (medianUInt8 1) byte 1 5 3 5
-            check (medianUInt16 1) (fun n -> uint16 (n*311)) 1 5 3 5
-            check (medianInt32 1) (fun n -> n-115) 1 5 3 5
-            check (medianFloat32 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
-            check (StackMedian.medianNativeNthElementUInt16 2) uint16 2 1 1 1
-            check (StackMedian.medianNativeNthElementUInt8 0) byte 0 3 1 2
+            check (median 1) (fun n -> UInt64.MaxValue-uint64 n) 1 5 3 5
+            check (median 1) (fun n -> Int64.MinValue+int64 n) 1 1 3 7
+            check (median 1) byte 1 5 3 5
+            check (median 1) (fun n -> uint16 (n*311)) 1 5 3 5
+            check (median 1) (fun n -> n-115) 1 5 3 5
+            check (median 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
+            check (StackMedian.median<uint16> 2 1) uint16 2 1 1 1
+            check (StackMedian.median<byte> 0 1) byte 0 3 1 2
 
-            check (medianUInt8 1) byte 1 5 3 1
-            check (medianUInt8 32) byte 32 1 1 67
+            check (median 1) byte 1 5 3 1
+            check (median 32) byte 32 1 1 67
 
         if not missing then
             testCase "integer convolution fused witnesses and signed saturation" <| fun _ ->
@@ -1578,12 +1657,16 @@ let suite =
                       (fun () -> gaussianFilter<float32> 0. None |> ignore)
                       (fun () -> binaryDilate 3u |> ignore)
                       (fun () -> binaryErode 3u |> ignore)
-                      (fun () -> medianInt32 1 |> ignore)
+                      (fun () -> median<int32> 1 |> ignore)
                       (fun () -> sobelMagnitude () |> ignore)
                       (fun () -> StackChunk.resample2DNative<byte> "linear" 3u 2u 1. 1. |> ignore)
                       (fun () -> signedDistanceBand 2u 3u |> ignore) ]
                 let selections =
                     [ (fun () -> threshold<int16> -1.5 |> ignore)
+                      (fun () -> threshold<uint64> UInt64.MaxValue |> ignore)
+                      (fun () -> median<int64> 1 |> ignore)
+                      (fun () -> minimumFilter3D<uint64> () |> ignore)
+                      (fun () -> histogramEqualization<int64,_> (Map.ofList [0L,1UL]) |> ignore)
                       (fun () -> histogramEqualization<uint16,_> (Map.ofList [0us,1UL]) |> ignore)
                       (fun () -> histogramEqualization<byte,_> (ChunkCore.ChunkFunctions.UInt8Counts (Array.create 256 1UL)) |> ignore)
                       (fun () -> symmetricMatrixEigensystem () |> ignore)
@@ -1771,7 +1854,7 @@ let suite =
         if not missing then
             testCase "slow consumer bounds long halo and disposal returns worker rentals" <| fun _ ->
                 for stage in [StackConvolve.convolveNativeZParallelCollect<float32> (Array.create 65 1.f) 3
-                              StackMedian.medianNativeNthElementFloat32ParallelCollect 32 3] do
+                              StackMedian.median<float32> 32 3] do
                     balanced (fun () ->
                         let mutable read = 0
                         let mutable written = 0

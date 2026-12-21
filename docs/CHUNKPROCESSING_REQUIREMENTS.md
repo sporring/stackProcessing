@@ -7,7 +7,8 @@ C++ exports. No further upstream work is needed to remove those exports.
 See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating
 older requests below as outstanding. Only TIFF remains in lowlevel.
 [Batched symmetric eigensystems and prepared replay](CHUNKPROCESSING_NUMERICS.md)
-are integrated as of ChunkProcessing `a6a1ef9`.
+are integrated as of ChunkProcessing `a6a1ef9`. [Issue #8](CHUNKPROCESSING_INTEGER64.md)
+is integrated for the .NET operations delivered in `1b2cb73`.
 
 Handover baseline: ChunkProcessing `68f9e20` with its working-tree
 handover, StackProcessing `92a533c0`. Check the current bindings before adding

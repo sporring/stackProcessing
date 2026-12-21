@@ -76,7 +76,7 @@ command when that checkout changes. The matching .NET and native libraries
 go into `lib/`. The separate `lowlevel/` library provides TIFF only.
 [FFT plans](docs/FFT_INTEGRATION.md), [batched symmetric eigensystems and
 prepared replay](docs/CHUNKPROCESSING_NUMERICS.md) require ChunkProcessing
-`a6a1ef9` or compatible. There is no backend selector. See the
+`1b2cb73` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md)). There is no backend selector. See the
 [build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
 for prebuilt libraries and verification.
 

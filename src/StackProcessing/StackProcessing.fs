@@ -595,7 +595,7 @@ let otsuThreshold () : Stage<'H, float> =
         id
 
 let finiteDiffKernel1D = StackChunk.finiteDiffKernel1D
-let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) =
+let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: IConvertible) =
     StackChunk.threshold<'T> threshold
 let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (lower: double) (upper: double) =
     StackChunk.thresholdRange<'T> lower upper
@@ -813,14 +813,12 @@ let sobelY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T 
     StackChunk.sobelYNativeParallelCollect<'T> stackProcessingWorkers
 let sobelZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
     StackChunk.sobelZNativeParallelCollect<'T> stackProcessingWorkers
-let medianUInt8 radius =
-    StackChunk.medianNativeNthElementUInt8ParallelCollect radius stackProcessingWorkers
-let medianUInt16 radius =
-    StackChunk.medianNativeNthElementUInt16ParallelCollect radius stackProcessingWorkers
-let medianInt32 radius =
-    StackChunk.medianNativeNthElementInt32ParallelCollect radius stackProcessingWorkers
-let medianFloat32 radius =
-    StackChunk.medianNativeNthElementFloat32ParallelCollect radius stackProcessingWorkers
+let median<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> radius =
+    StackMedian.median<'T> radius stackProcessingWorkers
+let minimumFilter3D<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    StackMedian.extrema<'T> true stackProcessingWorkers
+let maximumFilter3D<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    StackMedian.extrema<'T> false stackProcessingWorkers
 let addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean std =
     StackChunk.addNormalNoise<'T> mean std
 let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =

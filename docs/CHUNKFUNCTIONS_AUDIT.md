@@ -79,8 +79,8 @@ historical comparisons use a separate pre-migration build, e.g.
 - **ChunkHistogram** owns the shared sparse dictionary counter, direct
   count addition, edge validation and binned accumulation.
 - **ChunkReplay** prepares ordered equalization and holds per-mapper
-  ranks. Bound types bypass the host sparse conversion branches, which
-  have been removed. The host still supports unbound numeric paths.
+  ranks. All ten numeric types use native sparse replay. Only wide
+  left-edge replay still needs host arithmetic.
 - **ChunkFilters** owns direct kernel adapters, vector component validation,
   assembly and failure cleanup. [StackChunk](../src/StackProcessing.Core/StackChunk.fs)
   still supplies region-aware axis callbacks and schedules the windows.
@@ -107,7 +107,7 @@ and [measurements](CHUNKPROCESSING_RESULTS.md#ordered-replay-and-noise).
   bins, including zero counts. [Prepared replay](CHUNKPROCESSING_NUMERICS.md)
   now handles all explicit dense 8/16-bit models. Do not join chunks.
 - **64-bit integers are not Float64.** Preserve direct Int64/UInt64 to
-  Float32 conversion, saturation, sparse and binned replay, and the
+  Float32 conversion, saturation, binned replay, and the
   unseeded samplers until their contracts are replaced or explicitly
   retired. Test around 2^53 and both integer limits. Seeded noise uses
   only the eight bound types. The [stage](../src/StackProcessing.Core/StackChunk.fs)

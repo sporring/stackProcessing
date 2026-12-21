@@ -134,6 +134,10 @@ let comparePair op (a:Chunk<'T>) (b:Chunk<'T>) : Chunk<byte> =
             Native.CompareInto(code,samples<uint16> a.Bytes a.ByteLength,samples<uint16> b.Bytes b.ByteLength,Chunk.span dst)
         elif typeof<'T> = typeof<float32> then
             Native.CompareInto(code,samples<float32> a.Bytes a.ByteLength,samples<float32> b.Bytes b.ByteLength,Chunk.span dst)
+        elif typeof<'T> = typeof<int64> then
+            Native.CompareInto(code,samples<int64> a.Bytes a.ByteLength,samples<int64> b.Bytes b.ByteLength,Chunk.span dst)
+        elif typeof<'T> = typeof<uint64> then
+            Native.CompareInto(code,samples<uint64> a.Bytes a.ByteLength,samples<uint64> b.Bytes b.ByteLength,Chunk.span dst)
         else invalidArg "a" "Unsupported comparison type.")
 
 let range lo hi (src:Chunk<float32>) : Chunk<byte> =

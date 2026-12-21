@@ -15,7 +15,7 @@ let main args =
 
     src
     |> read<float32> input ".tiff"
-    >=> medianFloat32 1
+    >=> median 1
     >=> cast<_, uint8>
     >=> write output ".tiff"
     |> sink

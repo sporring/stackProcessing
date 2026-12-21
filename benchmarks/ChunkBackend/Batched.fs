@@ -43,3 +43,25 @@ let run () =
                            "system", StackChunk.symmetricMatrixEigensystemFloat32 1] do
             measure name 16 stage (fun () -> Chunk.incRefVector input) Chunk.decRefVector
     finally Chunk.decRefVector input
+
+// Uniform masses with an integral CDF midpoint and integral gap interpolation.
+let wide () =
+    for bins,n,depth in [16,4096,64;4096,65536,8] do
+        let key i = uint64 (2*bins*i)
+        let model = Map.ofList [for i in 0..bins-1 -> key i,1UL]
+        let stage = StackChunk.histogramEqualizationSparse model
+        let c = Chunk.create<uint64> (uint64 n,1UL,1UL)
+        try
+            let position i = (i*37) % (2*bins-1)
+            for i = 0 to n-1 do (Chunk.span c)[i] <- uint64 (bins * position i)
+            let name = $"sparse-u64-{bins}"
+            let validate (dst:Chunk<uint64>) =
+                try
+                    for i = 0 to n-1 do
+                        if (Chunk.span dst)[i] <> uint64 ((bins-1)*(position i+1)) then
+                            failwithf "Incorrect sparse replay at %d" i
+                finally Chunk.decRef dst
+            AsyncSeq.singleton (Chunk.incRef c) |> (stage.Build()).Apply false
+            |> AsyncSeq.iter validate |> Async.RunSynchronously
+            measure name depth stage (fun () -> Chunk.incRef c) Chunk.decRef
+        finally Chunk.decRef c

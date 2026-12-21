@@ -2,7 +2,8 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs ChunkProcessing `a6a1ef9` or compatible.
+The current build needs ChunkProcessing `1b2cb73` or compatible. See
+[exact integer support](CHUNKPROCESSING_INTEGER64.md) for issue #8.
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
 
 ## FFT and tensor plans
@@ -142,7 +143,8 @@ No halo, concatenation, nested workers, extra image or per-sample interop.
   Float64 FMA and final nearest-even saturation supersede dense Float32
   intermediate rounding. Missing keys interpolate without consuming ranks.
   Test exact fixtures, signed offsets, zero counts, wrapping and nonfinite
-  samples. Keep Int64/UInt64 sparse and binned host paths.
+  samples. Int64/UInt64 sparse keys use exact native replay; their binned
+  models still use Float64 edges on the host.
 * Noise: `addNormalNoiseWithSeed seed mean stddev`,
   `addPoissonNoiseWithSeed seed lambda` and
   `addSaltAndPepperNoiseWithSeed seed probability pepper salt` accept a
@@ -328,8 +330,8 @@ Use the matching library and .NET wrapper, including `Volumes.g.cs`.
 The new overloads take contiguous spans, not lists of borrowed planes.
 
 - `threshold level` selects `Native.ThresholdInto(ReadOnlySpan<T>, T, Span<byte>)`
-  once at stage construction for signed and unsigned 8/16/32-bit integers,
-  Float32 and Float64. Round integer levels upward and clamp to T; convert
+  once at stage construction for signed and unsigned 8/16/32/64-bit integers,
+  Float32 and Float64. Pass wide levels as `L` or `UL` literals for exactness. Round integer levels upward and clamp to T; convert
   floating levels to T without rounding to integers. Compare inclusively,
   with NaN comparisons false. Return exactly 0 or 1. Preserve metadata, read only active bytes, rent one
   output and make one call per chunk regardless of depth. No halo or copy.
@@ -413,16 +415,17 @@ out of routine tests.
 
 ## What is wired up
 
-The public DSL is unchanged. The following dispatch counts apply to eligible inputs:
+Use `median radius` instead of the former type-suffixed stages. The following dispatch counts apply to eligible inputs:
 
 | DSL | Eligible | Successful calls |
 |---|---|---|
-| threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32, Float64 to byte | One per input |
+| threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64 to byte | One per input |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
 | convolve | Int8, UInt8, Int16, UInt16, Int32, Float32; finite odd kernels | One per output |
 | convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
 | gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
-| medianUInt8, medianUInt16, medianInt32, medianFloat32 | Nonnegative radius with feasible clipped input and scratch | One per output |
+| median | UInt8, UInt16, Int32, Float32, Int64, UInt64; nonnegative radius, clipped support | One per output |
+| minimumFilter3D, maximumFilter3D | Int64, UInt64; reflected 3x3x3 | One per output |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Eight scalar types | One per emitted plane, including repeated end pairs |
@@ -432,7 +435,7 @@ The public DSL is unchanged. The following dispatch counts apply to eligible inp
 | [clamp](#float32-clamp) | Float32, including reversed and non-finite bounds | One per nonempty input |
 | cast, vectorCast, scalar intensityStretch | Eight scalar types above | One per nonempty component or scalar chunk; zero for same-type copy |
 | computeStats, sumProjection, imageHistogramLeftEdges/FixedBins | Eight scalar types | One per chunk plus ordered statistics merges |
-| histogramEqualization | Eight types for keys and left edges, 8/16-bit integers for dense | Dense: one preparation per model and one call per chunk. Keys/bins: one preparation per enumeration and one call per nonempty chunk |
+| histogramEqualization | Ten types for keys, eight for left edges, 8/16-bit integers for dense | Dense: one preparation per model and one call per chunk. Keys/bins: one preparation per enumeration and one call per nonempty chunk |
 | symmetricMatrixEigenvalues, symmetricMatrixEigenvector, symmetricMatrixEigensystem | Six Float32 components | One per tensor chunk |
 | FFT | Full and packed XY, windowed XYZ, Zarr | One per XY plane and one per Z window or tile per direction |
 | addNormalNoise, addPoissonNoise, addSaltAndPepperNoise and WithSeed variants | Eight scalar types | One per active nonempty chunk; no-op copies on host |

@@ -45,6 +45,9 @@ let isScalar<'T> =
     t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> || t = typeof<int16> ||
     t = typeof<uint32> || t = typeof<int32> || t = typeof<float32> || t = typeof<double>
 
+// Wide support is operation-specific, not a widening of isScalar.
+let isWideInteger<'T> = typeof<'T> = typeof<int64> || typeof<'T> = typeof<uint64>
+
 type Noise =
     | Normal of mean:double * stddev:double
     | Poisson of lambda:double
@@ -188,6 +191,17 @@ let replay (op:Replay<'T>) (counts:uint64[]) (prefix:uint64[]) (rank:uint64[]) (
             match op with
             | Keys keys -> Native.EqualizeKeysInto(x,ReadOnlySpan<double>(unbox<double[]> (box keys)),c,p,r,y)
             | Bins edges -> Native.EqualizeBinsInto(x,ReadOnlySpan<double>(edges),c,p,r,y)
+        elif isWideInteger<'T> then
+            match op with
+            | Keys keys when typeof<'T> = typeof<int64> ->
+                Native.EqualizeKeysInto(samples<int64> src.Bytes src.ByteLength,
+                    ReadOnlySpan<int64>(unbox<int64[]> (box keys)),c,p,r,
+                    MemoryMarshal.Cast<byte,int64>(dst.Bytes.AsSpan(0,dst.ByteLength)))
+            | Keys keys ->
+                Native.EqualizeKeysInto(samples<uint64> src.Bytes src.ByteLength,
+                    ReadOnlySpan<uint64>(unbox<uint64[]> (box keys)),c,p,r,
+                    MemoryMarshal.Cast<byte,uint64>(dst.Bytes.AsSpan(0,dst.ByteLength)))
+            | Bins _ -> invalidArg "op" "64-bit integer replay requires exact keys."
         else invalidArg "src" "Unsupported equalization input.")
 
 let statisticsOf (src:Chunk<'T>) =
@@ -351,8 +365,14 @@ let cast (src:Chunk<'S>) : Chunk<'U> =
         else invalidArg "src" "Unsupported cast source.")
 
 // Resolve the overload and narrow the DSL level once, before the first chunk.
-let thresholdInto<'T when 'T:equality> (level:double) : Chunk<'T> -> Chunk<byte> -> unit =
-    let integer lo hi = Math.Clamp(Math.Ceiling level, lo, hi)
+let thresholdInto<'T when 'T:equality> (level:IConvertible) : Chunk<'T> -> Chunk<byte> -> unit =
+    if isNull level then nullArg "level"
+    match level with
+    | :? byte | :? sbyte | :? int16 | :? uint16 | :? int32 | :? uint32
+    | :? int64 | :? uint64 | :? float32 | :? double -> ()
+    | _ -> invalidArg "level" "Expected an integer or floating-point threshold."
+    let floating () = level.ToDouble(null)
+    let integer lo hi = Math.Clamp(Math.Ceiling (floating()), lo, hi)
     if typeof<'T> = typeof<byte> then
         let t = byte (integer 0. 255.)
         fun src dst -> Native.ThresholdInto(samples<byte> src.Bytes src.ByteLength, t, Chunk.span dst)
@@ -372,10 +392,29 @@ let thresholdInto<'T when 'T:equality> (level:double) : Chunk<'T> -> Chunk<byte>
         let t = int32 (integer (float Int32.MinValue) (float Int32.MaxValue))
         fun src dst -> Native.ThresholdInto(samples<int32> src.Bytes src.ByteLength, t, Chunk.span dst)
     elif typeof<'T> = typeof<float32> then
-        let t = float32 level
+        let t = float32 (floating())
         fun src dst -> Native.ThresholdInto(samples<float32> src.Bytes src.ByteLength, t, Chunk.span dst)
     elif typeof<'T> = typeof<double> then
-        fun src dst -> Native.ThresholdInto(samples<double> src.Bytes src.ByteLength, level, Chunk.span dst)
+        let t = floating()
+        fun src dst -> Native.ThresholdInto(samples<double> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<int64> then
+        let t =
+            match level with
+            | :? int64 as n -> n
+            | :? uint64 as n -> int64 (min n (uint64 Int64.MaxValue))
+            | _ ->
+                let n = integer (float Int64.MinValue) (float Int64.MaxValue)
+                if n >= float Int64.MaxValue then Int64.MaxValue else int64 n
+        fun src dst -> Native.ThresholdInto(samples<int64> src.Bytes src.ByteLength, t, Chunk.span dst)
+    elif typeof<'T> = typeof<uint64> then
+        let t =
+            match level with
+            | :? uint64 as n -> n
+            | :? int64 as n -> uint64 (max n 0L)
+            | _ ->
+                let n = integer 0. (float UInt64.MaxValue)
+                if n >= float UInt64.MaxValue then UInt64.MaxValue else uint64 n
+        fun src dst -> Native.ThresholdInto(samples<uint64> src.Bytes src.ByteLength, t, Chunk.span dst)
     else invalidArg "T" "Unsupported threshold sample type."
 
 let threshold<'T when 'T:equality> level =
@@ -471,6 +510,21 @@ let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
     let pass = Native.PlanGaussianAxis(sigma, Option.toNullable width)
     if pass.IsIdentity then None else Some (pass.Taps.ToArray())
 
+let extrema minimum (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
+    compute items[0].Size (fun dst ->
+        let w,h,_ = dst.Size
+        let src = ReadOnlySpan<Plane>(planes region items)
+        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        if typeof<'T> = typeof<int64> then
+            let output = MemoryMarshal.Cast<byte,int64>(active)
+            if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
+            else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
+        elif typeof<'T> = typeof<uint64> then
+            let output = MemoryMarshal.Cast<byte,uint64>(active)
+            if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
+            else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
+        else invalidArg "items" "Unsupported extrema type.")
+
 let median (radius:int) (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
     compute items[0].Size (fun dst ->
         let w,h,_ = dst.Size
@@ -499,6 +553,12 @@ let median (radius:int) (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
                 elif typeof<'T> = typeof<float32> then
                     Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,float32>(active),
                         (unbox<float32[]> (box scratch)).AsSpan(0,n),work)
+                elif typeof<'T> = typeof<int64> then
+                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int64>(active),
+                        (unbox<int64[]> (box scratch)).AsSpan(0,n),work)
+                elif typeof<'T> = typeof<uint64> then
+                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint64>(active),
+                        (unbox<uint64[]> (box scratch)).AsSpan(0,n),work)
                 else invalidArg "dst" "Unsupported median type."
             finally pool.Return scratch))
 

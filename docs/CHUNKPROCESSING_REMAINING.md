@@ -10,7 +10,7 @@ well as open ones. Check the current .NET binding before requesting a new functi
 StackProcessing `chunkProcessingBackend` after `fa4ee514`, ChunkProcessing
 `main` at `1ac3f94`. The counts below predate the
 [FFT retirement and tensor/replay update](CHUNKPROCESSING_NUMERICS.md)
-with `a6a1ef9`.
+with `a6a1ef9` and [issue #8](CHUNKPROCESSING_INTEGER64.md) with `1b2cb73`.
 **StackProcessing owns data movement, lifetime
 and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 
@@ -154,17 +154,15 @@ for callers and the reasons these are not drop-in substitutions.
   streaming merges use ordered partial moments. Check empty and singleton
   inputs, large offsets, merge order and precision before sharing code.
 
-## Proposed 64-bit pixel support
+## 64-bit pixel support
 
-The common binding set is signed and unsigned 8/16/32-bit integers plus
-Float32 and Float64. Some operations support fewer types. Rust `i64`/`u64`,
-NumPy `int64`/`uint64` and .NET `Int64`/`UInt64` exist, but that does not
-establish support for those pixels in a particular kernel. UInt64 counts,
-offsets, seeds and object IDs are separate contracts.
+[Issue #8 integrated](CHUNKPROCESSING_INTEGER64.md): inclusive threshold,
+six pairwise relations, reflected local extrema, median and exact sparse
+equalization. These additions do not widen the general eight-type gate.
 
-1. Prioritize operations that can preserve integer values exactly: comparisons
-   with typed bounds, extrema, median, sparse keys and relabeling. Avoid
-   Float64 keys and dense tables indexed by the entire domain.
+1. Nonzero labeling, EDT and coordinate sampling have Rust/Python
+   implementations, not new .NET plane bindings. Keep the existing host
+   contracts and streaming label joins. Relabeling is separate.
 2. Specify rounding, saturation, overflow and accumulator precision for casts,
    statistics, binned replay, noise and filters individually. Keep existing
    F# cases until replaced. Seeded noise currently covers the eight bound types.

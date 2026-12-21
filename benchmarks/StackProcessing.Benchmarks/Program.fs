@@ -1628,7 +1628,7 @@ let private runChunkMedianNativeNthUInt16 input output radius workers availableM
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> StackChunk.medianNativeNthElementUInt16ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1643,7 +1643,7 @@ let private runChunkMedianNativeNthUInt8 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> StackChunk.medianNativeNthElementUInt8ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1658,7 +1658,7 @@ let private runChunkMedianNativeNthInt32 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<int32> input ".tiff"
-    >=> StackChunk.medianNativeNthElementInt32ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<int32> output ".tiff"
     |> sink
     0
@@ -1673,7 +1673,7 @@ let private runChunkMedianNativeNthFloat32 input output radius workers available
     let src = benchmarkSource availableMemory
     src
     |> read<float32> input ".tiff"
-    >=> StackChunk.medianNativeNthElementFloat32ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<float32> output ".tiff"
     |> sink
     0

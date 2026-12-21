@@ -137,7 +137,7 @@ let private kernels (args: string[]) =
     setWorkers (int args[7])
     match op with
     | _ when scope="oracle" -> oracle dir op w h d k
-    | "median16" -> measure<uint16,uint16> dir scope w h d 1 (fun () -> medianUInt16 (k/2))
+    | "median16" -> measure<uint16,uint16> dir scope w h d 1 (fun () -> median (k/2))
     | "threshold" -> measure<uint16,byte> dir scope w h d 1 (fun () -> threshold 32767.2)
     | "gaussian" -> measure<float32,float32> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
     | "gaussian16" -> measure<uint16,uint16> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
@@ -153,6 +153,7 @@ let private kernels (args: string[]) =
 [<EntryPoint>]
 let main args =
     match args with
+    | [|"wide"|] -> Batched.wide(); 0
     | [|"batched"|] -> Batched.run(); 0
     | [|"fft";_;_;_;_;_|] -> Fft.run args; 0
     | _ when args.Length>0 && args[0]="fft" -> invalidArg "args" "Expected fft W H D (full-xy|xy|3d|zarr) rounds."

@@ -2,7 +2,6 @@
 namespace ChunkCore
 
 open System
-open System.Collections.Generic
 open System.Runtime.InteropServices
 open Chunk
 
@@ -28,43 +27,9 @@ module internal ChunkReplay =
              else NativeKernels.replay model counts prefix rank chunk)
             |> Chunk.withSameIndex chunk
 
-    // Sparse and left-edge helpers below retain the unbound Int64/UInt64 paths.
+    // Only the wide left-edge path still uses host arithmetic.
     let private totalCounts (counts: uint64[]) =
         counts |> Array.fold (fun acc count -> acc + count) 0UL
-
-    type private ExactEqualizationModel<'T when 'T: comparison> =
-        ('T * uint64)[] * Dictionary<'T, int> * uint64[] * uint64[] * float[] * float[] * float * float
-
-    let private exactEqualizationModel<'T when 'T: comparison> (counts: Map<'T, uint64>) : ExactEqualizationModel<'T> =
-        if counts.IsEmpty then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let ordered = counts |> Seq.map (fun pair -> pair.Key, pair.Value) |> Seq.sortBy fst |> Seq.toArray
-        let total = ordered |> Array.sumBy snd
-        if total = 0UL then
-            invalidArg "histogram" "Histogram equalization needs at least one counted pixel."
-
-        let minimum = ordered[0] |> fst |> box |> Convert.ToDouble
-        let maximum = ordered[ordered.Length - 1] |> fst |> box |> Convert.ToDouble
-        let scale =
-            if maximum = minimum then
-                0.0
-            else
-                (maximum - minimum) / float total
-
-        let indexByValue = Dictionary<'T, int>()
-        let cdfBefore = Array.zeroCreate<uint64> ordered.Length
-        let keys = Array.zeroCreate<float> ordered.Length
-        let representativeValues = Array.zeroCreate<float> ordered.Length
-        let mutable cumulative = 0UL
-        for index in 0 .. ordered.Length - 1 do
-            let value, count = ordered[index]
-            keys[index] <- Convert.ToDouble(value)
-            cdfBefore[index] <- cumulative
-            cumulative <- cumulative + count
-            representativeValues[index] <- minimum + (float cdfBefore[index] + 0.5 * float count) * scale
-            indexByValue[value] <- index
-        ordered, indexByValue, cdfBefore, Array.zeroCreate<uint64> ordered.Length, keys, representativeValues, minimum, scale
 
     let private leftEdgeEqualizationModel (edges: float[]) (counts: uint64[]) =
         let total = totalCounts counts
@@ -127,87 +92,17 @@ module internal ChunkReplay =
                 outputPixels[i] <- convert (equalizedSubIntensity counts cdfBefore cdfEnd seen outputMinimum scale bin)
             i <- i + 1
 
-    let private convertEqualizedGeneric<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: float) =
-        let t = typeof<'T>
-        if t = typeof<int64> then
-            box (ChunkScalarOps.clampRoundDoubleToInt64 value) :?> 'T
-        elif t = typeof<uint64> then
-            box (ChunkScalarOps.clampRoundDoubleToUInt64 value) :?> 'T
-        else
-            Convert.ChangeType(value, t) :?> 'T
-
-    let private interpolateExactEqualization (keys: float[]) (representativeValues: float[]) value =
-        if keys.Length = 0 then
-            value
-        elif value <= keys[0] then
-            representativeValues[0]
-        elif value >= keys[keys.Length - 1] then
-            representativeValues[representativeValues.Length - 1]
-        else
-            let mutable lo = 0
-            let mutable hi = keys.Length - 1
-            while hi - lo > 1 do
-                let mid = lo + (hi - lo) / 2
-                if keys[mid] <= value then
-                    lo <- mid
-                else
-                    hi <- mid
-
-            let leftKey = keys[lo]
-            let rightKey = keys[hi]
-            if rightKey = leftKey then
-                representativeValues[lo]
-            else
-                let t = (value - leftKey) / (rightKey - leftKey)
-                representativeValues[lo] + t * (representativeValues[hi] - representativeValues[lo])
-
-    let private histogramEqualizationSparseWithModel<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-        (model: ExactEqualizationModel<'T>)
-        (chunk: Chunk<'T>)
-        =
-        let ordered, indexByValue, cdfBefore, seen, keys, representativeValues, outputMinimum, scale = model
-        let output = create<'T> chunk.Size
-        try
-            let inputPixels = span<'T> chunk
-            let outputPixels = span<'T> output
-            for i in 0 .. inputPixels.Length - 1 do
-                match indexByValue.TryGetValue inputPixels[i] with
-                | true, index ->
-                    let _, count = ordered[index]
-                    let value =
-                        if count = 0UL then
-                            outputMinimum + float cdfBefore[index] * scale
-                        else
-                            let rank = seen[index]
-                            seen[index] <- rank + 1UL
-                            outputMinimum + (float cdfBefore[index] + float (rank % count) + 0.5) * scale
-                    outputPixels[i] <- convertEqualizedGeneric<'T> value
-                | false, _ ->
-                    let value = Convert.ToDouble(inputPixels[i])
-                    if Double.IsNaN value || Double.IsInfinity value then
-                        outputPixels[i] <- inputPixels[i]
-                    else
-                        outputPixels[i] <- convertEqualizedGeneric<'T> (interpolateExactEqualization keys representativeValues value)
-            output
-        with
-        | _ ->
-            decRef output
-            reraise()
-
     let histogramEqualizationSparseMapper<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         (counts: Map<'T,uint64>)
         =
-        if NativeKernels.isScalar<'T> then
-            let keys = Array.zeroCreate<'T> counts.Count
-            let masses = Array.zeroCreate<uint64> counts.Count
-            let mutable i = 0
-            for KeyValue(key, count) in counts do
-                keys[i] <- key
-                masses[i] <- count
-                i <- i + 1
-            replayMapper (NativeKernels.Keys keys) masses
-        else
-            histogramEqualizationSparseWithModel<'T> (exactEqualizationModel counts)
+        let keys = Array.zeroCreate<'T> counts.Count
+        let masses = Array.zeroCreate<uint64> counts.Count
+        let mutable i = 0
+        for KeyValue(key, count) in counts do
+            keys[i] <- key
+            masses[i] <- count
+            i <- i + 1
+        replayMapper (NativeKernels.Keys keys) masses
 
     let private histogramEqualizationLeftEdgesWithModel<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
         model

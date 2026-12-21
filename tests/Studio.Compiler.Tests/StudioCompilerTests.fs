@@ -1289,6 +1289,23 @@ let generatorSuite =
             Expect.stringContains code "let Float642 = (Float641 * Float641)" "ScalarFunction should lower square as multiplication."
             Expect.stringContains code "printfn $\"{Float641} {Float642}\"" "Print should consume scalar function outputs."
 
+        testCase "wide threshold literals preserve exact integers and fractional levels" <| fun _ ->
+            for pixelType,level,expected in
+                [ "UInt64","9007199254740993","9007199254740993UL"
+                  "UInt64","18446744073709551615","18446744073709551615UL"
+                  "Int64","-9223372036854775807","-9223372036854775807L"
+                  "Int64","1.25","1.25" ] do
+                let read = node "read" "Read"
+                               [ p "type" pixelType false; p "input" "input" false
+                                 p "suffix" ".tiff" false; p "availableMemory" "1024" false ]
+                let threshold = node "mask" "Threshold" [p "type" pixelType false; p "threshold" level false]
+                let write = node "write" "Write" [p "output" "out" false; p "suffix" ".tiff" false]
+                let code =
+                    graph [read;threshold;write]
+                        [edge "read" "output" 0 "mask" "input" 0; edge "mask" "output" 0 "write" "input" 0]
+                    |> PipelineCodeGenerator.generateSavedGraph
+                Expect.stringContains code (">=> threshold " + expected) "Do not round through Double"
+
         testCase "standard numeric names lower to Math constants but strings stay literal" <| fun _ ->
             let numeric =
                 node "numeric" "Scalar"
@@ -1773,7 +1790,7 @@ let generatorSuite =
                 |> PipelineCodeGenerator.generateSavedGraph
 
             Expect.stringContains code ">=> clamp 0.0 1.0" "Clamp should lower with type and bounds."
-            Expect.stringContains code ">=> medianFloat32 (int (1u))" "smoothWMedian should lower with radius."
+            Expect.stringContains code ">=> median (int (1u))" "smoothWMedian should lower with radius."
             Expect.stringContains code ">=> gaussianFilter 1.0 None" "smoothWGauss should lower to the Gaussian filter stage."
             Expect.stringContains code ">=> gradientMagnitudeSquared 1.0 (Some 5u)" "Gradient magnitude squared should lower with its window size."
 
