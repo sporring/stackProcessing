@@ -36,8 +36,9 @@ kernels does not replace the types or their ownership contract.
 
 [NativeKernels.fs](../src/Chunk/NativeKernels.fs) adapts the Rust binding for
 both direct and streaming calls. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
-handles stage-specific operations and dispatch diagnostics. FFTW is still
-needed for FFTs. Removing Chunk.Core would be a separate architectural change.
+handles stage-specific operations and dispatch diagnostics. FFTW remains
+the default alongside the [Rust FFT trial](FFT_INTEGRATION.md).
+Removing Chunk.Core would be a separate architectural change.
 
 1. Retain the [chunk representation](../src/Chunk/Chunk.fs), pooled storage,
    active lengths, metadata, spans and reference counting in StackProcessing.

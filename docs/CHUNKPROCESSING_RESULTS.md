@@ -1,5 +1,8 @@
 # ChunkProcessing experiments
 
+See the [FFT comparison](FFT_INTEGRATION.md#measurements) for the later
+FFTW, hybrid and Rust runs, including Zarr.
+
 ## Geometry and phase follow-up
 
 macOS arm64, .NET 10 Release, baseline StackProcessing `fa4ee514` versus

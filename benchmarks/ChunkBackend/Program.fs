@@ -131,8 +131,7 @@ let private oracle dir (op:string) w h d k =
         if integer then dst.Write(uint16 v) else dst.Write v
     printfn "{}"
 
-[<EntryPoint>]
-let main (args: string[]) =
+let private kernels (args: string[]) =
     let dir,scope,op = args[0],args[1],args[2]
     let w,h,d,k = int args[3],int args[4],int args[5],int args[6]
     setWorkers (int args[7])
@@ -150,3 +149,9 @@ let main (args: string[]) =
         else measure<float32,float32> dir scope w h d 1 (fun () -> convolve kernel)
     | _ -> invalidArg "operation" op
     0
+
+[<EntryPoint>]
+let main args =
+    match args with
+    | [|"fft";_;_;_;_;_;_|] -> Fft.run args; 0
+    | _ -> kernels args

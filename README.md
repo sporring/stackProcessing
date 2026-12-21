@@ -52,7 +52,7 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK and Rust with Cargo. For TIFF and FFT support, also
+Install the .NET 10 SDK and Rust with Cargo. For TIFF and FFTW support, also
 install CMake, a C++ compiler, FFTW (single precision) and LibTIFF. On Unix
 the native build uses pkg-config.
 
@@ -73,8 +73,11 @@ command and `-p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` on builds.
 
 ChunkProcessing supplies the numerical kernels. Re-run the preparation
 command when that checkout changes. The matching .NET and native libraries
-go into `lib/`. There is no backend switch. The separate `lowlevel/`
-library provides only TIFF and FFTW interop. See the
+go into `lib/`. The separate `lowlevel/` library provides TIFF and FFTW
+interop. FFTW is still the default for FFTs. To try the
+[ChunkProcessing FFT plans](docs/FFT_INTEGRATION.md) with the same DSL,
+set `STACKPROCESSING_FFT=rust` before starting the process. This only
+selects the FFT implementation. See the
 [build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
 for prebuilt libraries and verification.
 

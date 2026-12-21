@@ -10,7 +10,7 @@ older requests below as outstanding. FFTW and TIFF are retained.
 Handover baseline: ChunkProcessing `68f9e20` with its working-tree
 handover, StackProcessing `92a533c0`. Check the current bindings before adding
 APIs. See the [StackProcessing migration plan](CHUNKPROCESSING_DELEGATION.md#retiring-computational-c-calls)
-for the host side. TIFF I/O and FFTW are out of scope; section 9 is on hold.
+for the host side. TIFF I/O and FFTW remain available; see section 9 for the FFT trial.
 Mirror new calls in a versioned
 C ABI with checked element counts and status codes. Ship and test matching
 wrapper/native builds; verify exports at build time, not by runtime operation
@@ -591,7 +591,11 @@ anisotropic spacing and exact integer agreement with the native exports.
 
 ## 9. Packed real FFTs
 
-**On hold.** The following is a design reference, not a current request.
+**First delivery integrated.** See the [host trial](FFT_INTEGRATION.md)
+with ChunkProcessing `14dcd12`. The original request below is a design
+reference. StackProcessing uses split XY and Z without assembling a
+contiguous volume. The dense XYZ bindings are not required for this path.
+Grid support and cross-platform validation are not implied by this trial.
 
 **Request:** prototype RealFFT for real X and RustFFT for complex Y and Z.
 Provide **both in-memory XYZ and independently callable XY + Z**, forward

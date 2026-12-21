@@ -47,6 +47,7 @@
         <Compile Include="StackMedian.fs" />
         <Compile Include="StackBinaryMorphology.fs" />
         <Compile Include="StackConvolve.fs" />
+        <Compile Include="StackFftPlans.fs" />
         <Compile Include="StackFFT.fs" />
         <Compile Include="StackConnectedComponents.fs" />
         <Compile Include="StackChunk.fs" />

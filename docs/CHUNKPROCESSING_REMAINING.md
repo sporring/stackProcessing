@@ -8,7 +8,8 @@ well as open ones. Check the current .NET binding before requesting a new functi
 ## Audit snapshot
 
 StackProcessing `chunkProcessingBackend` after `fa4ee514`, ChunkProcessing
-`main` at `1ac3f94`. Pending FFT work is outside this audit.
+`main` at `1ac3f94`. The counts below predate the
+[FFT integration and measurements](FFT_INTEGRATION.md) with `14dcd12`.
 **StackProcessing owns data movement, lifetime
 and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 
@@ -31,8 +32,11 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 ## What is complete
 
 - Rust is required and defines the numerical standard for delegated operations.
-  There is no production backend switch. All 33 custom computational C++ exports
-  have been retired. **TIFF and FFTW stay in lowlevel. FFT migration is on hold.**
+  There is no general backend switch. All 33 custom computational C++ exports
+  have been retired. **TIFF and FFTW stay in lowlevel.** The FFT-only trial
+  covers full and packed XY, windowed 3D and Zarr Z. Before changing defaults,
+  repeat on Linux and Windows, measure larger-than-memory Zarr jobs and
+  account for plan and scratch space separately from chunk payloads.
 - The five recent groups are integrated for the supported types: accumulating
   binned histograms, statistics and projections, conversions and intensity
   stretch, ordered histogram equalization, and noise. Exceptions are listed below.

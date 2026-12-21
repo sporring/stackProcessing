@@ -2,9 +2,15 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs the ChunkProcessing scale-detector delivery
-(`0fffbca` or compatible, including `Native.StrictScaleExtremaPlaneInto`).
+The current build needs the ChunkProcessing FFT delivery
+(`14dcd12` or compatible, including `ChunkProcessing.FftPlan`).
 Rebuild both libraries together. See [local setup](#local-build-and-verification).
+
+## FFT plans
+
+The [FFT trial](FFT_INTEGRATION.md) provides opt-in Rust XY, windowed 3D
+and Zarr Z transforms. FFTW stays the default. This is an FFT-only selector,
+not a switch for the other kernels. There is no fallback after dispatch.
 
 ## Rolling keypoints
 
@@ -177,7 +183,7 @@ planar geometry and banded signed distance. Direct chunk calls and stages
 share the same adapter. No C++ retries or replacement F# kernels. Reject
 unsupported types, nonfinite coefficients and a missing runtime before
 enumerating inputs. Preserve the existing DSL, ownership and clipped
-window scheduling. The backend switch is retired. Use Rust for supported inputs and F#
+window scheduling. The general backend switch is retired. Use Rust for supported inputs and F#
 for host-only cases such as non-three-component magnitude. Compare mandatory routes with independent
 oracles, not a second invocation labelled as legacy. Earlier performance
 tables are historical comparisons with the retired kernels.

@@ -5625,7 +5625,6 @@ let private transformZComplex64InterleavedZarrTiles
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -5639,6 +5638,7 @@ let private transformZComplex64InterleavedZarrTiles
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -5701,16 +5701,7 @@ let private transformZComplex64InterleavedZarrTiles
                 if result.Data.Length <> expectedBytes then
                     invalidOp $"{operationName} expected tile payload {expectedBytes} bytes, got {result.Data.Length}."
 
-                let mutable dataHandle = Unchecked.defaultof<GCHandle>
-                let mutable dataPinned = false
-                try
-                    dataHandle <- GCHandle.Alloc(result.Data, GCHandleType.Pinned)
-                    dataPinned <- true
-                    NativeSp.fftwfComplexZInplace(dataHandle.AddrOfPinnedObject(), currentTileX, currentTileY, depth, if inverse then 1 else 0)
-                    |> NativeSp.checkStatus (if inverse then "inverse fftwf z complex tiled" else "fftwf z complex tiled")
-                finally
-                    if dataPinned then
-                        dataHandle.Free()
+                transform.Run(inverse,currentTileX,currentTileY,result.Data)
 
                 outputLevel.WriteRegionAsync(region, result.Data, CancellationToken.None)
                 |> runUnitTask
@@ -5744,7 +5735,6 @@ let private transformZComplex64InterleavedZarrRawChunks
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -5754,6 +5744,7 @@ let private transformZComplex64InterleavedZarrRawChunks
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -5833,7 +5824,8 @@ let private transformZComplex64InterleavedZarrRawChunks
         invalidOp $"{operationName} expected {chunkCount} input chunks, got {inputChunks.Length}."
     if outputChunks.Length <> chunkCount then
         invalidOp $"{operationName} expected {chunkCount} output chunks, got {outputChunks.Length}."
-    let buffer = ArrayPool<byte>.Shared.Rent(fullBytes)
+    let paddedBytes = Checked.(*) chunkCount chunkBytes
+    let buffer = ArrayPool<byte>.Shared.Rent(paddedBytes)
 
     try
         for zChunk = 0 to chunkCount - 1 do
@@ -5852,14 +5844,9 @@ let private transformZComplex64InterleavedZarrRawChunks
                     invalidOp $"{operationName} raw chunk {zChunk} has {encoded.Length} bytes, expected at least {validBytes}."
                 Buffer.BlockCopy(encoded, 0, buffer, targetOffset, validBytes)
 
-        let mutable handle = Unchecked.defaultof<GCHandle>
-        try
-            handle <- GCHandle.Alloc(buffer, GCHandleType.Pinned)
-            NativeSp.fftwfComplexZInplace(handle.AddrOfPinnedObject(), width, height, depth, if inverse then 1 else 0)
-            |> NativeSp.checkStatus (if inverse then "inverse fftwf z complex raw chunks" else "fftwf z complex raw chunks")
-        finally
-            if handle.IsAllocated then
-                handle.Free()
+        transform.Run(inverse,width,height,buffer)
+        // The last encoded storage chunk may extend beyond the transformed depth.
+        buffer.AsSpan(fullBytes,paddedBytes-fullBytes).Clear()
 
         for zChunk = 0 to chunkCount - 1 do
             let zStart = zChunk * chunkZ
@@ -5899,7 +5886,6 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -5911,6 +5897,7 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -6014,15 +6001,7 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
                             let targetOffset = (((zStart + localZ) * validY + yy) * validX) * 2
                             Buffer.BlockCopy(chunkBuffer, sourceOffset, tile, targetOffset * sizeof<float32>, validX * 2 * sizeof<float32>)
 
-                let mutable handle = Unchecked.defaultof<GCHandle>
-                try
-                    handle <- GCHandle.Alloc(tile, GCHandleType.Pinned)
-                    for sign in signs do
-                        NativeSp.fftwfComplexZInplace(handle.AddrOfPinnedObject(), validX, validY, depth, sign)
-                        |> NativeSp.checkStatus (if sign = 0 then "fftwf z complex subchunks" else "inverse fftwf z complex subchunks")
-                finally
-                    if handle.IsAllocated then
-                        handle.Free()
+                for sign in signs do transform.Run(sign <> 0,validX,validY,tile)
 
                 for zc = 0 to zChunks - 1 do
                     let zStart = zc * chunkZ

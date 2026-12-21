@@ -9,7 +9,8 @@ The split and cleanup reduced [ChunkFunctions.fs](../src/Chunk/ChunkFunctions.fs
 from 2,346 lines at `c4b6ad3b` to 1,163 after the clamp integration based on `36d54f54`. Most of the
 implementation moved to internal modules. The 621 lines of
 [FFTW transforms and plan caches](../src/Chunk/ChunkFunctions.fs#L89)
-remain unchanged. FFT migration is still on hold.
+remain unchanged. The [Rust FFT trial](FFT_INTEGRATION.md) dispatches
+at the stage level, leaving this direct FFTW API available.
 
 ## Current callers
 

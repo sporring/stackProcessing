@@ -10,6 +10,7 @@ let allTests =
         Tests.ChunkTests.chunkSuite
         Tests.BackendTests.suite
         Tests.StreamingTests.suite
+        Tests.FftTests.suite
     ]
 
 [<EntryPoint>]
