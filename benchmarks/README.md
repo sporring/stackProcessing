@@ -12,6 +12,10 @@ Each backend should measure the same user-visible task, with the same input stac
 
 ## Backends
 
+For production BitMiracle versus the two experimental Rust TIFF readers,
+see the [streaming TIFF benchmark](TiffPathBench/README.md). It uses the
+StackProcessing pipeline and does not change the production reader or writer.
+
 - `StackProcessing.Benchmarks`: F# StackProcessing executable.
 - `python-skimage-scipy`: Python/scikit-image/SciPy implementation.
 - `cpp-itk`: C++/ITK implementation skeleton and CMake project.

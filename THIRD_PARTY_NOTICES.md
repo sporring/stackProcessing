@@ -64,6 +64,7 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 | Component | Use and terms |
 | --- | --- |
+| [fast-tiff-lib 0.29.0](https://github.com/konung-yaropolk/FastTIFF) and [tiff-reader 0.11.1](https://github.com/roteiro-gis/geotiff-rust) | Benchmark-only Rust TIFF probe. Crate manifests declare MPL-2.0 and MIT OR Apache-2.0 respectively. See the [benchmark lockfile](benchmarks/TiffPathBench/rust/Cargo.lock) for transitive dependencies. |
 | [ChunkProcessing](https://github.com/sporring/ChunkProcessing) | Required .NET binding and Rust native kernels, MPL-2.0. Include the matching source location, license and applicable notices from that revision, including its third-party inventory, when distributing these components. |
 | ChunkProcessing FFT feature | The shared library includes RealFFT 3.5.1, RustFFT 6.4.1 and their dependencies. Include the [matching FFT dependency notices](https://github.com/sporring/ChunkProcessing/blob/14dcd12/THIRD_PARTY_NOTICES.md#optional-fft-dependencies) from the build's source revision. |
 | FFTW (historical builds and optional external benchmarks) | Current `lowlevel` links only TIFF and system runtimes. Earlier builds linked `fftw3f`. The standalone C++ benchmark no longer calls FFTW directly, but an installed ITK build can still link FFTW. Check the actual libraries and applicable notices before distributing benchmark binaries. [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html) and [FFTW FAQ](https://www.fftw.org/faq/section1.html). |

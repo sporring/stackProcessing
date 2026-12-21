@@ -22,6 +22,7 @@ let private usage () =
 TiffPathBench
 
 Commands:
+  probe --reader bitmiracle|mapped|file --mode read|random|thick|volume|copy|thick-copy|threshold|gaussian --input PATH --pixel-type UInt8|UInt16|Float32 [--repeat N] [--group N]
   generate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits]
   copy --pixel-type UInt8|UInt16|Float32 --input DIR --output DIR [--write-byte-order native|opposite] [--write-compression none|lzw|deflate|packbits] [--repeat N]
 """
@@ -155,6 +156,15 @@ let main args =
         | [| |] -> usage ()
         | _ when args[0] = "generate" -> args[1..] |> parseArgs |> generate
         | _ when args[0] = "copy" -> args[1..] |> parseArgs |> copy
+        | _ when args[0] = "probe" ->
+            let opts = parseArgs args[1..]
+            let reader,mode,path = require "reader" opts,require "mode" opts,require "input" opts
+            let repeat,group = int (optional "repeat" "3" opts),int (optional "group" "8" opts)
+            match require "pixel-type" opts |> parsePixelType with
+            | UInt8 -> Readers.run<byte> reader mode path repeat group
+            | UInt16 -> Readers.run<uint16> reader mode path repeat group
+            | Float32 -> Readers.run<float32> reader mode path repeat group
+            0
         | _ -> usage ()
     with ex ->
         eprintfn "%s" ex.Message
