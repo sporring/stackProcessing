@@ -1,7 +1,8 @@
 This directory holds platform-native helper libraries used by StackProcessing.
 
-In NuGet mode only the separate storage libraries belong here. The .NET SDK
-deploys the numerical library from the package. See docs/CHUNKPROCESSING_NUGET.md.
+In NuGet mode only separately prepared storage libraries belong here.
+With ChunkProcessingStorageMode=NuGet even those are unnecessary.
+The .NET SDK deploys package assets. See docs/CHUNKPROCESSING_NUGET.md.
 
 For the default source build, prepare ChunkProcessing.dll and its matching
 chunkprocessing_ffi native library with Rust/Cargo and .NET 10:

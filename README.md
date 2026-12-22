@@ -55,7 +55,8 @@ StackProcessing is a .NET 10 F# solution.
 Install the .NET 10 SDK. The default source build also needs Rust with Cargo.
 For an installation without Cargo or a ChunkProcessing checkout, see the
 [opt-in ChunkProcessing 0.1.0 NuGet build](docs/CHUNKPROCESSING_NUGET.md).
-It uses a local feed and separately prepared storage libraries. Both routes
+It uses a local feed and either prebuilt storage libraries or the matching
+optional storage packages. Both routes
 still need Zarr.NET. By default TIFF I/O uses the managed
 BitMiracle.LibTiff.NET package restored by .NET. No separate native
 LibTIFF installation or `lowlevel` build is needed.
@@ -256,6 +257,9 @@ streaming halo.
 ## F# Interactive
 
 Programmers can experiment in F# Interactive after building the solution.
+The paths below are for source builds. For package builds use a
+[RID-specific publish](docs/CHUNKPROCESSING_NUGET.md#resolution-and-storage)
+instead of adding `lib/` to the native search path.
 
 On macOS:
 
