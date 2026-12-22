@@ -14,12 +14,9 @@ let median<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :
     KernelBackend.require $"{name} radius {radius}"
         (t = typeof<byte> || t = typeof<uint16> || t = typeof<int32> ||
          t = typeof<float32> || NativeKernels.isWideInteger<'T>)
+    let scratch = NativeKernels.medianScratchCapacity<'T> radius
     let memoryNeed pixels =
-        // Only the plane area is known to the estimator. Bound the scratch
-        // conservatively; the actual rental uses the logical shape.
         let k,b = 2UL * uint64 radius + 1UL,uint64 workers
-        let cap = uint64 Array.MaxLength
-        let scratch = min cap (min cap (k*k) * k)
         let element = uint64 (Marshal.SizeOf<'T>())
         (k-1UL+2UL*b)*pixels*element + b*(scratch*element + NativeKernels.descriptorBudget k)
     parallelCollectPlanes $"{name}.chunk.radius{radius}.workers{workers}" radius workers

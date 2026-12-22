@@ -112,8 +112,7 @@ type Z() =
         if pins.Length < bytes then pins <- Array.zeroCreate bytes
         try
             for i = 0 to depth-1 do
-                let c = planes[i]
-                table[i] <- Plane(uint64 i,c.Bytes,c.ByteLength)
+                table[i] <- NativeKernels.borrowPlane (uint64 i) planes[i]
             invoke (fun () ->
                 let slabs = ReadOnlySpan<Plane>(table,0,depth)
                 if inverse then plan.InverseZInPlace(slabs,columns,work.Scratch,pins.AsSpan())

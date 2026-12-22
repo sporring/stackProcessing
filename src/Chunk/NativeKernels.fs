@@ -427,13 +427,28 @@ type private Filter = Fixed of int * int * int | Pass of Direction
 // The binding uses a 24-byte descriptor plus an 8-byte pin above 64 inputs.
 let descriptorBudget count = if count <= 64UL then 0UL else 32UL * count
 
-let private planes (region:PlaneRegion) (items:Chunk<'T>[]) =
-    let w,h,d = items[0].Size
+// A descriptor never owns or pins storage. The caller owns the chunk until
+// the synchronous native call returns, including on exceptional exits.
+let borrowPlane z (c:Chunk<'T>) = Plane(z,c.Bytes,c.ByteLength)
+
+let describePlanes (region:PlaneRegion) (items:Chunk<'T>[]) (table:Plane[]) =
+    let size = items[0].Size
+    let w,h,d = size
     if w=0UL || h=0UL || d<>1UL then invalidArg "items" "Expected nonempty XY slices."
-    Array.init items.Length (fun i ->
+    for i = 0 to items.Length-1 do
         let c = items[i]
-        if c.Size <> items[0].Size then invalidArg "items" "Inconsistent XY sizes."
-        Plane(region.First + uint64 i, c.Bytes, c.ByteLength))
+        if c.Size <> size then invalidArg "items" "Inconsistent XY sizes."
+        table[i] <- borrowPlane (region.First + uint64 i) c
+    ArraySegment<Plane>(table,0,items.Length)
+
+let inline private withBorrowedPlanes region (items:Chunk<'T>[]) run =
+    let pool = Buffers.ArrayPool<Plane>.Shared
+    let table = pool.Rent items.Length
+    try
+        run (describePlanes region items table)
+    finally
+        Array.Clear(table,0,items.Length)
+        pool.Return table
 
 let private checkRange region length first count =
     if region.First <> first || length <> count then invalidArg "items" "Incomplete plane coverage."
@@ -447,6 +462,10 @@ let inline private withWorkspace count run =
         try run buffer size
         finally pool.Return buffer
 
+let inline private withFilterPlanes region (items:Chunk<'T>[]) run =
+    withBorrowedPlanes region items (fun inputs ->
+        withWorkspace items.Length (run inputs))
+
 let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Chunk<'T>[]) (dst:Chunk<'T>) =
     let w,h,_ = dst.Size
     let axis,n =
@@ -457,10 +476,9 @@ let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Ch
         | Pass AlongZ -> Axis.Z,weights.Length
     let struct (first,count) = Native.AxisInputRange(region.Depth,region.Z,axis,n)
     checkRange region items.Length first count
-    let inputs = planes region items
-    withWorkspace count (fun buffer length ->
+    withFilterPlanes region items (fun inputs buffer length ->
         let workspace = buffer.AsSpan(0,length)
-        let src = ReadOnlySpan<Plane>(inputs)
+        let src = ReadOnlySpan<Plane>.op_Implicit inputs
         let taps = ReadOnlySpan<float32>(weights)
         let active = dst.Bytes.AsSpan(0,dst.ByteLength)
         let depth,z = region.Depth,region.Z
@@ -512,8 +530,9 @@ let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
 
 let extrema minimum (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
     compute items[0].Size (fun dst ->
+        withBorrowedPlanes region items <| fun inputs ->
         let w,h,_ = dst.Size
-        let src = ReadOnlySpan<Plane>(planes region items)
+        let src = ReadOnlySpan<Plane>.op_Implicit inputs
         let active = dst.Bytes.AsSpan(0,dst.ByteLength)
         if typeof<'T> = typeof<int64> then
             let output = MemoryMarshal.Cast<byte,int64>(active)
@@ -525,21 +544,39 @@ let extrema minimum (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
             else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
         else invalidArg "items" "Unsupported extrema type.")
 
+let private medianScratchLength<'T> shape r minimum =
+    if typeof<'T> = typeof<byte> then Native.MedianPreferredScratchLength<byte>(shape,r)
+    elif typeof<'T> = typeof<uint16> then Native.MedianPreferredScratchLength<uint16>(shape,r)
+    else minimum
+
+let medianScratchCapacity<'T> (radius:int) =
+    // At planning time only the plane area is known. Assume three active
+    // axes, without rejecting large radii that fit a lower-dimensional input.
+    let k = 2UL * uint64 radius + 1UL
+    let cap = uint64 Array.MaxLength
+    let cube = min cap (k*k) * k
+    if cube >= cap then cap
+    else
+        let n = medianScratchLength<'T> (Shape3(2UL,2UL,2UL)) (uint radius) (int cube)
+        // Shared ArrayPool buckets start at 16 elements, not 16 bytes.
+        min cap (Numerics.BitOperations.RoundUpToPowerOf2(max 16UL (uint64 n)))
+
 let median (radius:int) (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
     compute items[0].Size (fun dst ->
         let w,h,_ = dst.Size
         let shape = Shape3(region.Depth,h,w)
         let z,r = region.Z,uint radius
-        let struct (first,count,n) = Native.MedianRequirementsFor(shape,z,r)
+        let struct (first,count,minimum) = Native.MedianRequirementsFor(shape,z,r)
         checkRange region items.Length first count
-        let inputs = planes region items
-        withWorkspace count (fun buffer length ->
+        // The active span opts into the kernel. Never expose the rental tail.
+        let n = medianScratchLength<'T> shape r minimum
+        withFilterPlanes region items (fun inputs buffer length ->
             let pool = Buffers.ArrayPool<'T>.Shared
             if n > Array.MaxLength then invalidArg "radius" "Median scratch exceeds managed array bounds."
             let scratch = pool.Rent n
             try
                 let work = buffer.AsSpan(0,length)
-                let src = ReadOnlySpan<Plane>(inputs)
+                let src = ReadOnlySpan<Plane>.op_Implicit inputs
                 let active = dst.Bytes.AsSpan(0,dst.ByteLength)
                 if typeof<'T> = typeof<byte> then
                     Native.MedianPlaneInto(shape,z,src,r,active,
@@ -676,7 +713,7 @@ let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : C
     let masks = Array.init (last-first) (fun i ->
         let c = items[first+i]
         if c.Size <> size then invalidArg "items" "Expected equal mask plane sizes."
-        Plane(uint64 i,c.Bytes,c.ByteLength))
+        borrowPlane (uint64 i) c)
     let shape = Shape3(uint64 masks.Length,h,w)
     let scratch = Native.DistanceScratchFor(shape,uint count,radius)
     let fieldPool = Buffers.ArrayPool<double>.Shared
@@ -689,7 +726,7 @@ let distanceSlab (radius:uint) (start:int) (count:int) (items:Chunk<byte>[]) : C
                 let c = Chunk.create<float32> size
                 outputs[i] <- c
                 rented <- rented+1
-                Plane(uint64 (start-first+i),c.Bytes,c.ByteLength))
+                borrowPlane (uint64 (start-first+i)) c)
             invoke (fun () ->
                 Native.SignedDistanceSlabInto(shape,radius,ReadOnlySpan<Plane>(masks),
                     ReadOnlySpan<Plane>(destinations),field.AsSpan(0,scratch.FieldLength),line.AsSpan(0,scratch.LineBytes)))
@@ -755,7 +792,8 @@ let vectorStencilAt (op:VectorStencil) (region:PlaneRegion) (items:Chunk<float32
             outputs[rented] <- Chunk.create<float32> center.Size |> Chunk.withSameIndex center
             rented <- rented + 1
         invoke (fun () ->
-            let planes = ReadOnlySpan<Plane>(planes region items)
+            withBorrowedPlanes region items <| fun inputs ->
+            let planes = ReadOnlySpan<Plane>.op_Implicit inputs
             match op with
             | Gradient ->
                 Native.GradientPlaneInto(shape,region.Z,planes,
@@ -773,7 +811,8 @@ let scalarStencilAt (op:ScalarStencil) (region:PlaneRegion) (items:Chunk<float32
     let w,h,_ = items[0].Size
     let shape = Shape3(region.Depth,h,w)
     compute items[0].Size (fun dst ->
-        let src = ReadOnlySpan<Plane>(planes region items)
+        withBorrowedPlanes region items <| fun inputs ->
+        let src = ReadOnlySpan<Plane>.op_Implicit inputs
         match op with
         | Laplacian -> Native.LaplacianPlaneInto(shape,region.Z,src,Chunk.span dst)
         | SobelMagnitude -> Native.SobelMagnitudePlaneInto(shape,region.Z,src,Chunk.span dst))

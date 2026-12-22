@@ -34,8 +34,7 @@ let private chunkZonohedralLineStage operatorName batchSize lineIndex (pass:Chun
                 let index = int (start - first)
                 try
                     for j = 0 to length - 1 do
-                        let c = queue[index+j]
-                        planes[j] <- ChunkProcessing.Plane(start + uint64 j, c.Bytes, c.ByteLength)
+                        planes[j] <- ChunkCore.NativeKernels.borrowPlane (start + uint64 j) queue[index+j]
                     outputs[i] <- KernelBackend.binaryLine pass depth z planes length shape
                 finally
                     Array.Clear(planes,0,length)

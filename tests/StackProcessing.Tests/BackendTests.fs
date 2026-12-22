@@ -117,6 +117,30 @@ let private plane (values:'T[]) =
 
 let suite =
     testList "Backend" [
+        testCase "overlapping workers borrow original active planes through a clipped final batch" <| fun _ ->
+            balanced (fun () ->
+                let source = Array.init 8 (fun i ->
+                    Chunk.create<byte> (5UL,1UL,1UL) |> Chunk.withIndex (0,0,100+i*2))
+                let check (region:StackCore.PlaneRegion) (items:Chunk<byte>[]) =
+                    let z = int region.Z
+                    let first,last = max 0 (z-2),min 7 (z+2)
+                    Expect.equal (int region.First,items.Length) (first,last-first+1) "Real halo only"
+                    let table = ChunkCore.NativeKernels.describePlanes region items (Array.zeroCreate 16)
+                    Expect.equal table.Count items.Length "No unused descriptor slots"
+                    for i = 0 to table.Count-1 do
+                        let c,p = source[first+i],table[i]
+                        Expect.isTrue (obj.ReferenceEquals(p.Storage,c.Bytes)) "Original pooled storage"
+                        Expect.equal (p.Z,p.ByteLength) (uint64 (first+i),5) "Logical Z and active prefix"
+                        Expect.equal c.RefCount.Value 2 "Test and queue owners only"
+                    z
+                let stage = StackCore.parallelCollectPlanes "borrow" 2 3 Chunk.decRef ignore check id
+                try
+                    let result = source |> AsyncSeq.ofSeq |> AsyncSeq.map Chunk.incRef |> apply stage
+                                 |> AsyncSeq.toArrayAsync |> Async.RunSynchronously
+                    Expect.sequenceEqual result [|0..7|] "Ordered outputs including the tail"
+                    for c in source do Expect.equal c.RefCount.Value 1 "Queue released the whole halo"
+                finally Array.iter Chunk.decRef source)
+
         testCase "layout: direct operations borrow an indexed thick chunk and rent only their results" <| fun _ ->
             balanced (fun () ->
                 let src = Chunk.create<byte> (3UL,2UL,2UL) |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 8u
@@ -1152,6 +1176,18 @@ let suite =
                 check (maximumFilter3D ()) [|[|s;s+1L;s|]|] [|[|s+1L;s+1L;s+1L|]|]
                 check (minimumFilter3D ()) [|[|s|]|] [|[|s|]|])
 
+        testCase "median estimates include typed pool buckets for every worker" <| fun _ ->
+            let check (stage:Stage<Chunk<'T>,Chunk<'T>>) radius bytes scratchBytes =
+                let planes = (2UL * radius + 6UL) * 4096UL * bytes
+                Expect.equal (stage.MemoryNeed (SlimPipeline.Single 4096UL))
+                    (SlimPipeline.Single (planes + 3UL * scratchBytes)) "Three concurrent scratch rentals"
+            check (StackMedian.median<byte> 1 3) 1UL 1UL 32UL
+            check (StackMedian.median<byte> 2 3) 2UL 1UL 16384UL
+            check (StackMedian.median<byte> 3 3) 3UL 1UL 16384UL
+            check (StackMedian.median<uint16> 2 3) 2UL 2UL 65536UL
+            check (StackMedian.median<uint16> 3 3) 3UL 2UL 131072UL
+            check (StackMedian.median<float32> 3 3) 3UL 4UL 2048UL
+
         testCase "typed medians match full sorted cubes with zero exterior" <| fun _ ->
             let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (convert:int -> 'T) radius w h d =
                 balanced (fun () ->
@@ -1196,6 +1232,13 @@ let suite =
             check (median 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
             check (StackMedian.median<uint16> 2 1) uint16 2 1 1 1
             check (StackMedian.median<byte> 0 1) byte 0 3 1 2
+            for radius in [1;2;3] do
+                // Cross a histogram block, then flush a partial worker batch.
+                check (StackMedian.median<byte> radius 3) byte radius 67 7 8
+                check (StackMedian.median<uint16> radius 3)
+                    (fun n -> if n % 7 = 0 then UInt16.MaxValue else uint16 (n*327)) radius 67 7 8
+            check (StackMedian.median<uint16> 3 3) (fun _ -> UInt16.MaxValue) 3 8 8 8
+            check (StackMedian.median<byte> 2 3) byte 2 67 5 1
 
             check (median 1) byte 1 5 3 1
             check (median 32) byte 32 1 1 67

@@ -220,7 +220,7 @@ tables are historical comparisons with the retired kernels.
   axis outputs and gradient/Hessian components inherit center metadata.
 * Check AxisInputRange (fixed: Z, kz), MedianRequirementsFor and
   PlaneWorkspaceBytes against actual support. Per concurrent call: typed
-  median scratch (2r+1)^activeAxes and separate aligned descriptor space
+  median scratch of at least (2r+1)^activeAxes and separate aligned descriptor space
   above 64 real planes. Check sizes before renting. Pin only during the
   synchronous call. Preserve active byte lengths, center metadata where
   the stage carries it and input storage; no image assembly or conversion.
@@ -239,6 +239,17 @@ See the [host migration handover](CHUNKPROCESSING_DELEGATION.md#retiring-computa
 
 This is the design rule for new work. Remaining F# numerical kernels are
 [migration items](CHUNKPROCESSING_REMAINING.md), not a second backend.
+
+**Borrow planes by default.** For a window of independently allocated XY
+planes, pass the logical Z, original storage and active byte length via
+`NativeKernels.borrowPlane`. Use `parallelCollectPlanes` for clipped
+per-output windows and `withBorrowedPlanes` for scoped descriptor tables.
+Specialized rings and multi-output stages may reuse their own tables.
+The owner keeps all inputs live through the synchronous calls; workers
+neither retain nor release the borrowed buffers. Never concatenate a halo
+for convenience. An in-place operation still requires exclusive ownership.
+Storage layout conversion, algorithm scratch and disjoint output buffers
+are separate requirements. See the [paired window measurements](../benchmarks/ChunkBackend/Windows.md).
 StackProcessing controls stream order, pooled storage, cancellation and
 release. Calls borrow active spans or plane descriptors synchronously;
 no cross-call pinning, halo packing or nested worker pool. Select by
@@ -326,6 +337,15 @@ norms on the host.
   [singleton policy](CHUNKPROCESSING_DELEGATION.md#median-follow-up).
   Float32 Rust total order distinguishes signed zeros and NaN encodings;
   do not infer a C++ NaN policy.
+- With ChunkProcessing 04f8934, use the preferred typed scratch length for
+  UInt8 and UInt16. On true 3D inputs the 3^3 network needs 27 elements;
+  for 5^3 and 7^3 the UInt8 rolling histogram needs 16 KiB and the UInt16
+  two-level histogram needs 64 and 128 KiB respectively, per worker.
+  The plan budgets pooled capacity for three active axes because it only
+  knows the plane area. Pass exactly the requested prefix of each rental;
+  singleton axes and unspecialized cases use the minimum. No histogram
+  state crosses planes. Keep the existing worker count, zero exterior,
+  clipped support, independent planes and descriptor lifetime.
 
 ## Scalar binding update (34aff6c)
 

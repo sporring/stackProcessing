@@ -73,7 +73,7 @@ let processor plan (shape:Shape2) (rent:unit -> Chunk<float32>) (workspace:byte[
     let describe (planes:Chunk<float32>[]) start count (table:Plane[]) =
         for i = 0 to count-1 do
             let c = planes[(start+i) % planes.Length]
-            table[i] <- Plane(uint64 i,c.Bytes,c.ByteLength)
+            table[i] <- ChunkCore.NativeKernels.borrowPlane (uint64 i) c
     let table = Array.zeroCreate<Plane> (tableSize plan)
     let blurZ (pass:GaussianPass) planes start (dst:Chunk<float32>) =
         let n = taps pass
