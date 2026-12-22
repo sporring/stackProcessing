@@ -14,8 +14,15 @@ an absent destination under a trusted, existing parent on a filesystem
 supporting exclusive rename. The directory inherits the private staging
 permissions (0700 on Unix). Failure or cancellation before publication
 removes the private directory; a crash can leave an orphan. Neither
-policy guarantees durability after a power loss. Ordinary writes, thick
-chunks and pre-existing output directories retain the per-file policy.
+policy guarantees durability after a power loss. Ordinary writes (including
+`writeThick`) retain the per-file policy. Neither series terminal accepts an
+existing destination.
+
+For grouped Zarr input use `StackIO.publishThickTiffSeries output token depth`.
+Here `depth` counts **slices**, not stream items. The writer addresses
+successive planes at their original offsets in each borrowed chunk,
+checks cancellation between files and checks the total before publishing.
+It does not allocate another stack or change the reader's chunk size.
 
 From the repository root, with the benchmark environment active and a
 Release benchmark DLL built as below, run:

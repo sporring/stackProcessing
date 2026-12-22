@@ -3701,7 +3701,7 @@ let private prepareScalarSeries outputDir suffix =
             raise (IOException($"ChunkProcessing TIFF requires a new output series in '{outputDir}'."))
     else cleanImageSeriesFiles outputDir suffix
 
-let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: CancellationToken option) options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     if not nativeTiff && not split3DChunks && options <> defaultTiffWriteOptions then
         invalidArg "options" "Compressed TIFF writeThickFiles output is not supported for multipage chunk files yet. Use split writeThick or default TIFF options."
@@ -3710,7 +3710,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
     let prepared = lazy (prepareScalarSeries outputDir suffix)
     let indexLock = obj()
     let mutable nextSliceIndex = 0L
-    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> false options
+    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
         try
@@ -3732,6 +3732,9 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
                         first)
 
                 for localZ in 0 .. int depth - 1 do
+                    match series with
+                    | Some token -> token.ThrowIfCancellationRequested()
+                    | None -> ()
                     let sliceIndex = firstSliceIndex + int64 localZ
                     let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" sliceIndex suffix)
                     let sliceOffset = localZ * sliceBytes
@@ -3763,7 +3766,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
 
 let private writeChunkThickCore<'T when 'T: equality> split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> defaultTiffWriteOptions split3DChunks outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None defaultTiffWriteOptions split3DChunks outputDir suffix
 
 let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToken option) options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
@@ -3804,16 +3807,24 @@ let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToke
 let writeChunkSlicesWithOptions<'T when 'T: equality> options outputDir suffix =
     writeChunkSlicesCore<'T> None options outputDir suffix
 
-/// Terminal operation for a known-length stack in a new directory under a trusted parent.
-let publishTiffSeries outputDir token (plan: Plan<unit, Chunk<'T>>) =
+let private publishSeries outputDir token expectedSlices writeStage (plan: Plan<unit, Chunk<'T>>) =
     if not nativeTiff then invalidOp "Series publication requires STACKPROCESSING_TIFF=chunkprocessing."
     TiffSeries.publish outputDir token (fun stage ->
         plan
-        >=> writeChunkSlicesCore (Some token) defaultTiffWriteOptions stage ".tiff"
+        >=> writeStage stage ".tiff"
         |> StackCore.sink
         let count = Directory.EnumerateFiles(stage, "image_*.tiff") |> Seq.length
-        if uint64 count <> plan.length then
-            raise (IOException($"Incomplete TIFF series: expected {plan.length} slices, wrote {count}.")))
+        if uint64 count <> expectedSlices then
+            raise (IOException($"Incomplete TIFF series: expected {expectedSlices} slices, wrote {count}.")))
+
+/// Terminal operation for a known-length stack in a new directory under a trusted parent.
+let publishTiffSeries outputDir token (plan: Plan<unit, Chunk<'T>>) =
+    publishSeries outputDir token plan.length (writeChunkSlicesCore (Some token) defaultTiffWriteOptions) plan
+
+/// Split thick chunks directly into the private series. Depth counts slices, not chunks.
+let publishThickTiffSeries outputDir token (depth: uint) plan =
+    publishSeries outputDir token (uint64 depth)
+        (writeChunkThickCoreWithOptions (Some token) defaultTiffWriteOptions true) plan
 
 let writeChunkSlices<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkSlicesWithOptions<'T> defaultTiffWriteOptions outputDir suffix
@@ -3900,13 +3911,13 @@ let writeChunkThick<'T when 'T: equality> (outputDir: string) (suffix: string) :
     writeChunkThickCore<'T> true outputDir suffix
 
 let writeChunkThickWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> options true outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None options true outputDir suffix
 
 let writeChunkThickFiles<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkThickCore<'T> false outputDir suffix
 
 let writeChunkThickFilesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> options false outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None options false outputDir suffix
 
 let writeComplex64ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk<float32>, unit> =
     if not (isTiffStackSuffix suffix) then

@@ -67,7 +67,7 @@ Generate:
 
 Run:
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run --operation copy|threshold|median|median-native-nth|dilate|connectedComponents --pixel-type UInt8|UInt16|Int32|Float32 --input DIR --output DIR [--radius N] [--threshold X] [--window N] [--available-memory BYTES]
-  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X]
+  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold|convolve|median|dilate|dilate-zonohedral|connectedComponents|zarrToTiff --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X] [--workers N] [--radius N] [--kernel-size N] [--window N] [--shape WxHxD]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr --operation copy|copyThickThin|zarrToTiff|tiffToZarr|threshold|convolve|dilate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR_OR_TIFF_DIR --output ZARR_OR_TIFF_DIR [--radius N] [--kernel-size N] [--threshold X] [--workers N] [--chunk-size N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-convolve-breakdown --variant read|readWrite|readConvolve|convolve --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR [--kernel-size N] [--workers N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-direct-copy --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR
@@ -7592,19 +7592,50 @@ let private runTiffSeries opts =
     let pixelType = require "pixel-type" opts |> parsePixelType
     let level = Double.Parse(optional "threshold" "128" opts, invariant)
     let memory = optional "available-memory" (string (1UL <<< 40)) opts |> UInt64.Parse
+    let workers = optional "workers" "3" opts |> Int32.Parse
+    let radius = optional "radius" "1" opts |> UInt32.Parse
+    let kernelSize = optional "kernel-size" "3" opts |> UInt32.Parse
+    let window = optional "window" "16" opts |> Int32.Parse
+    if workers < 1 then invalidArg "workers" "Expected a positive worker count."
+    let token = Threading.CancellationToken.None
     let stopwatch = Stopwatch.StartNew()
-    let publish plan =
-        match operation with
-        | "copy" -> plan |> StackIO.publishTiffSeries output Threading.CancellationToken.None
-        | "threshold" ->
-            plan >=> StackChunk.threshold level
-            |> StackIO.publishTiffSeries output Threading.CancellationToken.None
-        | _ -> invalidArg "operation" "Expected copy or threshold."
     let src = benchmarkSource memory
-    match pixelType with
-    | UInt8 -> src |> read<uint8> input ".tiff" |> publish
-    | UInt16 -> src |> read<uint16> input ".tiff" |> publish
-    | Float32 -> src |> read<float32> input ".tiff" |> publish
+    let publish plan = StackIO.publishTiffSeries output token plan
+    let processSlices plan =
+        match operation with
+        | "copy" -> plan |> publish
+        | "threshold" -> plan >=> StackChunk.threshold level |> publish
+        | "median" -> plan >=> StackMedian.median (Checked.int radius) workers |> publish
+        | "convolve" ->
+            let kernel = uniformKernel3DFloat32 kernelSize
+            let filter =
+                if workers = 1 then StackChunk.convolveFixedKernelNative kernel
+                else StackChunk.convolveFixedKernelNativeParallel kernel workers
+            plan >=> filter |> publish
+        | _ -> invalidArg "operation" $"Unsupported TIFF series operation or pixel type: {operation}, {pixelType}."
+    match operation, pixelType with
+    | "zarrToTiff", UInt8 ->
+        let shape = require "shape" opts |> parseShape
+        let chunkDepth = (getZarrInfo input 0 0).chunks |> List.last |> uint
+        src
+        |> readZarrThick<uint8> 0u (shape.Depth - 1u) chunkDepth input 0 0 0 0 0
+        |> StackIO.publishThickTiffSeries output token shape.Depth
+    | "connectedComponents", UInt8 ->
+        src
+        |> read<uint8> input ".tiff"
+        >=> StackChunk.threshold<uint8> level
+        >=> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers window
+        |> publish
+    | "dilate", UInt8 ->
+        src |> read<uint8> input ".tiff" >=> thresholdRange level infinity >=> binaryDilate radius |> publish
+    | "dilate-zonohedral", UInt8 ->
+        let dilation =
+            if workers = 1 then StackChunk.binaryDilateZonohedral radius
+            else StackChunk.binaryDilateZonohedralParallel radius workers
+        src |> read<uint8> input ".tiff" >=> StackChunk.threshold<uint8> level >=> dilation |> publish
+    | _, UInt8 -> src |> read<uint8> input ".tiff" |> processSlices
+    | _, UInt16 -> src |> read<uint16> input ".tiff" |> processSlices
+    | _, Float32 -> src |> read<float32> input ".tiff" |> processSlices
     | _ -> invalidArg "pixel-type" "Expected UInt8, UInt16 or Float32."
     stopwatch.Stop()
     writeInternalSeconds stopwatch.Elapsed

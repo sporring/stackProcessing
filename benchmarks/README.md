@@ -198,6 +198,39 @@ stack. The matched per-file controls are separate from the main grid:
 [raw timings](results/raw.tiff-file.csv), [summary](results/summary.tiff-file.csv).
 All other TIFF cases still have three repeats per backend.
 
+The final refresh used the working tree based on `85c83381` and
+ChunkProcessing `4811834`. Its 549 new measurements supersede the
+earlier windowed runs: 198 StackProcessing TIFF runs, 27 external
+connected-component runs, 252 worker measurements, 63 local Zarr runs
+and nine full-range UInt16 median checks. The copy and threshold pairs
+above were retained. No slow-filesystem measurements were substituted.
+Of the 66 newly measured StackProcessing TIFF cases, 52 had lower
+median internal time than the preceding per-file runs. These separate
+sweeps do not isolate the effect of changing publication policy.
+
+For the remaining December report runs, use the Release benchmark DLL with
+`STACKPROCESSING_TIFF=chunkprocessing` and an absent output directory
+under an existing trusted parent. The timer includes publication. For example:
+
+```sh
+export STACKPROCESSING_TIFF=chunkprocessing
+dotnet benchmarks/StackProcessing.Benchmarks/bin/Release/net10.0/StackProcessing.Benchmarks.dll \
+  run-tiff-series --operation connectedComponents --pixel-type UInt8 \
+  --input tmp/benchmarks/input/UInt8_512x512x512 --output tmp/labels512 --window 64
+```
+
+Use the command fields in the raw CSVs with fresh output paths. The original
+`run` and `run-chunk-*` TIFF writers still publish per file. For the report:
+
+* `run-tiff-series` takes `convolve --kernel-size N`, `median --radius N`,
+  `dilate --radius N` or `connectedComponents --window N` as operation
+  and parameters. The worker sweeps use `convolve` and `dilate-zonohedral`
+  with explicit `--workers`; the latter retains the byte threshold stage.
+* `run-tiff-series --operation zarrToTiff --pixel-type UInt8 --shape WxHxD`
+  splits thick chunks directly into numbered TIFF files. Only this direction
+  in the local Zarr comparison uses the TIFF writer. Keep `run-zarr` for
+  Zarr output and `run-chunk-histogram` for reductions without image output.
+
 For `connectedComponents`, all four TIFF backends use 6-connectivity,
 background 0 and uncompressed UInt32 output. ITK labels directly into
 UInt32 and SciPy uses `ndimage.label(..., output=np.uint32)`. MATLAB
@@ -206,9 +239,9 @@ StackProcessing retains its existing slab schedule and global remapping.
 Do not reuse the older UInt8 comparison results: those writers could
 merge distinct labels or turn label 256 into background.
 
-The 22 December UInt32 rerun supersedes the connected-component rows
-above (four backends, three sizes, three repeats, serial execution with
-rotating backend order). Outside timing, each output was read in slice
+The final UInt32 comparison uses three repeats per size and backend.
+The three external backends ran serially in rotating order; StackProcessing
+ran separately with the other TIFF series cases. Outside timing, each output was read in slice
 order, renumbered by first occurrence with zero reserved, and hashed.
 All outputs agreed for each size (19, 38 and 76 components respectively).
 The CSV window field identifies the StackProcessing schedule for the
