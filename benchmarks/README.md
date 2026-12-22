@@ -279,6 +279,9 @@ slice. Median internal times for radii 1/2/3 were 2.50/10.01/13.49 s.
 
 See the separate [borrowed versus packed windows experiment](ChunkBackend/Windows.md)
 for in-memory measurements that hold the native kernels fixed.
+The [window traversal audit](ChunkBackend/Traversal/README.md) compares
+ChunkProcessing `d5d67cd` and `2574ee8`. It keeps paired TIFF controls and
+resident extrema and Sobel probes separate from the ranked LMIP results.
 
 Generate paper-oriented PDF figures from the summary table:
 
