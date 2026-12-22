@@ -186,13 +186,19 @@ benchmarks/results/summary.csv
 
 `raw.csv` contains `wallSeconds`, `internalSeconds`, and `peakRssKiB`. `summary.csv` reports median and mean wall time, internal time, wrapper overhead (`wallSeconds - internalSeconds`), and peak resident memory.
 
-The December 2026 median refresh used ChunkProcessing `04f8934`, three
+The 22 December 2026 windowed refresh used StackProcessing `74d0ea93`.
+The 504 runs cover 198 TIFF cases including repeats, 252 worker-sweep
+runs, 45 local Zarr convolution and grouped conversion runs, and nine
+full-range median checks. Copy and threshold controls retain their
+21 December measurements. No slow-filesystem run was included.
+
+The median runs used ChunkProcessing `04f8934`, three
 workers and uncompressed TIFF stacks. The main ramp spans 0 to 255 even
 for UInt16. [Full-range UInt16](results/raw.median-uint16-full.csv) is a
 separate check, not part of the main grid. Generate its 256 uncompressed
 1024-square TIFF slices in order with NumPy `default_rng(20261222)`,
 calling `rng.integers(0, 65536, (1024, 1024), dtype=np.uint16)` once per
-slice. Median internal times for radii 1/2/3 were 2.48/10.16/13.88 s.
+slice. Median internal times for radii 1/2/3 were 2.51/10.06/13.46 s.
 
 See the separate [borrowed versus packed windows experiment](ChunkBackend/Windows.md)
 for in-memory measurements that hold the native kernels fixed.
