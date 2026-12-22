@@ -554,10 +554,6 @@ let private writeSmokeProject directory (source: string) =
     let programPath = Path.Combine(directory, "Program.fs")
     let stackProcessingProject = Path.Combine(repositoryRoot, "src", "StackProcessing", "StackProcessing.fsproj")
     let stackProcessingCoreProject = Path.Combine(repositoryRoot, "src", "StackProcessing.Core", "StackProcessing.Core.fsproj")
-    let simpleItkManaged = Path.Combine(repositoryRoot, "lib", "SimpleITKCSharpManaged.dll")
-    let simpleItkWindowsNative = Path.Combine(repositoryRoot, "lib", "SimpleITKCSharpNative.dll")
-    let simpleItkLinuxNative = Path.Combine(repositoryRoot, "lib", "libSimpleITKCSharpNative.so")
-    let simpleItkMacNative = Path.Combine(repositoryRoot, "lib", "libSimpleITKCSharpNative.dylib")
 
     let xml value = SecurityElement.Escape(value)
 
@@ -568,25 +564,9 @@ let private writeSmokeProject directory (source: string) =
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="SimpleITKCSharp">
-      <HintPath>{xml simpleItkManaged}</HintPath>
-      <Private>true</Private>
-    </Reference>
     <ProjectReference Include="{xml stackProcessingProject}" />
     <ProjectReference Include="{xml stackProcessingCoreProject}" />
     <PackageReference Include="Plotly.NET" Version="5.1.0" />
-  </ItemGroup>
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-    <None Include="{xml simpleItkWindowsNative}">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>libSimpleITKCSharpNative.dll</TargetPath>
-    </None>
-  </ItemGroup>
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-    <None Include="{xml simpleItkLinuxNative}" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-    <None Include="{xml simpleItkMacNative}" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.fs" />

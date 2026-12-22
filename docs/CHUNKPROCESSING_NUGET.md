@@ -131,10 +131,10 @@ paths, even if `lib/` is populated. To intentionally omit native Zarr
 export `WithZarr=false` and `STACKPROCESSING_ZARR=net`. Keep settings
 consistent across restore, build, generated projects and publish.
 
-## Future Actions feed
+## GitHub Actions feed
 
-This procedure pins the [Candidate packages workflow](https://github.com/sporring/ChunkProcessing/blob/646c192691a07a7c35cd8168ec6e8ff4b6af473a/.github/workflows/packages.yml),
-not a claim that a successful run exists. Use a reviewed full
+This example pins the [verified candidate workflow](https://github.com/sporring/ChunkProcessing/blob/a2dbb1c6d888d6dc5ef4b95ac967d90e5d98e9f7/.github/workflows/packages.yml).
+Use a reviewed full
 commit containing that workflow, a trusted successful run, and the final
 artifact only. Do not select the latest run or the intermediate
 `candidate-feed`. The [GitHub CLI list](https://cli.github.com/manual/gh_run_list),
@@ -145,11 +145,11 @@ authenticated read access.
 ```bash
 set -eu
 repo=sporring/ChunkProcessing
-sha=646c192691a07a7c35cd8168ec6e8ff4b6af473a
+sha=a2dbb1c6d888d6dc5ef4b95ac967d90e5d98e9f7
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 gh run list -R "$repo" --workflow packages.yml --commit "$sha" \
   --json databaseId,headSha,workflowName,conclusion
-read -r -p "Trusted successful run ID: " run
+run=51168803403
 [[ "$run" =~ ^[0-9]+$ ]] || exit 1
 test "$(gh run view "$run" -R "$repo" --json headSha,status,conclusion,workflowName \
   --jq '[.headSha,.status,.conclusion,.workflowName] | join(" ")')" \
@@ -159,12 +159,12 @@ gh run download "$run" -R "$repo" -n "chunkprocessing-$sha" -D "$trial/artifact"
 test "$(cat "$trial/artifact/REVISION")" = "$sha"
 (cd "$trial/artifact" && shasum -a 256 -c SHA256SUMS)
 mkdir "$trial/feed"
-cp "$trial/artifact/ChunkProcessing.0.1.0.nupkg" "$trial/feed/"
+cp "$trial/artifact/"*.nupkg "$trial/feed/"
+export ChunkProcessingStorageMode=NuGet WithZarr=true WithTiff=true WithHdf5=true
 ```
 
-For packaged storage, copy **all** the artifact's nupkgs into the fresh feed
-instead of just the base and set the storage switches above.
-Resume at `export ChunkProcessingMode=NuGet`. The manifest checks
+Resume at `export ChunkProcessingMode=NuGet`, skipping the storage directory
+setting. Require **four** verified packages per application. The manifest checks
 integrity, not authenticity. With a trusted checkout of that exact SHA,
 the producer's `GITHUB_SHA="$sha" python3.12 -B distribution/packages.py "$trial/artifact"`
 also checks feed completeness. Keep the matching notices and source archive
@@ -237,10 +237,81 @@ and rentals again matched. No extra image buffers or consistent allocation
 increase were observed. Timing variation prevents a claim of exact parity
 or a speedup. Repeat on an idle host before setting a performance gate.
 
+## Actions acceptance, 2026-12-22
+
+**Consumer verdict:** accepted for ordinary .NET 10 deployments on macOS
+ARM64. No blocking numerical, storage, ownership or packaging issue found
+in the tested configuration. Do not claim general trimming support.
+
+- [Run 51168803403](https://github.com/sporring/ChunkProcessing/actions/runs/51168803403),
+  [artifact 17599515592](https://github.com/sporring/ChunkProcessing/actions/runs/51168803403/artifacts/17599515592),
+  revision `a2dbb1c6d888d6dc5ef4b95ac967d90e5d98e9f7`.
+  The downloaded ZIP matched GitHub's SHA-256
+  `de229229b88dd73164e3f374d9a00ead26f1aaef602942b34afe00bc77d85ac3`.
+  Verified REVISION, all 22 manifest entries and the producer's completeness
+  check before running any package code. All 16 native files matched their
+  corresponding wheels. All eight macOS libraries passed strict codesign
+  verification. This checks integrity, not publisher identity.
+- StackProcessing `1e417aef`, Zarr.NET `4375831`, macOS 26.7.4 ARM64,
+  SDK 10.0.203, runtime 10.0.7. Isolated source snapshots, new cache,
+  Release, all four 0.1.0 packages, no local ChunkProcessing staging.
+  The initial 361/362 run exposed an obsolete SimpleITK reference and copy
+  in the Studio test project generator. Removing only those entries and
+  rebuilding that test yielded **362/362** with no `lib/` directory.
+  Generated F# and assertions were unchanged.
+- The relocated Backend subset passed 78/78. Missing managed and native
+  library controls each detected the failure. All 17 managed binding
+  scripts plus `check.fsx` passed. The long test used the same harness
+  as the local baseline: 1,100,000 planes, 224 KiB peak rented capacity,
+  seven live chunks at peak, 2,200,000 rentals returned and zero live
+  at exit. Cancellation returned all nine rentals.
+- Verified package hashes and deployed bytes in Studio, its generated
+  app, Probe, tests, ChunkBackend and StorageInterop. Loader traces showed
+  libraries from the relocated application directories. Portable,
+  RID-specific and self-contained partially trimmed convolution outputs
+  matched all 64 local baseline slices exactly. Native TIFF and the
+  untrimmed HDF5/NeXus and Zarr interoperability checks passed.
+- **Partial trimming limitation:** the default self-contained partial-trim
+  StorageInterop build passed HDF5 but failed the first Zarr read
+  (`limited`). Zarr.NET's `ZarrJsonDocument.Parse` (line 66) uses
+  reflection-based JSON deserialization before native pixel I/O. Prefer
+  untrimmed storage apps. With a fresh link and
+  `-p:PublishTrimmed=true -p:TrimMode=partial -p:JsonSerializerIsReflectionEnabledByDefault=true`
+  the unchanged full storage suite passed. Use fresh intermediate and
+  publish directories: an incremental retry updated the runtime settings
+  but reused the previously linked System.Text.Json and still failed.
+  The package bytes verified in both builds. See the [Zarr.NET issue
+  report and standalone reproduction](ZARR_NET_TRIMMING_ISSUE.md).
+  No global setting was changed here.
+- All ten producer jobs passed, including installation on osx-arm64,
+  osx-x64, linux-x64 and win-x64. Only osx-arm64 ran this consumer suite.
+  The Studio GUI and public registry installation were not tested.
+
+The five workloads above were repeated twice using only the Actions
+packages. All output bytes matched the benchmark oracles. Peak live
+bytes, rental/return counts and native calls matched the local table.
+The comparator is the previously recorded NuGet column, not a simultaneous
+local binary run. Timings are warm medians in milliseconds.
+
+| Workload | Local NuGet | Actions 1 | Actions 2 |
+|---|---:|---:|---:|
+| Threshold | 0.136 | 0.219 | 0.185 |
+| Convolution | 3.516 | 3.822 | 3.001 |
+| Gaussian | 3.863 | 4.098 | 3.308 |
+| TIFF | 13.705 | 19.907 | 13.297 |
+| Zarr | 15.415 | 17.069 | 21.913 |
+
+Concurrent builds and qim3d tests confound timing. Threshold and Zarr
+were slower in both runs. The ARM64 `cp_v1_threshold` machine code
+matched the earlier complete local feed byte for byte (692 bytes), and
+threshold allocations were unchanged at 64,000 bytes. Other warm median
+allocations differed by less than 1%. Repeat on an idle host before
+making performance claims. Keep the matching source ZIP and notices
+with the approved package set; do not rebuild under the same version.
+
 ## Before changing the default
 
-Request a verified multi-RID feed and immutable, distinct candidate
-versions from ChunkProcessing, with corresponding notices and sources.
+Keep immutable, distinct candidate versions with matching notices and sources.
 Test each supported platform with the actual application and storage
 providers, including a trimmed storage workload. Keep Zarr.NET.
 For a public release use the approved
