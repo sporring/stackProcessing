@@ -1,5 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
+  <PropertyGroup>
+    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">Source</ChunkProcessingMode>
+    <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == ''">Files</ChunkProcessingStorageMode>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(PackageLicenseExpression)' == '' And '$(PackageLicenseFile)' == '' And '$(PackageLicenseUrl)' == ''">
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>
   </PropertyGroup>

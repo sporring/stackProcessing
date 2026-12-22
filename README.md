@@ -52,7 +52,11 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK and Rust with Cargo. By default TIFF I/O uses the managed
+Install the .NET 10 SDK. The default source build also needs Rust with Cargo.
+For an installation without Cargo or a ChunkProcessing checkout, see the
+[opt-in ChunkProcessing 0.1.0 NuGet build](docs/CHUNKPROCESSING_NUGET.md).
+It uses a local feed and separately prepared storage libraries. Both routes
+still need Zarr.NET. By default TIFF I/O uses the managed
 BitMiracle.LibTiff.NET package restored by .NET. No separate native
 LibTIFF installation or `lowlevel` build is needed.
 

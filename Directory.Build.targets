@@ -1,25 +1,66 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
-    <ChunkProcessingAssembly Condition="'$(ChunkProcessingAssembly)' == ''">$(MSBuildThisFileDirectory)lib/ChunkProcessing.dll</ChunkProcessingAssembly>
+  <!-- Tests and ZarrPathBench need a direct file reference only in source mode. -->
+  <PropertyGroup>
+    <_ChunkProcessingDirect Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'Traversal'">true</_ChunkProcessingDirect>
+    <_ChunkProcessingConsumer Condition="'$(_ChunkProcessingDirect)' == 'true' Or '$(MSBuildProjectName)' == 'StackProcessing.Tests' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">true</_ChunkProcessingConsumer>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
+    <PackageReference Include="ChunkProcessing" Version="[0.1.0]" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(_ChunkProcessingConsumer)' == 'true'">
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">chunkprocessing_ffi.dll</ChunkProcessingNativeName>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libchunkprocessing_ffi.dylib</ChunkProcessingNativeName>
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Linux'))">libchunkprocessing_ffi.so</ChunkProcessingNativeName>
-    <ChunkProcessingNative Condition="'$(ChunkProcessingNative)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName)</ChunkProcessingNative>
-    <ChunkProcessingTiff Condition="'$(ChunkProcessingTiff)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_tiff'))</ChunkProcessingTiff>
-    <ChunkProcessingZarr Condition="'$(ChunkProcessingZarr)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_zarr'))</ChunkProcessingZarr>
-    <ChunkProcessingHdf5 Condition="'$(ChunkProcessingHdf5)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName.Replace('_ffi', '_hdf5'))</ChunkProcessingHdf5>
   </PropertyGroup>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
+  <PropertyGroup Condition="'$(_ChunkProcessingConsumer)' == 'true' And '$(ChunkProcessingMode)' == 'Source'">
+    <ChunkProcessingAssembly Condition="'$(ChunkProcessingAssembly)' == ''">$(MSBuildThisFileDirectory)lib/ChunkProcessing.dll</ChunkProcessingAssembly>
+    <ChunkProcessingNative Condition="'$(ChunkProcessingNative)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))/$(ChunkProcessingNativeName)</ChunkProcessingNative>
+    <ChunkProcessingStorageDir Condition="'$(ChunkProcessingStorageDir)' == ''">$([System.IO.Path]::GetDirectoryName('$(ChunkProcessingAssembly)'))</ChunkProcessingStorageDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_ChunkProcessingConsumer)' == 'true' And '$(ChunkProcessingMode)' == 'Source'">
     <Reference Include="ChunkProcessing" HintPath="$(ChunkProcessingAssembly)" Private="true" />
-    <None Include="$(ChunkProcessingNative)" Link="$(ChunkProcessingNativeName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(ChunkProcessingTiff)" Condition="Exists('$(ChunkProcessingTiff)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(ChunkProcessingZarr)" Condition="Exists('$(ChunkProcessingZarr)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(ChunkProcessingHdf5)" Condition="Exists('$(ChunkProcessingHdf5)') And '$(MSBuildProjectName)' == 'StackProcessing.Core'" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingNative)" Condition="'$(_ChunkProcessingDirect)' == 'true'" Link="$(ChunkProcessingNativeName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Storage is separate from the numerical package. Never stage both copies. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'StackProcessing.Core' And '$(ChunkProcessingMode)' == 'NuGet' And '$(ChunkProcessingStorageMode)' == 'NuGet'">
+    <PackageReference Include="ChunkProcessing.Zarr" Version="[0.1.0]" Condition="'$(WithZarr)' != 'false'" />
+    <PackageReference Include="ChunkProcessing.Tiff" Version="[0.1.0]" Condition="'$(WithTiff)' == 'true'" />
+    <PackageReference Include="ChunkProcessing.Hdf5" Version="[0.1.0]" Condition="'$(WithHdf5)' == 'true'" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'StackProcessing.Core' And '$(ChunkProcessingStorageMode)' == 'Files'">
+    <ChunkProcessingStorageDir Condition="'$(ChunkProcessingStorageDir)' == ''">$(MSBuildThisFileDirectory)lib</ChunkProcessingStorageDir>
+    <ChunkProcessingTiff Condition="'$(ChunkProcessingTiff)' == ''">$(ChunkProcessingStorageDir)/$(ChunkProcessingNativeName.Replace('_ffi', '_tiff'))</ChunkProcessingTiff>
+    <ChunkProcessingZarr Condition="'$(ChunkProcessingZarr)' == ''">$(ChunkProcessingStorageDir)/$(ChunkProcessingNativeName.Replace('_ffi', '_zarr'))</ChunkProcessingZarr>
+    <ChunkProcessingHdf5 Condition="'$(ChunkProcessingHdf5)' == ''">$(ChunkProcessingStorageDir)/$(ChunkProcessingNativeName.Replace('_ffi', '_hdf5'))</ChunkProcessingHdf5>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'StackProcessing.Core' And '$(ChunkProcessingStorageMode)' == 'Files'">
+    <None Include="$(ChunkProcessingTiff)" Condition="Exists('$(ChunkProcessingTiff)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingZarr)" Condition="Exists('$(ChunkProcessingZarr)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ChunkProcessingHdf5)" Condition="Exists('$(ChunkProcessingHdf5)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckChunkProcessingRestore" AfterTargets="ResolvePackageAssets"
+          Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <!-- Compare complements over the same ordered list, independent of restore order. -->
+    <ItemGroup>
+      <_ChunkPackageNames Include="ChunkProcessing;ChunkProcessing.Zarr;ChunkProcessing.Tiff;ChunkProcessing.Hdf5" />
+      <_NotRestored Include="@(_ChunkPackageNames)" />
+      <_NotRestored Remove="@(PackageDependencies)" />
+      <_NotRequested Include="@(_ChunkPackageNames)" />
+      <_NotRequested Remove="@(PackageReference)" />
+    </ItemGroup>
+    <Error Condition="'@(_NotRestored)' != '@(_NotRequested)'"
+           Text="Restore with the selected ChunkProcessing and storage settings before building. Do not reuse --no-restore across modes." />
+  </Target>
   <Target Name="EnsureChunkProcessing" BeforeTargets="ResolveAssemblyReferences"
-          Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">
-    <Error Condition="!Exists('$(ChunkProcessingAssembly)') Or !Exists('$(ChunkProcessingNative)')"
+          Condition="'$(_ChunkProcessingConsumer)' == 'true'">
+    <Error Condition="'$(ChunkProcessingMode)' != 'Source' And '$(ChunkProcessingMode)' != 'NuGet'"
+           Text="ChunkProcessingMode must be Source or NuGet." />
+    <Error Condition="'$(ChunkProcessingStorageMode)' != 'Files' And ('$(ChunkProcessingStorageMode)' != 'NuGet' Or '$(ChunkProcessingMode)' != 'NuGet')"
+           Text="ChunkProcessingStorageMode must be Files, or NuGet with ChunkProcessingMode=NuGet." />
+    <Error Condition="'$(ChunkProcessingMode)' == 'NuGet' And ('$(ChunkProcessingAssembly)' != '' Or '$(ChunkProcessingNative)' != '')"
+           Text="NuGet mode cannot use ChunkProcessingAssembly or ChunkProcessingNative. Set ChunkProcessingStorageDir for separate storage libraries." />
+    <Error Condition="'$(ChunkProcessingMode)' == 'Source' And (!Exists('$(ChunkProcessingAssembly)') Or !Exists('$(ChunkProcessingNative)'))"
            Text="ChunkProcessing is required. Run dotnet msbuild scripts/ChunkProcessing.proj from the repository root or set ChunkProcessingAssembly and ChunkProcessingNative to matching library paths." />
   </Target>
   <ItemGroup Condition="'$(IsPackable)' == 'true' And '$(PackageLicenseExpression)' == 'MPL-2.0'">

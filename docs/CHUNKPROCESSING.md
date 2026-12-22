@@ -4,7 +4,8 @@ For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSIN
 
 The current build needs ChunkProcessing `78da364` or compatible, including the TIFF, Zarr and HDF5 wrapper types. The [native Zarr library](CHUNKPROCESSING_STORAGE.md) is built and selected by default for scalar storage. HDF5 and TIFF remain optional. See
 [exact integer support](CHUNKPROCESSING_INTEGER64.md) for issue #8.
-Rebuild both libraries together. See [local setup](#local-build-and-verification).
+In source mode rebuild both libraries together. See [local setup](#local-build-and-verification)
+or [install the numerical package](CHUNKPROCESSING_NUGET.md) without a Rust toolchain.
 
 ## FFT and tensor plans
 
@@ -500,6 +501,10 @@ streams keep SlimPipeline.parallelCollect. No pin survives a kernel call.
 Cancellation is cooperative between synchronous calls, not preemptive.
 
 ## Local build and verification
+
+These are the default source-mode commands. For the opt-in NuGet route,
+including native deployment, FSI and relocation checks, see the
+[package guide](CHUNKPROCESSING_NUGET.md).
 
 With Rust, Cargo, .NET 10 and the sibling checkouts in place (see
 [README](../README.md#install-and-run-studio)), run from StackProcessing:
