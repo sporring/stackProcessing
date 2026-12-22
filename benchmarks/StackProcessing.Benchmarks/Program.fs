@@ -67,6 +67,7 @@ Generate:
 
 Run:
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run --operation copy|threshold|median|median-native-nth|dilate|connectedComponents --pixel-type UInt8|UInt16|Int32|Float32 --input DIR --output DIR [--radius N] [--threshold X] [--window N] [--available-memory BYTES]
+  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr --operation copy|copyThickThin|zarrToTiff|tiffToZarr|threshold|convolve|dilate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR_OR_TIFF_DIR --output ZARR_OR_TIFF_DIR [--radius N] [--kernel-size N] [--threshold X] [--workers N] [--chunk-size N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-convolve-breakdown --variant read|readWrite|readConvolve|convolve --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR [--kernel-size N] [--workers N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-direct-copy --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR
@@ -7584,6 +7585,31 @@ let private runNativeLibTiffRawStripVolumeChunkCopy opts =
     | :? EntryPointNotFoundException as ex ->
         invalidOp $"Native libtiff shim is missing an expected entry point. Rebuild benchmarks/native-libtiff-shim. Loader detail: {ex.Message}"
 
+let private runTiffSeries opts =
+    let input = require "input" opts
+    let output = require "output" opts
+    let operation = require "operation" opts
+    let pixelType = require "pixel-type" opts |> parsePixelType
+    let level = Double.Parse(optional "threshold" "128" opts, invariant)
+    let memory = optional "available-memory" (string (1UL <<< 40)) opts |> UInt64.Parse
+    let stopwatch = Stopwatch.StartNew()
+    let publish plan =
+        match operation with
+        | "copy" -> plan |> StackIO.publishTiffSeries output Threading.CancellationToken.None
+        | "threshold" ->
+            plan >=> StackChunk.threshold level
+            |> StackIO.publishTiffSeries output Threading.CancellationToken.None
+        | _ -> invalidArg "operation" "Expected copy or threshold."
+    let src = benchmarkSource memory
+    match pixelType with
+    | UInt8 -> src |> read<uint8> input ".tiff" |> publish
+    | UInt16 -> src |> read<uint16> input ".tiff" |> publish
+    | Float32 -> src |> read<float32> input ".tiff" |> publish
+    | _ -> invalidArg "pixel-type" "Expected UInt8, UInt16 or Float32."
+    stopwatch.Stop()
+    writeInternalSeconds stopwatch.Elapsed
+    0
+
 let private runStackReadWrite opts =
     let pixelType = require "pixel-type" opts |> parsePixelType
     let input = require "input" opts
@@ -8004,6 +8030,7 @@ let main args =
         | _ when args[0] = "run-native-libtiff-raw-strip-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-chunk-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripChunkCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-volume-chunk-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripVolumeChunkCopy
+        | _ when args[0] = "run-tiff-series" -> args[1..] |> parseArgs |> runTiffSeries
         | _ when args[0] = "run-stack-read-write" -> args[1..] |> parseArgs |> runStackReadWrite
         | _ when args[0] = "run-stack-tiff-path-copy" -> args[1..] |> parseArgs |> runStackTiffPathCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-readonly" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripReadOnly

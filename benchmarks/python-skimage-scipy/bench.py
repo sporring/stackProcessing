@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import scipy.ndimage as ndi
 import tifffile
-from skimage import io, measure, morphology
+from skimage import io, morphology
 
 
 def parse_args():
@@ -135,11 +135,10 @@ def process(stack, args):
         footprint = decomposed_ball(radius)
         return morphology.dilation(mask, footprint=footprint).astype(np.uint8)
     if args.operation == "connectedComponents":
+        # Default face connectivity: 6 in 3D, 4 in slice mode.
         if args.mode == "slice":
-            labels = per_slice(stack, lambda image: measure.label(image >= 128, connectivity=1))
-        else:
-            labels = measure.label(stack >= 128, connectivity=1)
-        return np.mod(labels, 256).astype(np.uint8)
+            return per_slice(stack, lambda image: ndi.label(image >= 128, output=np.uint32)[0])
+        return ndi.label(stack >= 128, output=np.uint32)[0]
     raise ValueError(args.operation)
 
 

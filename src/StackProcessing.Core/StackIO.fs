@@ -773,24 +773,26 @@ let private nativeTiffOptions (options:TiffWriteOptions) =
         | other -> invalidArg "options" $"ChunkProcessing cannot encode {other}."
     ChunkProcessing.TiffOptions(0u,order,compression,0u)
 
-let private writeNativePages options fileName (chunk:Chunk<'T>) width height offset count =
+let private writeNativePages privateSeries options fileName (chunk:Chunk<'T>) width height offset count =
     let bits,format,bytes = tiffPixelLayout<'T> ()
     let layout = ChunkProcessing.TiffLayout(Checked.uint32 width,Checked.uint32 height,uint bits,uint format,1u)
     let size = Checked.(*) (Checked.(*) (Checked.int width) (Checked.int height)) bytes
     if offset < 0 || size <= 0 || count < 1 || count > (chunk.ByteLength - offset) / size then
         invalidArg "chunk" "TIFF output exceeds active bytes."
-    use writer = new ChunkProcessing.TiffWriter(fileName,options)
+    use writer =
+        if privateSeries then ChunkProcessing.TiffWriter.CreateDirect(fileName,options)
+        else new ChunkProcessing.TiffWriter(fileName,options)
     for i in 0 .. count - 1 do
         writer.WritePage(layout, ReadOnlySpan<byte>(chunk.Bytes,offset + i*size,size))
     if writer.Finish().Pages <> uint64 count then invalidOp $"Incomplete TIFF file '{fileName}'."
 
 let private scalarTiffWriterForOptions<'T when 'T: equality>
-    options
+    privateSeries options
     : string -> Chunk<'T> -> uint64 -> uint64 -> int -> unit =
 
     if nativeTiff then
         let config = nativeTiffOptions options
-        fun fileName chunk width height offset -> writeNativePages config fileName chunk width height offset 1
+        fun fileName chunk width height offset -> writeNativePages privateSeries config fileName chunk width height offset 1
     elif options = defaultTiffWriteOptions then
         writeChunkTiffSliceFromOffset<'T>
     else
@@ -807,7 +809,7 @@ let private writeChunkTiffFile<'T when 'T: equality> options fileName (chunk: Ch
     if not nativeTiff then
         invalidOp $"Writing a multi-page TIFF chunk file is currently unsupported in the BitMiracle TIFF path. Use split slice TIFF output for '{fileName}'."
     let width,height,depth = chunk.Size
-    writeNativePages (nativeTiffOptions options) fileName chunk width height 0 (Checked.int depth)
+    writeNativePages false (nativeTiffOptions options) fileName chunk width height 0 (Checked.int depth)
 
 type private ColorTiffReadPlan =
     { Width: uint
@@ -3708,7 +3710,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
     let prepared = lazy (prepareScalarSeries outputDir suffix)
     let indexLock = obj()
     let mutable nextSliceIndex = 0L
-    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
+    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> false options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
         try
@@ -3763,14 +3765,17 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
 let private writeChunkThickCore<'T when 'T: equality> split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkThickCoreWithOptions<'T> defaultTiffWriteOptions split3DChunks outputDir suffix
 
-let writeChunkSlicesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToken option) options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     Directory.CreateDirectory(outputDir) |> ignore
     let prepared = lazy (prepareScalarSeries outputDir suffix)
-    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
+    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
         try
+            match series with
+            | Some token -> token.ThrowIfCancellationRequested()
+            | None -> ()
             prepared.Force()
             let width, height, depth = chunk.Size
             if depth <> 1UL then
@@ -3795,6 +3800,20 @@ let writeChunkSlicesWithOptions<'T when 'T: equality> options (outputDir: string
 
     Stage.mapi $"writeChunkSlices \"{outputDir}/*{suffix}\"" mapper memoryNeed id
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+
+let writeChunkSlicesWithOptions<'T when 'T: equality> options outputDir suffix =
+    writeChunkSlicesCore<'T> None options outputDir suffix
+
+/// Terminal operation for a known-length stack in a new directory under a trusted parent.
+let publishTiffSeries outputDir token (plan: Plan<unit, Chunk<'T>>) =
+    if not nativeTiff then invalidOp "Series publication requires STACKPROCESSING_TIFF=chunkprocessing."
+    TiffSeries.publish outputDir token (fun stage ->
+        plan
+        >=> writeChunkSlicesCore (Some token) defaultTiffWriteOptions stage ".tiff"
+        |> StackCore.sink
+        let count = Directory.EnumerateFiles(stage, "image_*.tiff") |> Seq.length
+        if uint64 count <> plan.length then
+            raise (IOException($"Incomplete TIFF series: expected {plan.length} slices, wrote {count}.")))
 
 let writeChunkSlices<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkSlicesWithOptions<'T> defaultTiffWriteOptions outputDir suffix

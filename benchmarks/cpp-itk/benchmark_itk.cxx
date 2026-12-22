@@ -562,7 +562,7 @@ template <typename T>
 static void runTyped(const Options& options) {
   using Image = itk::Image<T, 3>;
   using Mask = itk::Image<std::uint8_t, 3>;
-  using Label = itk::Image<std::uint64_t, 3>;
+  using Label = itk::Image<std::uint32_t, 3>;
 
   if (options.operation == "fftKernel") {
     runFftKernel(options);
@@ -694,7 +694,6 @@ static void runTyped(const Options& options) {
   if (options.operation == "connectedComponents") {
     using Threshold = itk::BinaryThresholdImageFilter<Image, Mask>;
     using Components = itk::ConnectedComponentImageFilter<Mask, Label>;
-    using Cast = itk::CastImageFilter<Label, Mask>;
     auto mask = Threshold::New();
     mask->SetInput(input);
     mask->SetLowerThreshold(binaryMaskLowerThreshold<T>());
@@ -703,9 +702,7 @@ static void runTyped(const Options& options) {
     mask->SetOutsideValue(0);
     auto components = Components::New();
     components->SetInput(mask->GetOutput());
-    auto cast = Cast::New();
-    cast->SetInput(components->GetOutput());
-    writeVolumeSlices<Mask>(cast->GetOutput(), options.output, paths);
+    writeVolumeSlices<Label>(components->GetOutput(), options.output, paths);
     return;
   }
 

@@ -1,5 +1,66 @@
 # ChunkProcessing TIFF trial
 
+## Publishing a new series (22 December 2026)
+
+ChunkProcessing `4811834` adds `TiffWriter.CreateDirect`. Rebuild both the
+managed and native TIFF libraries. The ordinary constructor still stages
+each file; updating the libraries alone does not select the new policy.
+
+For a known-length scalar slice plan, `StackIO.publishTiffSeries output token`
+is a terminal operation. It runs the existing synchronous slice writer in
+an exclusively created private sibling directory, checks page and file
+counts, then renames that directory without replacement. It accepts only
+an absent destination under a trusted, existing parent on a filesystem
+supporting exclusive rename. The directory inherits the private staging
+permissions (0700 on Unix). Failure or cancellation before publication
+removes the private directory; a crash can leave an orphan. Neither
+policy guarantees durability after a power loss. Ordinary writes, thick
+chunks and pre-existing output directories retain the per-file policy.
+
+From the repository root, with the benchmark environment active and a
+Release benchmark DLL built as below, run:
+
+```sh
+dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true
+dotnet build benchmarks/StackProcessing.Benchmarks -c Release
+python benchmarks/TiffPathBench/series.py benchmarks/StackProcessing.Benchmarks/bin/Release/net10.0/StackProcessing.Benchmarks.dll tmp/series-results
+```
+
+Use a fresh results directory for a new comparison. The script resumes
+previously verified cases. It sets `STACKPROCESSING_TIFF=chunkprocessing`,
+uses `run-tiff-series` for direct writes and the original `run-stack-read-write`
+and `run --operation threshold` controls. Each command runs in a fresh
+process. For each of 18 cases, four pairs alternate order. The timer
+includes publication but not independent pixel verification with tifffile
+or subsequent cleanup. Verification rereads both input and output between
+runs; no caches are flushed. A second run can therefore see very different
+read costs. These timings measure the whole workflow, not the writer alone.
+
+### Results on Apple M1, macOS
+
+Median internal seconds, including reading and writing uncompressed TIFF.
+Each cell is **per file / series**. All 144 outputs matched the input or
+the expected 0/1 mask. The second run was faster in every pair regardless
+of policy. Each mode ran first twice per case; do not infer a writer-only
+speedup from a single pair or from comparison with the December 21 grid.
+
+| Operation | Input | 256³ | 512³ | 1024³ |
+|---|---|---:|---:|---:|
+| Copy | UInt8 | 0.324 / 0.251 | 0.810 / 0.675 | 2.327 / 2.338 |
+| Copy | UInt16 | 0.342 / 0.268 | 0.928 / 0.833 | 3.765 / 3.463 |
+| Copy | Float32 | 0.442 / 0.340 | 1.150 / 1.059 | 7.284 / 8.460 |
+| Threshold | UInt8 | 0.363 / 0.252 | 0.814 / 0.683 | 2.509 / 2.264 |
+| Threshold | UInt16 | 0.368 / 0.261 | 0.904 / 0.766 | 2.901 / 2.721 |
+| Threshold | Float32 | 0.390 / 0.317 | 0.960 / 0.810 | 3.829 / 3.554 |
+
+Across nine cases each, the median ratio of per-file to series time was
+1.11 for copy and 1.19 for threshold. Comparing only the two first-position
+runs per policy gave 1.37 and 1.14; second-position runs gave 1.13 and
+1.18. Keep the per-file route available, particularly for large Float32
+copies. See [series](../results/summary.csv) and [controls](../results/summary.tiff-file.csv).
+
+## Original per-file trial
+
 Contract: use the existing scalar TIFF DSL and StackProcessing scheduling.
 `STACKPROCESSING_TIFF=chunkprocessing` requires the real binding, without
 retry after inspection, decode or write errors. Default is BitMiracle.

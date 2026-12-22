@@ -42,6 +42,7 @@
         <Compile Include="StackOptimizer.fs" />
         <Compile Include="StackCharts.fs" />
         <Compile Include="StackZarr.fs" />
+        <Compile Include="TiffSeries.fs" />
         <Compile Include="StackIO.fs" />
         <Compile Include="StackHdf.fs" />
         <Compile Include="StackKeypoints.fs" />
