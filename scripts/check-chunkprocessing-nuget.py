@@ -8,12 +8,22 @@ from pathlib import Path
 import zipfile
 
 
-def check(app, deps, nupkg, rid, component):
+def check(app, deps, feed, rid, component):
     target = deps["targets"][deps["runtimeTarget"]["name"]]
-    key = nupkg.name.removesuffix(".0.1.0.nupkg") + "/0.1.0"
-    digest = "sha512-" + base64.b64encode(hashlib.sha512(nupkg.read_bytes()).digest()).decode()
+    name = "ChunkProcessing" if component == "ffi" else f"ChunkProcessing.{component}"
+    key = name + "/0.1.0"
+    nupkg = feed / f"{name}.0.1.0.nupkg"
+    cached = not nupkg.is_file()
+    if cached:
+        nupkg = feed / key.lower() / nupkg.name.lower()
+    digest = base64.b64encode(hashlib.sha512(nupkg.read_bytes()).digest()).decode()
+    if cached:
+        # NuGet records the archive hash and the signed package's content hash separately.
+        if digest != nupkg.with_suffix(".nupkg.sha512").read_text().strip():
+            raise SystemExit(f"{app}: wrong archive hash for {key}")
+        digest = json.loads((nupkg.parent / ".nupkg.metadata").read_text())["contentHash"]
     library = deps["libraries"].get(key, {})
-    if library.get("type") != "package" or library.get("sha512") != digest:
+    if library.get("type") != "package" or library.get("sha512") != "sha512-" + digest:
         raise SystemExit(f"{app}: wrong or missing {key} package in dependency graph")
 
     assets = target[key]
@@ -23,7 +33,7 @@ def check(app, deps, nupkg, rid, component):
         if managed not in assets.get("runtime", {}):
             raise SystemExit(f"{app}: missing managed runtime asset")
         expected[Path(managed).name] = managed
-    stem = "chunkprocessing_" + component
+    stem = "chunkprocessing_" + component.lower()
     native = assets.get("native", assets.get("runtimeTargets", {}))
     selected = [p for p in native if p.startswith(f"runtimes/{rid}/native/") and stem in p]
     if len(selected) != 1:
@@ -46,13 +56,14 @@ def check(app, deps, nupkg, rid, component):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("feed", type=Path, help="directory containing the original packages")
+    parser.add_argument("feed", type=Path, help="NuGet global packages directory or flat candidate feed")
+    parser.add_argument("--all-storage", action="store_true", help="require Zarr, Tiff and Hdf5 packages")
     parser.add_argument("rid")
     parser.add_argument("apps", type=Path, nargs="+", help="application DLLs, not class libraries")
     args = parser.parse_args()
     for app in args.apps:
         deps = json.loads(app.with_suffix(".deps.json").read_text(encoding="utf-8-sig"))
-        check(app, deps, args.feed / "ChunkProcessing.0.1.0.nupkg", args.rid, "ffi")
+        check(app, deps, args.feed, args.rid, "ffi")
         for name in ("Zarr", "Tiff", "Hdf5"):
-            if f"ChunkProcessing.{name}/0.1.0" in deps["libraries"]:
-                check(app, deps, args.feed / f"ChunkProcessing.{name}.0.1.0.nupkg", args.rid, name.lower())
+            if args.all_storage or f"ChunkProcessing.{name}/0.1.0" in deps["libraries"]:
+                check(app, deps, args.feed, args.rid, name)

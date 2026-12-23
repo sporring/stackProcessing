@@ -1,8 +1,7 @@
 # FFT integration
 
-ChunkProcessing is the sole FFT implementation. Rebuild the managed and
-native bindings with `dotnet msbuild scripts/ChunkProcessing.proj` and rebuild
-the TIFF-only helper to remove old binaries. The FFT backend variable,
+ChunkProcessing is the sole FFT implementation and is included in the
+[default NuGet build](CHUNKPROCESSING_NUGET.md). The FFT backend variable,
 hybrid path and FFTW exports were retired after the comparison below.
 
 [ChunkFft](../src/Chunk/ChunkFft.fs) owns reusable plans and pooled scratch.

@@ -98,12 +98,10 @@ of these public pipeline runs.
 
 ## How to run
 
-From StackProcessing root with matching ChunkProcessing libraries in
-`lib/`, sibling Zarr.NET, .NET 10, Rust/Cargo, a C/C++ toolchain, and
-a Python environment with NumPy and Zarr 3:
+From StackProcessing root with sibling Zarr.NET, .NET 10 and a Python
+environment with NumPy and Zarr 3. The default build includes ChunkProcessing.Zarr:
 
 ```sh
-dotnet msbuild scripts/ChunkProcessing.proj
 dotnet build benchmarks/ZarrPathBench -c Release --artifacts-path tmp/fft
 python benchmarks/ZarrPathBench/compare.py --repeat 1
 python benchmarks/ZarrPathBench/compare.py --cases medium zstd blosc thick --backends net close zarrs --repeat 3 > results.jsonl

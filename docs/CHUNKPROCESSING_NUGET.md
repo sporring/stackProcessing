@@ -1,135 +1,115 @@
-# Using the ChunkProcessing numerical package
+# ChunkProcessing packages and source development
 
-Source builds remain the default. `ChunkProcessingMode=NuGet` changes the
-**build input**, not the computational backend. Both modes use the same
-synchronous .NET interface and Rust kernels. There is no runtime switch,
-new resolver, buffer conversion or scheduler change.
+StackProcessing restores four public NuGet packages pinned to `[0.1.0]`:
+`ChunkProcessing` (numerics, FFT and managed storage APIs),
+`ChunkProcessing.Zarr`, `ChunkProcessing.Tiff` and `ChunkProcessing.Hdf5`.
+Use the .NET 10 SDK with nuget.org enabled. No Python wheel, Cargo, local
+feed or ChunkProcessing checkout is needed. Keep [Zarr.NET](../README.md#install-and-run-studio)
+alongside StackProcessing or set `ZarrNetProject` to its absolute project path.
+
+```bash
+dotnet build StackProcessing.sln -c Release
+dotnet test StackProcessing.sln -c Release --no-build
+```
+
+If you tested candidates under the same version, use a fresh `NUGET_PACKAGES`
+directory and remove temporary feed settings first. NuGet can reuse an existing
+package without contacting the public registry. Restore again when switching
+modes and use fresh publish directories. Keep settings consistent across
+restore, build, test and publish. Environment variables also reach child
+builds started by Studio.
 
 | ChunkProcessingMode | ChunkProcessingStorageMode | Inputs |
 |---|---|---|
-| Source (default) | Files (default) | Prepared wrapper, native numerical library and storage |
-| NuGet | Files | Numerical package and prepared storage (original RC) |
-| NuGet | NuGet | Numerical and selected storage packages from one build |
+| NuGet (default) | NuGet (automatic) | Public numerical and storage packages |
+| Source | Files (automatic) | Prepared local wrapper and native libraries |
+| NuGet | Files (explicit) | Numerical package and separately prepared storage |
 
-## Local feed trial (.NET 10)
+## Source development
 
-Use a fresh shell in the StackProcessing root. The tested local package
-contains only **osx-arm64** native code. Restore alone cannot prove that
-a package has a native asset for your runtime.
-
-1. Obtain `ChunkProcessing.0.1.0.nupkg` from the producer. Do not unpack it.
-   The example copies it from the local build; the feed can instead be on
-   any machine with the SDK. No public package is assumed.
-2. Keep the existing Zarr.NET project. For a read-only sibling use a separate
-   working copy outside the original checkout and set `ZarrNetProject` to
-   its absolute project path. Studio's generated builds may also write
-   intermediate files in referenced projects.
-3. Stage the matching native storage libraries as described below. No Rust
-   installation or ChunkProcessing source tree is required on the consumer.
+For changes to ChunkProcessing itself, install Rust with Cargo and use a
+matching checkout at `../ChunkProcessing`. In a fresh shell:
 
 ```bash
-set -eu
-trial=$(mktemp -d)
-mkdir "$trial/feed"
-cp ../ChunkProcessing/build/packages/0.1.0/ChunkProcessing.0.1.0.nupkg "$trial/feed/"
-export ChunkProcessingMode=NuGet
-export NUGET_PACKAGES="$trial/cache"
-export RestoreAdditionalProjectSources="$trial/feed"
-export ChunkProcessingStorageDir="$PWD/lib"
-# If not using the default sibling location:
-# export ZarrNetProject=/absolute/path/to/Zarr.NET/Zarr.NET.csproj
+export ChunkProcessingMode=Source
+dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true -p:WithHdf5=true
+dotnet build StackProcessing.sln -c Release
+dotnet test StackProcessing.sln -c Release --no-build
+```
 
-dotnet restore StackProcessing.sln --artifacts-path "$trial/build"
-dotnet test StackProcessing.sln -c Release --no-restore --artifacts-path "$trial/build"
-dotnet build benchmarks/ChunkBackend -c Release --artifacts-path "$trial/build"
+On PowerShell use `$env:ChunkProcessingMode = 'Source'`. Alternatively pass
+`-p:ChunkProcessingMode=Source` to each command. Preparation stages the
+wrapper and libraries in `lib/`. Set `ChunkProcessingRoot` on the preparation
+command for another checkout. Repeat after changing the kernels or bindings.
+Preparation alone does not switch the solution to Source mode.
+Return to public packages by unsetting the mode and restoring again.
+
+Source mode also accepts absolute paths in `ChunkProcessingAssembly` and
+`ChunkProcessingNative`. Files mode stages available storage libraries from
+the wrapper directory (or `lib/` with packaged numerics). Override with
+`ChunkProcessingStorageDir` or individual `ChunkProcessingZarr`,
+`ChunkProcessingTiff` and `ChunkProcessingHdf5` paths.
+
+## Resolution and storage
+
+[Directory.Build.targets](../Directory.Build.targets) adds the numerical
+reference to Chunk.Core, StackProcessing.Core and Traversal. StackProcessing.Core
+adds storage. Tests and applications inherit these packages transitively.
+Package mode ignores staged storage and rejects numerical file overrides.
+Only the build inputs change, not the numerical backend or scheduler.
+
+- To omit individual packages set `WithTiff=false`, `WithHdf5=false`
+  or `WithZarr=false`. For the last option also set `STACKPROCESSING_ZARR=net`.
+- TIFF still defaults to BitMiracle. Set `STACKPROCESSING_TIFF=chunkprocessing`
+  for native TIFF. Supported scalar OME-Zarr uses native storage by default;
+  NeXus pixel transfers require HDF5. See [storage](CHUNKPROCESSING_STORAGE.md).
+
+Deploy the entire application directory. Portable builds retain
+`runtimes/<rid>/native/`; RID-specific publishes put the selected libraries
+beside the application. Do not copy native files from `lib/` into a package
+deployment. For [FSI](../README.md#f-interactive), use a RID-specific publish.
+
+## Verify a deployment
+
+Select a packaged RID (`osx-arm64`, `osx-x64`, `linux-x64` or `win-x64`):
+
+```bash
+trial=$(mktemp -d)
+export NUGET_PACKAGES="$trial/cache"
+rid=osx-arm64
 dotnet publish samples/convolve -c Release --self-contained false \
   --artifacts-path "$trial/build" -o "$trial/portable"
-rid=osx-arm64
 dotnet publish samples/convolve -c Release --self-contained false -r "$rid" \
   --artifacts-path "$trial/build" -o "$trial/native"
-python3 scripts/check-chunkprocessing-nuget.py \
-  "$trial/feed" "$rid" \
-  "$trial/portable/convolve.dll" "$trial/native/convolve.dll"
+python3 scripts/check-chunkprocessing-nuget.py --all-storage \
+  "$NUGET_PACKAGES" "$rid" "$trial/portable/convolve.dll" "$trial/native/convolve.dll"
 mv "$trial/portable" "$trial/relocated"
 dotnet "$trial/relocated/convolve.dll" "$PWD/samples/data/volume" "$trial/output"
 ```
 
-Normal package sources are still needed for other dependencies. For an
-offline run with a populated, trusted local cache of **other** packages,
-replace `RestoreAdditionalProjectSources` with
-`export RestoreSources="$trial/feed;$HOME/.nuget/packages"`. Avoid having
-another build of the same ID/version in those sources. Use a fresh cache
-and output directories for each candidate, and verify the resulting files
-against that exact nupkg. The check compares the application's dependency
-graph, NuGet SHA-512, wrapper and native bytes, and rejects duplicate or
-missing numerical libraries. It is for ordinary, non-bundled outputs, not
-arbitrarily rewritten assemblies. It does not authenticate the producer.
+The checker compares archive hashes, dependency graph content hashes and
+deployed bytes using the trusted NuGet cache. It rejects missing and duplicate
+libraries. It does not authenticate the publisher or check bundled/rewritten
+assemblies. For unsigned candidates a flat feed can replace the cache argument.
 
-Use the same mode for restore, build, test and publish. A single build can
-use `-p:ChunkProcessingMode=NuGet`; export the settings for tools starting
-new dotnet processes (Studio, Probe, generated F# projects). Start a fresh
-shell to return to the [default workflow](CHUNKPROCESSING.md#local-build-and-verification).
-Do not reuse `--no-restore` across modes or mix publish directories.
+## Public release verification, 2026-12-23
 
-## Resolution and storage
+On macOS ARM64, .NET SDK 10.0.203, Release, all four 0.1.0 packages
+restored from nuget.org into a fresh cache. All 362 solution tests passed.
+For isolated builds outside the checkout, make `samples/` visible above
+the test output so Studio can locate its fixtures.
 
-[Directory.Build.targets](../Directory.Build.targets) adds an exact
-`PackageReference` (`[0.1.0]`) to Chunk.Core, StackProcessing.Core and the
-standalone Traversal benchmark. The tests, applications and other
-benchmarks inherit it. In Source mode the file references and matching
-native copy remain; NuGet mode rejects overrides of
-`ChunkProcessingAssembly` or `ChunkProcessingNative`. Generated JSON runs
-reference the StackProcessing project, not a snapshot of Probe DLLs.
+- Verified the deployed wrapper and native bytes against the public packages
+  for Studio, StackProcessing.Tests, the RID-specific Probe and StorageInterop.
+- The independent HDF5 and Zarr interoperability suite passed. FSI ran
+  a UInt16 threshold and wrote two slices using native TIFF.
+- With only `ChunkProcessingMode=Source` set, all 203 StackProcessing tests
+  passed against the previously staged local bindings. Switching back to
+  NuGet and rebuilding in the same output directory passed all four asset
+  checks without duplicate libraries.
 
-Deploy the **whole** application directory. Portable builds retain
-`runtimes/<rid>/native/`; RID-specific publishes put the selected library
-next to the application. Do not install a second copy into the executable
-directory or set a library search path. For standalone FSI scripts that
-load an assembly directly, use the matching RID-specific publish directory
-(`dotnet fsi --reference:"$trial/native/ChunkProcessing.dll" --exec ...`).
-FSI is not a test of transitive application dependency resolution.
-
-The base package includes FFT and managed storage types, **not** native
-storage. In Files mode StackProcessing.Core stages storage files into application
-and publish outputs. Default lookup is `lib/` in NuGet mode and the
-wrapper's directory in Source mode. Set `ChunkProcessingStorageDir` or
-individual `ChunkProcessingZarr`, `ChunkProcessingTiff`, `ChunkProcessingHdf5`
-absolute paths. Use libraries for the **target** OS and architecture.
-
-- Keep native `chunkprocessing_zarr` for the default scalar Zarr path.
-  Zarr.NET remains required for metadata and other profiles.
-- TIFF defaults to BitMiracle. For native TIFF stage `chunkprocessing_tiff`
-  and set `STACKPROCESSING_TIFF=chunkprocessing`. NeXus pixel transfers
-  require `chunkprocessing_hdf5`. See [storage](CHUNKPROCESSING_STORAGE.md).
-- On a **producer** with the checkout and Cargo, build just storage with
-  `dotnet msbuild scripts/ChunkProcessing.proj -t:PrepareStorage`; add
-  `-p:WithTiff=true -p:WithHdf5=true` as needed. The default preparation
-  command also skips numerical compilation in NuGet mode. Do not run
-  preparation on a machine using prebuilt storage. For an intentional
-  managed-only Zarr build use `-p:WithZarr=false` during preparation and
-  `STACKPROCESSING_ZARR=net` at runtime.
-
-### Complete feed (optional)
-
-When the matching storage packages are available, start in a fresh shell.
-Use these commands **instead of** the single-package feed setup. Do not mix
-the initial RC with add-ons from a different build of the same version.
-
-```bash
-trial=$(mktemp -d)
-mkdir "$trial/feed"
-cp ../ChunkProcessing/build/packages/0.1.0-all/*.nupkg "$trial/feed/"
-export ChunkProcessingStorageMode=NuGet
-export WithTiff=true WithHdf5=true  # optional
-```
-
-Resume at `export ChunkProcessingMode=NuGet` above. Skip the storage directory
-setting and preparation. StackProcessing.Core now requests the exact
-`ChunkProcessing.Zarr` package by default and optionally
-`ChunkProcessing.Tiff` and `ChunkProcessing.Hdf5`. It ignores manual storage
-paths, even if `lib/` is populated. To intentionally omit native Zarr
-export `WithZarr=false` and `STACKPROCESSING_ZARR=net`. Keep settings
-consistent across restore, build, generated projects and publish.
+These were untrimmed deployments. The Zarr.NET trimming limitation below
+is separate from package selection.
 
 ## GitHub Actions feed
 
@@ -163,9 +143,11 @@ cp "$trial/artifact/"*.nupkg "$trial/feed/"
 export ChunkProcessingStorageMode=NuGet WithZarr=true WithTiff=true WithHdf5=true
 ```
 
-Resume at `export ChunkProcessingMode=NuGet`, skipping the storage directory
-setting. Require **four** verified packages per application. The manifest checks
-integrity, not authenticity. With a trusted checkout of that exact SHA,
+For this historical candidate use a fresh cache, the verified feed and
+an offline source for unrelated dependencies only. Do not use nuget.org as
+a competing source for these same IDs and versions. Run the deployment
+checks above with `"$trial/feed"` as the checker's first positional argument.
+The manifest checks integrity, not authenticity. With a trusted checkout of that exact SHA,
 the producer's `GITHUB_SHA="$sha" python3.12 -B distribution/packages.py "$trial/artifact"`
 also checks feed completeness. Keep the matching notices and source archive
 for redistribution.
@@ -308,12 +290,3 @@ threshold allocations were unchanged at 64,000 bytes. Other warm median
 allocations differed by less than 1%. Repeat on an idle host before
 making performance claims. Keep the matching source ZIP and notices
 with the approved package set; do not rebuild under the same version.
-
-## Before changing the default
-
-Keep immutable, distinct candidate versions with matching notices and sources.
-Test each supported platform with the actual application and storage
-providers, including a trimmed storage workload. Keep Zarr.NET.
-For a public release use the approved
-NuGet source and exact released version instead of the temporary feed,
-repeat the deployment checks and only then consider changing the default.

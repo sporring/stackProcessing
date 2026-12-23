@@ -2,10 +2,10 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-The current build needs ChunkProcessing `78da364` or compatible, including the TIFF, Zarr and HDF5 wrapper types. The [native Zarr library](CHUNKPROCESSING_STORAGE.md) is built and selected by default for scalar storage. HDF5 and TIFF remain optional. See
-[exact integer support](CHUNKPROCESSING_INTEGER64.md) for issue #8.
-In source mode rebuild both libraries together. See [local setup](#local-build-and-verification)
-or [install the numerical package](CHUNKPROCESSING_NUGET.md) without a Rust toolchain.
+Default builds use the [public ChunkProcessing 0.1.0 packages](CHUNKPROCESSING_NUGET.md)
+for numerical kernels, FFT and native storage. Zarr.NET remains required for
+metadata. See [storage](CHUNKPROCESSING_STORAGE.md) and
+[exact integer support](CHUNKPROCESSING_INTEGER64.md).
 
 ## FFT and tensor plans
 
@@ -502,15 +502,13 @@ Cancellation is cooperative between synchronous calls, not preemptive.
 
 ## Local build and verification
 
-These are the default source-mode commands. For the opt-in NuGet route,
-including native deployment, FSI and relocation checks, see the
-[package guide](CHUNKPROCESSING_NUGET.md).
-
-With Rust, Cargo, .NET 10 and the sibling checkouts in place (see
-[README](../README.md#install-and-run-studio)), run from StackProcessing:
+Use .NET 10 and Zarr.NET as in the [README](../README.md#install-and-run-studio).
+For the application tests and benchmark, the standard NuGet build suffices.
+The standalone FSI probes below use the flat library layout from source
+mode. To use that layout, first follow [source development](CHUNKPROCESSING_NUGET.md#source-development)
+or point FSI at a RID-specific test publish.
 
 ```bash
-dotnet msbuild scripts/ChunkProcessing.proj
 dotnet build tests/StackProcessing.Tests -c Release
 dotnet tests/StackProcessing.Tests/bin/Release/net10.0/StackProcessing.Tests.dll --sequenced
 dotnet fsi --lib:tests/StackProcessing.Tests/bin/Release/net10.0 --exec benchmarks/ChunkBackend/AxisProbe.fsx
@@ -519,13 +517,6 @@ DOTNET_TieredCompilation=0 dotnet fsi --optimize+ --lib:tests/StackProcessing.Te
 dotnet build benchmarks/ChunkBackend -c Release
 .venv-benchmarks/bin/python benchmarks/ChunkBackend/run.py benchmarks/ChunkBackend/bin/Release/net10.0/ChunkBackend.dll tmp/migration.csv --migration
 ```
-
-The [preparation target](../scripts/ChunkProcessing.proj) builds the current
-sibling sources under `tmp/chunkprocessing/` and stages the matched pair
-in `lib/`. Alternatively supply absolute MSBuild properties
-`ChunkProcessingAssembly` and `ChunkProcessingNative` for prebuilt files.
-Use binaries for the host OS and architecture. Both are required by the
-core builds and copied to application outputs.
 
 In isolated copies of the Release test output, run the test DLL with
 `--sequenced --filter-test-list Backend`, then separately

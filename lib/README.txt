@@ -1,20 +1,14 @@
-This directory holds platform-native helper libraries used by StackProcessing.
+The default build restores ChunkProcessing and its TIFF, Zarr and HDF5
+libraries from NuGet. It needs no files here. See docs/CHUNKPROCESSING_NUGET.md.
 
-In NuGet mode only separately prepared storage libraries belong here.
-With ChunkProcessingStorageMode=NuGet even those are unnecessary.
-The .NET SDK deploys package assets. See docs/CHUNKPROCESSING_NUGET.md.
+For local development with Rust/Cargo and .NET 10, set ChunkProcessingMode=Source
+in the environment for preparation, restore, build, test and publish. Prepare
+the matching wrapper and native libraries from the repository root:
 
-For the default source build, prepare ChunkProcessing.dll and its matching
-chunkprocessing_ffi native library with Rust/Cargo and .NET 10:
+dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true -p:WithHdf5=true
 
-dotnet msbuild scripts/ChunkProcessing.proj
-
-Default TIFF I/O uses BitMiracle.LibTiff.NET from NuGet. To prepare the
-optional chunkprocessing_tiff library, use -p:WithTiff=true on the command
-above. See benchmarks/TiffPathBench/CHUNKPROCESSING.md for requirements.
-The preparation command builds chunkprocessing_zarr by default. To omit
-it, use -p:WithZarr=false and select STACKPROCESSING_ZARR=net at runtime.
-Add -p:WithHdf5=true for chunkprocessing_hdf5. See docs/CHUNKPROCESSING_STORAGE.md.
+Preparation builds Zarr by default. TIFF and HDF5 switches are optional
+in source mode. See docs/CHUNKPROCESSING_STORAGE.md.
 
 Do not ship lowlevel with StackProcessing. For historical TIFF benchmarks only, the
 optional native helper can be built from the repository root:

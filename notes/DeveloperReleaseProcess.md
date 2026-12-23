@@ -42,11 +42,10 @@ Prefer immutable archives made from the tag, not from a working directory. Keep 
 
 ## Pre-Release Checklist
 
-Install Rust with Cargo as well as .NET. Record the ChunkProcessing revision
-and rebuild the bindings together on each target platform. Include
-`ChunkProcessing.dll`, the matching `chunkprocessing_ffi` and `chunkprocessing_zarr` libraries
-and their notices in the release. TIFF uses BitMiracle.LibTiff.NET. Verify that
-the release contains no stale `lowlevel` binaries from earlier builds.
+Use the [public ChunkProcessing NuGet packages](../docs/CHUNKPROCESSING_NUGET.md)
+with the .NET 10 SDK. Record the version and verify all four packages in
+each target deployment. Include the matching notices. Check for stale
+`lowlevel` or locally staged binaries from earlier builds.
 
 Install dotnet, e.g., on Ubuntu
 
@@ -70,25 +69,21 @@ existing devices; 26H1 is scoped to selected new devices rather than normal
 in-place updates. Install:
 
 - .NET 10 SDK;
-- Git for Windows;
-- Visual Studio 2026 Build Tools or Visual Studio 2026 with the C++ desktop
-  workload for the Rust MSVC toolchain.
+- Git for Windows.
 
 One possible PowerShell setup is:
 
 ```powershell
 winget install --id Microsoft.DotNet.SDK.10 --exact
 winget install --id Git.Git --exact
-winget install --id Microsoft.VisualStudio.2026.BuildTools --exact
 ```
 
-Clone StackProcessing, ChunkProcessing and the current Zarr.NET fork side by side. The Chunk
-Zarr stages use APIs that are still moving, so this developer version expects a
-source checkout rather than a public NuGet package.
+Clone StackProcessing and the current Zarr.NET fork side by side.
+Only [source development](../docs/CHUNKPROCESSING_NUGET.md#source-development)
+needs a ChunkProcessing checkout and Rust toolchain.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
-git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 ```
 
@@ -97,7 +92,6 @@ build and test:
 ```bash
 dotnet build Zarr.NET/Zarr.NET.csproj --configuration Release --nologo
 cd stackProcessing
-dotnet msbuild scripts/ChunkProcessing.proj
 dotnet restore StackProcessing.sln
 dotnet build StackProcessing.sln --configuration Release --nologo
 dotnet test --configuration Release --no-build --nologo

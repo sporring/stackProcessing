@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-#I "../src/StackProcessing.Probe/bin/Debug/net10.0"
-#I "../src/StackProcessing/bin/Debug/net10.0"
+#I "../tmp/fsi"
 
 #r "FSharp.Control.AsyncSeq.dll"
-#r "SimpleITKCSharpManaged.dll"
+#r "ChunkProcessing.dll"
+#r "Chunk.Core.dll"
 #r "AsyncSeqExtensions.dll"
 #r "TinyLinAlg.dll"
-#r "Image.dll"
 #r "SlimPipeline.dll"
 #r "StackProcessing.Cost.dll"
 #r "StackProcessing.Core.dll"

@@ -1,8 +1,13 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
   <PropertyGroup>
-    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">Source</ChunkProcessingMode>
+    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">NuGet</ChunkProcessingMode>
+    <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == '' And '$(ChunkProcessingMode)' == 'NuGet'">NuGet</ChunkProcessingStorageMode>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == ''">Files</ChunkProcessingStorageMode>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ChunkProcessingStorageMode)' == 'NuGet'">
+    <WithTiff Condition="'$(WithTiff)' == ''">true</WithTiff>
+    <WithHdf5 Condition="'$(WithHdf5)' == ''">true</WithHdf5>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PackageLicenseExpression)' == '' And '$(PackageLicenseFile)' == '' And '$(PackageLicenseUrl)' == ''">
     <PackageLicenseExpression>MPL-2.0</PackageLicenseExpression>

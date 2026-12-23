@@ -52,48 +52,35 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK. The default source build also needs Rust with Cargo.
-For an installation without Cargo or a ChunkProcessing checkout, see the
-[opt-in ChunkProcessing 0.1.0 NuGet build](docs/CHUNKPROCESSING_NUGET.md).
-It uses a local feed and either prebuilt storage libraries or the matching
-optional storage packages. Both routes
-still need Zarr.NET. By default TIFF I/O uses the managed
-BitMiracle.LibTiff.NET package restored by .NET. No separate native
-LibTIFF installation or `lowlevel` build is needed.
+Install the .NET 10 SDK. The build restores [ChunkProcessing 0.1.0](docs/CHUNKPROCESSING_NUGET.md)
+and its TIFF, Zarr and HDF5 packages from NuGet. No Rust toolchain, Python
+installation, ChunkProcessing checkout or native build is needed.
+Zarr.NET is still a separate project dependency for metadata and other profiles.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
-git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 cd stackProcessing
-dotnet msbuild scripts/ChunkProcessing.proj
 dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
-For other checkout locations set `-p:ChunkProcessingRoot=...` on the preparation
-command and `-p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` on builds.
+For another Zarr.NET location set `ZarrNetProject` to the absolute path of
+`Zarr.NET.csproj`. For [ChunkProcessing development from source](docs/CHUNKPROCESSING_NUGET.md#source-development),
+set `ChunkProcessingMode=Source` and prepare the local bindings before building.
+Both modes use the same numerical backend.
 
-ChunkProcessing supplies the numerical kernels. Re-run the preparation
-command when that checkout changes. The matching .NET and native libraries
-go into `lib/`.
-[FFT plans](docs/FFT_INTEGRATION.md), [batched symmetric eigensystems and
-prepared replay](docs/CHUNKPROCESSING_NUMERICS.md) require ChunkProcessing
-`78da364` or compatible (including [exact integer kernels](docs/CHUNKPROCESSING_INTEGER64.md) and TIFF, Zarr and HDF5 wrapper types). There is no numerical backend selector. See the
-[build and test instructions](docs/CHUNKPROCESSING.md#local-build-and-verification)
-for prebuilt libraries and verification.
-
+TIFF defaults to BitMiracle.LibTiff.NET, with no system LibTIFF dependency.
 For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),
-prepare with `-p:WithTiff=true` and run with `STACKPROCESSING_TIFF=chunkprocessing`.
+run with `STACKPROCESSING_TIFF=chunkprocessing`.
 Use a fresh output directory. The native writer does not overwrite existing files.
 
 [Scalar OME-Zarr I/O](docs/CHUNKPROCESSING_STORAGE.md) uses ChunkProcessing
-by default for supported local v3 arrays. The preparation command builds
-the native Zarr library. Zarr.NET still handles metadata and other profiles;
+by default for supported local v3 arrays. Zarr.NET still handles metadata and other profiles;
 set `STACKPROCESSING_ZARR=net` to force the managed path. For tiled slice
 and thick transfers, use a concurrency limit of 1 for serial I/O, 0 for
 automatic selection, or a positive upper bound for independent XY tiles.
-For NeXus pixel transfers add `-p:WithHdf5=true` to the preparation command.
+NeXus pixel transfers use the included HDF5 package.
 
 ## Studio
 
@@ -256,21 +243,13 @@ streaming halo.
 
 ## F# Interactive
 
-Programmers can experiment in F# Interactive after building the solution.
-The paths below are for source builds. For package builds use a
-[RID-specific publish](docs/CHUNKPROCESSING_NUGET.md#resolution-and-storage)
-instead of adding `lib/` to the native search path.
-
-On macOS:
+Publish the Probe app for the current machine so the managed assemblies
+and native libraries are together. Run from the repository root:
 
 ```bash
-cd <root of StackProcessing>
-dotnet build
-DYLD_LIBRARY_PATH="$(pwd)/src/StackProcessing/bin/Debug/net10.0:$(pwd)/lib" dotnet fsi
+dotnet publish src/StackProcessing.Probe -c Release --use-current-runtime --self-contained false -o tmp/fsi
+dotnet fsi
 ```
-
-On Linux use `LD_LIBRARY_PATH` similarly. On Windows, ensure the build output and
-native helper directory are on `PATH`.
 
 Inside `dotnet fsi`:
 

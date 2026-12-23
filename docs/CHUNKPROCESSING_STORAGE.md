@@ -26,20 +26,11 @@ RAM, or retries through a second codec. Keep ownership and ordering in F#.
 
 ## Build and run
 
-Tested with ChunkProcessing `78da364`, Zarr.NET `4375831`, .NET 10 on
-macOS arm64. Prepare the required wrapper and the matching native libraries
-before building StackProcessing or Studio:
-
-```sh
-dotnet msbuild scripts/ChunkProcessing.proj -p:WithHdf5=true
-```
-
-Zarr builds by default; omit the HDF5 switch if not needed. For a managed-only
-Zarr build omit the native library with `-p:WithZarr=false` and set
-`STACKPROCESSING_ZARR=net` at runtime. Add `-p:WithTiff=true` if also using native
-TIFF. Matching native libraries found in `lib/` are copied on build/publish.
-For prebuilt libraries, set `ChunkProcessingZarr` or `ChunkProcessingHdf5`
-on the .NET build. Missing libraries or unsupported inputs fail explicitly
+The default [NuGet build](CHUNKPROCESSING_NUGET.md) includes native Zarr,
+HDF5 and TIFF. No preparation step is needed. To omit native Zarr, use
+`-p:WithZarr=false` and set `STACKPROCESSING_ZARR=net` at runtime.
+In [source mode](CHUNKPROCESSING_NUGET.md#source-development) prepare
+the desired libraries before building. Missing libraries or unsupported inputs fail explicitly
 when requested. Use trusted local paths with stable metadata. The native
 64 MiB decoded chunk limits are admission checks, not process memory caps.
 Budget separately for codec buffers, caches, managed pools and staging space.

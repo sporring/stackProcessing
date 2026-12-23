@@ -28,7 +28,6 @@ From the repository root, with the benchmark environment active and a
 Release benchmark DLL built as below, run:
 
 ```sh
-dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true
 dotnet build benchmarks/StackProcessing.Benchmarks -c Release
 python benchmarks/TiffPathBench/series.py benchmarks/StackProcessing.Benchmarks/bin/Release/net10.0/StackProcessing.Benchmarks.dll tmp/series-results
 ```
@@ -86,13 +85,11 @@ separate timings from output validation.
 
 ## Run
 
-Use the current ChunkProcessing wrapper (tested 3f7f7e7) even for a
-BitMiracle build. For native TIFF, put the compatible geotiff-rust fork
-(tested b848415) next to ChunkProcessing, as required by its separate
-`tiff/Cargo.toml`. From StackProcessing:
+The default build includes ChunkProcessing.Tiff. For testing unpublished
+bindings, follow [source development](../../docs/CHUNKPROCESSING_NUGET.md#source-development)
+first. From StackProcessing:
 
 ```sh
-dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true
 dotnet build benchmarks/TiffPathBench -c Release
 export TIFF_BENCH_DLL="$PWD/benchmarks/TiffPathBench/bin/Release/net10.0/TiffPathBench.dll"
 python benchmarks/TiffPathBench/test_chunkprocessing.py
