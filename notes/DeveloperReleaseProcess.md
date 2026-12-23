@@ -42,17 +42,22 @@ Prefer immutable archives made from the tag, not from a working directory. Keep 
 
 ## Pre-Release Checklist
 
+Use the [public ChunkProcessing NuGet packages](../docs/CHUNKPROCESSING_NUGET.md)
+with the .NET 10 SDK. Record the version and verify all four packages in
+each target deployment. Include the matching notices. Check for stale
+`lowlevel` or locally staged binaries from earlier builds.
+
 Install dotnet, e.g., on Ubuntu
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git dotnet-sdk-10.0 build-essential cmake pkg-config libfftw3-dev libtiff-dev
+sudo apt-get install -y git dotnet-sdk-10.0 build-essential
 ```
 
 On macOS, install Homebrew and then:
 
 ```bash
-brew install git dotnet cmake pkg-config fftw libtiff
+brew install git dotnet
 ```
 
 If multiple .NET SDKs are installed, confirm that `dotnet --version` reports a
@@ -64,43 +69,18 @@ existing devices; 26H1 is scoped to selected new devices rather than normal
 in-place updates. Install:
 
 - .NET 10 SDK;
-- Git for Windows;
-- Visual Studio 2026 Build Tools or Visual Studio 2026 with the C++ desktop
-  workload;
-- CMake;
-- vcpkg, or another explicit source of FFTW and LibTIFF binaries.
+- Git for Windows.
 
 One possible PowerShell setup is:
 
 ```powershell
 winget install --id Microsoft.DotNet.SDK.10 --exact
 winget install --id Git.Git --exact
-winget install --id Kitware.CMake --exact
-winget install --id Microsoft.VisualStudio.2026.BuildTools --exact
 ```
 
-Install vcpkg and the native dependencies:
-
-```powershell
-git clone https://github.com/microsoft/vcpkg C:\dev\vcpkg
-C:\dev\vcpkg\bootstrap-vcpkg.bat
-C:\dev\vcpkg\vcpkg.exe install fftw3:x64-windows tiff:x64-windows
-$env:VCPKG_ROOT = "C:\dev\vcpkg"
-```
-
-The managed projects can be restored and built with the same `dotnet` commands
-as Linux and macOS. Build the low-level native helper on Windows with:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\lowlevel\build.ps1
-```
-
-This writes `lib\lowlevel.dll`. For local use, make any required FFTW and
-LibTIFF runtime DLLs visible beside `lowlevel.dll` or through `PATH`.
-
-Clone StackProcessing and the current Zarr.NET fork side by side. The Chunk
-Zarr stages use APIs that are still moving, so this developer version expects a
-source checkout rather than a public NuGet package.
+Clone StackProcessing and the current Zarr.NET fork side by side.
+Only [source development](../docs/CHUNKPROCESSING_NUGET.md#source-development)
+needs a ChunkProcessing checkout and Rust toolchain.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
@@ -112,7 +92,6 @@ build and test:
 ```bash
 dotnet build Zarr.NET/Zarr.NET.csproj --configuration Release --nologo
 cd stackProcessing
-bash lowlevel/build.sh
 dotnet restore StackProcessing.sln
 dotnet build StackProcessing.sln --configuration Release --nologo
 dotnet test --configuration Release --no-build --nologo

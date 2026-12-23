@@ -14,6 +14,7 @@ open BitMiracle.LibTiff.Classic
 open FSharp.Control
 open Image
 open StackProcessing
+open Microsoft.FSharp.Core.Operators
 open ZarrNET.Core
 open ZarrNET.Core.Nodes
 open ZarrNET.Core.OmeZarr.Coordinates
@@ -66,6 +67,7 @@ Generate:
 
 Run:
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run --operation copy|threshold|median|median-native-nth|dilate|connectedComponents --pixel-type UInt8|UInt16|Int32|Float32 --input DIR --output DIR [--radius N] [--threshold X] [--window N] [--available-memory BYTES]
+  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold|convolve|median|dilate|dilate-zonohedral|connectedComponents|zarrToTiff --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X] [--workers N] [--radius N] [--kernel-size N] [--window N] [--shape WxHxD]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr --operation copy|copyThickThin|zarrToTiff|tiffToZarr|threshold|convolve|dilate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR_OR_TIFF_DIR --output ZARR_OR_TIFF_DIR [--radius N] [--kernel-size N] [--threshold X] [--workers N] [--chunk-size N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-convolve-breakdown --variant read|readWrite|readConvolve|convolve --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR [--kernel-size N] [--workers N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-direct-copy --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR
@@ -283,6 +285,11 @@ let private ensureCleanDirectory path =
         Directory.CreateDirectory normalized |> ignore
     else
         cleanDirectoryNow normalized
+
+// The decoded writer publishes by renaming a sibling store into a new path.
+let private prepareZarrOutput path =
+    ensureCleanDirectory path
+    Directory.Delete(fullPath path, false)
 
 let private precleanDirectoryForTimedRun path =
     let normalized = fullPath path
@@ -1348,8 +1355,7 @@ let private runChunkThresholdTyped<'T when 'T: equality and 'T: (new: unit -> 'T
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> ChunkFunctions.thresholdNative<'T> thresholdValue
-    >=> ChunkFunctions.castToUInt8<'T>
+    >=> StackChunk.threshold<'T> (thresholdValue: double)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1359,8 +1365,8 @@ let private runChunkThresholdParallelCollectTyped<'T when 'T: equality and 'T: (
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> ChunkFunctions.thresholdNativeParallelCollect<'T> thresholdValue workers
-    >=> ChunkFunctions.castToUInt8<'T>
+    >=> ReferenceThreshold.thresholdNativeParallelCollect<'T> thresholdValue workers
+    >=> StackChunk.castToUInt8<'T>
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1386,13 +1392,13 @@ let private runChunkBinaryDilate input output radius thresholdValue workers avai
         invalidArg "workers" $"Chunk binary dilation expects at least one worker/window, got {workers}."
     let dilation =
         if workers = 1 then
-            ChunkFunctions.binaryDilateZonohedral radius
+            StackChunk.binaryDilateZonohedral radius
         else
-            ChunkFunctions.binaryDilateZonohedralParallel radius workers
+            StackChunk.binaryDilateZonohedralParallel radius workers
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.thresholdBinary thresholdByte
+    >=> StackChunk.threshold<uint8> thresholdByte
     >=> dilation
     >=> write<uint8> output ".tiff"
     |> sink
@@ -1421,14 +1427,14 @@ let private runChunkConnectedComponents input output thresholdValue windowSize w
 
     let labelStage =
         match windowSize with
-        | Some size -> ChunkFunctions.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers size
-        | None -> ChunkFunctions.connectedComponentsSauf3DUInt8UInt32 ()
+        | Some size -> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers size
+        | None -> StackChunk.connectedComponentsSauf3DUInt8UInt32 ()
 
     let src = benchmarkSource availableMemory
     let labeled =
         src
         |> read<uint8> input ".tiff"
-        >=> ChunkFunctions.thresholdBinary thresholdByte
+        >=> StackChunk.threshold<uint8> thresholdByte
         >=> labelStage
 
     match output with
@@ -1469,9 +1475,9 @@ let private runChunkConvolveTyped<'T when 'T: equality and 'T: (new: unit -> 'T)
     if native then
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernelNative<'T> kernel
+                StackChunk.convolveFixedKernelNative<'T> kernel
             else
-                ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+                StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
         src
         |> read<'T> input ".tiff"
@@ -1481,15 +1487,15 @@ let private runChunkConvolveTyped<'T when 'T: equality and 'T: (new: unit -> 'T)
     else
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernel<float32> kernel
+                ReferenceConvolve.convolveFixedKernel<float32> kernel
             else
-                ChunkFunctions.convolveFixedKernelParallel<float32> kernel workers
+                ReferenceConvolve.convolveFixedKernelParallel<float32> kernel workers
 
         src
         |> read<'T> input ".tiff"
-        >=> ChunkFunctions.castToFloat32<'T>
+        >=> StackChunk.castToFloat32<'T>
         >=> convolution
-        >=> ChunkFunctions.castFromFloat32<'T>
+        >=> StackChunk.castFromFloat32<'T>
         >=> write<'T> output ".tiff"
         |> sink
     0
@@ -1502,7 +1508,7 @@ let private runChunkMedianPhUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRolling (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRolling (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1517,7 +1523,7 @@ let private runChunkMedianPhYBandsUInt8 input output radius workers availableMem
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingYBands (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1530,7 +1536,7 @@ let private runChunkMedianPhXFirstUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseXFirstMaterialized (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1543,7 +1549,7 @@ let private runChunkMedianPhXBlockUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseXBlock (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1556,7 +1562,7 @@ let private runChunkMedianPhXTransposeUInt8 input output radius availableMemory 
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTransposedXBlock (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1569,7 +1575,7 @@ let private runChunkMedianPhTreeUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingTree (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingTree (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1582,7 +1588,7 @@ let private runChunkMedianPhBlockedZUInt8 input output radius availableMemory =
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
+    >=> ReferenceMedian.medianPerreaultHebertUInt8DenseRollingBlockedZ (int radius)
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1597,7 +1603,7 @@ let private runChunkMedianQuickselectUInt16 input output radius workers availabl
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianQuickselectUInt16ParallelCollect (int radius) workers
+    >=> ReferenceMedian.medianQuickselectUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1612,7 +1618,7 @@ let private runChunkMedianSortUInt16 input output radius workers availableMemory
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianSortUInt16ParallelCollect (int radius) workers
+    >=> ReferenceMedian.medianSortUInt16ParallelCollect (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1627,7 +1633,7 @@ let private runChunkMedianNativeNthUInt16 input output radius workers availableM
     let src = benchmarkSource availableMemory
     src
     |> read<uint16> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementUInt16ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<uint16> output ".tiff"
     |> sink
     0
@@ -1642,7 +1648,7 @@ let private runChunkMedianNativeNthUInt8 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<uint8> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementUInt8ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<uint8> output ".tiff"
     |> sink
     0
@@ -1657,7 +1663,7 @@ let private runChunkMedianNativeNthInt32 input output radius workers availableMe
     let src = benchmarkSource availableMemory
     src
     |> read<int32> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementInt32ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<int32> output ".tiff"
     |> sink
     0
@@ -1672,16 +1678,10 @@ let private runChunkMedianNativeNthFloat32 input output radius workers available
     let src = benchmarkSource availableMemory
     src
     |> read<float32> input ".tiff"
-    >=> ChunkFunctions.medianNativeNthElementFloat32ParallelCollect (int radius) workers
+    >=> StackMedian.median (int radius) workers
     >=> write<float32> output ".tiff"
     |> sink
     0
-
-let private runChunkMedianStandardUInt8 input output radius availableMemory =
-    if radius < 2u || radius > 40u then
-        runChunkMedianNativeNthUInt8 input output radius 3 availableMemory
-    else
-        runChunkMedianPhYBandsUInt8 input output radius 3 availableMemory
 
 let private splitChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     let name = $"splitChunkThick.{typeof<'T>.Name}"
@@ -1844,9 +1844,9 @@ let private runZarrTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: 
         let kernel = uniformKernel3DFloat32 kernelSize
         let convolution =
             if workers = 1 then
-                ChunkFunctions.convolveFixedKernelNative<'T> kernel
+                StackChunk.convolveFixedKernelNative<'T> kernel
             else
-                ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+                StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
         src
         |> readZarrAlignedSlices<'T> 0u (depth - 1u) input 0 0 0 0
@@ -1874,7 +1874,8 @@ let private runZarr opts =
     let workers = optional "workers" "3" opts |> Int32.Parse
     let chunkSize = optional "chunk-size" "128" opts |> UInt32.Parse
     let availableMemory = optional "available-memory" (string (1024UL * 1024UL * 1024UL * 1024UL)) opts |> UInt64.Parse
-    ensureCleanDirectory output
+    if operation = "zarrToTiff" || operation = "copy" then ensureCleanDirectory output
+    else prepareZarrOutput output
     let stopwatch = Stopwatch.StartNew()
     let exitCode =
         match pixelType with
@@ -1917,9 +1918,9 @@ let private runZarrConvolveBreakdownTyped<'T when 'T: equality and 'T: (new: uni
     let kernel = uniformKernel3DFloat32 kernelSize
     let convolution =
         if workers = 1 then
-            ChunkFunctions.convolveFixedKernelNative<'T> kernel
+            StackChunk.convolveFixedKernelNative<'T> kernel
         else
-            ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel workers
+            StackChunk.convolveFixedKernelNativeParallel<'T> kernel workers
 
     match variant with
     | "read" ->
@@ -1964,7 +1965,7 @@ let private runZarrConvolveBreakdown opts =
     | "convolve" ->
         if String.IsNullOrWhiteSpace output then
             invalidArg "output" $"Zarr convolve breakdown variant '{variant}' requires --output."
-        ensureCleanDirectory output
+        prepareZarrOutput output
     | "read"
     | "readConvolve" -> ()
     | _ -> failwith $"unsupported Zarr convolve breakdown variant '{variant}'"
@@ -2057,6 +2058,8 @@ let private createBenchmarkByteChunk<'T when 'T: equality> size (bytes: byte[]) 
     if uint64 bytes.LongLength < expected then
         invalidArg "bytes" $"Benchmark chunk byte buffer length was {bytes.LongLength}, expected at least {expected}."
     { Size = size
+      Index = None
+      SourceDepth = None
       Bytes = bytes
       ByteLength = int expected
       Release = release
@@ -2805,7 +2808,7 @@ let private runZarrDirectThresholdRaw opts =
     0
 
 let private runZarrChunkCopyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> shape input output availableMemory =
-    ensureCleanDirectory output
+    prepareZarrOutput output
     let zarrInfo = getZarrInfo input 0 0
     let depth = max 1u (uint zarrInfo.size[2])
     let chunkDepth, chunkY, chunkX =
@@ -2864,7 +2867,7 @@ let private runZarrReadOnly opts =
     exitCode
 
 let private runZarrWriteOnlyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (shape: Shape) output chunkSize availableMemory =
-    ensureCleanDirectory output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src
@@ -2991,7 +2994,7 @@ let private runTiffThickSplitDrain opts =
     exitCode
 
 let private runZarrThickWriteOnlyTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (shape: Shape) output chunkSize availableMemory =
-    precleanDirectoryForTimedRun output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src
@@ -3038,7 +3041,7 @@ let private fillUInt8PatternSlices : Stage<Chunk<uint8>, Chunk<uint8>> =
         id
 
 let private runZarrThickWriteOnlyPatternUInt8 (shape: Shape) output chunkSize availableMemory =
-    precleanDirectoryForTimedRun output
+    prepareZarrOutput output
     let src = benchmarkSource availableMemory
     let chunkSize = max 1u chunkSize
     src
@@ -3237,7 +3240,7 @@ let private runChunkFftXYFloat32Zarr opts =
 
     src
     |> read<float32> input ".tiff"
-    >=> ChunkFunctions.fftXYFloat32ToComplex64InterleavedParallelCollect workers
+    >=> StackChunk.fftXYFloat32ToComplex64InterleavedParallelCollect workers
     >=> writeZarrComplex output "fft_xy" shape.Width shape.Height shape.Depth chunkSize chunkSize chunkSize 1.0 1.0 1.0 0
     |> sink
 
@@ -3292,7 +3295,7 @@ let private runChunkFftNativeFloat32Zarr opts =
         let src = benchmarkSource availableMemory
         src
         |> read<float32> input ".tiff"
-        >=> ChunkFunctions.fftXYFloat32ToComplex64InterleavedParallelCollect workers
+        >=> StackChunk.fftXYFloat32ToComplex64InterleavedParallelCollect workers
         >=> writeZarrComplex tempXY "fft_xy" shape.Width shape.Height shape.Depth chunkSize chunkSize chunkSize 1.0 1.0 1.0 0
         |> sink
 
@@ -3320,14 +3323,6 @@ let private runChunkFftNativeFloat32Zarr opts =
     writeInternalSeconds stopwatch.Elapsed
     0
 
-type Fft3DKernelVariant =
-    | Fft3DSimpleItk
-    | Fft3DLowlevel
-    | Fft3DLowlevelXYPlan
-    | Fft3DLowlevelXYZPlan
-    | Fft3DLowlevelFull
-    | Fft3DLowlevelRealToComplexFull
-
 type ChunkFft3DStageVariant =
     | ChunkFft3DComplexXY
     | ChunkFft3DRealXY
@@ -3338,26 +3333,6 @@ type ChunkFft3DSpectralZarrVariant =
     | ChunkFft3DSpectralZarrWritePrecomputed
     | ChunkFft3DSpectralZarrRead
     | ChunkFft3DSpectralZarrRoundTrip
-
-let private parseFft3DKernelVariant value =
-    match value with
-    | "simpleitk" | "SimpleITK" | "sitk" -> [ Fft3DSimpleItk ]
-    | "lowlevel" | "native" | "fftw" | "xy-z" -> [ Fft3DLowlevel ]
-    | "lowlevel-xy-plan-z" | "xy-plan-z" | "xyplan-z" -> [ Fft3DLowlevelXYPlan ]
-    | "lowlevel-xy-z-plan" | "xy-z-plan" | "xyz-plan" -> [ Fft3DLowlevelXYZPlan ]
-    | "lowlevel-3d" | "native-3d" | "fftw-3d" -> [ Fft3DLowlevelFull ]
-    | "lowlevel-r2c-3d" | "native-r2c-3d" | "fftw-r2c-3d" | "r2c-3d" -> [ Fft3DLowlevelRealToComplexFull ]
-    | "all" | "All" | "ALL" -> [ Fft3DSimpleItk; Fft3DLowlevel; Fft3DLowlevelXYPlan; Fft3DLowlevelXYZPlan; Fft3DLowlevelFull; Fft3DLowlevelRealToComplexFull ]
-    | _ -> failwith $"unsupported FFT3D kernel variant '{value}'"
-
-let private fft3DKernelVariantName variant =
-    match variant with
-    | Fft3DSimpleItk -> "simpleitk"
-    | Fft3DLowlevel -> "lowlevel-xy-z"
-    | Fft3DLowlevelXYPlan -> "lowlevel-xy-plan-z"
-    | Fft3DLowlevelXYZPlan -> "lowlevel-xy-z-plan"
-    | Fft3DLowlevelFull -> "lowlevel-3d"
-    | Fft3DLowlevelRealToComplexFull -> "lowlevel-r2c-3d"
 
 let private parseChunkFft3DStageVariant value =
     match value with
@@ -3395,29 +3370,6 @@ let private fft3DInputArray (shape: Shape) =
     let height = int shape.Height
     let depth = int shape.Depth
     Array3D.init width height depth fft3DInputValue
-
-let private fillInterleavedComplex64FromReal (source: float32[,,]) (target: float32[]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let mutable offset = 0
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                target[offset] <- source[x, y, z]
-                target[offset + 1] <- 0.0f
-                offset <- offset + 2
-
-let private checksumComplex64Interleaved (values: float32[]) =
-    let stride = max 2 ((values.Length / 4096) &&& ~~~1)
-    let mutable checksum = 2166136261u
-    let mutable i = 0
-    while i < values.Length do
-        checksum <- (checksum * 16777619u) ^^^ uint32 (BitConverter.SingleToInt32Bits values[i])
-        checksum <- (checksum * 16777619u) ^^^ uint32 (BitConverter.SingleToInt32Bits values[i + 1])
-        i <- i + stride
-    checksum <- (checksum * 16777619u) ^^^ uint32 values.Length
-    checksum
 
 let private checksumComplex64InterleavedChunks (chunks: StackCore.Chunk<float32>[]) =
     let totalValues = chunks |> Array.sumBy (fun chunk -> (StackCore.Chunk.span<float32> chunk).Length)
@@ -3500,155 +3452,6 @@ let private runSimpleItkFft3DKernel iterations (input: Image<float32>) =
         if not (isNull (box last)) then
             last.decRefCount()
 
-let private runLowlevelFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYInplace(planePointer, width, height, 0)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy"
-            Chunk.NativeSp.fftwfComplexZInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        handle.Free()
-
-let private runLowlevelXYPlanFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    let mutable xyPlan = nativeint 0
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        fillInterleavedComplex64FromReal source values
-        xyPlan <- Chunk.NativeSp.fftwfComplexXYPlanCreate(basePointer, width, height, 0)
-        if xyPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.xy.plan create failed in native helper."
-
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYPlanExecute(xyPlan, planePointer)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy.plan.execute"
-            Chunk.NativeSp.fftwfComplexZInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        if xyPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexXYPlanDestroy(xyPlan)
-        handle.Free()
-
-let private runLowlevelXYZPlanFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let planeComplex = width * height
-    let planeValues = planeComplex * 2
-    let values = Array.zeroCreate<float32> (planeValues * depth)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    let mutable xyPlan = nativeint 0
-    let mutable zPlan = nativeint 0
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        fillInterleavedComplex64FromReal source values
-        xyPlan <- Chunk.NativeSp.fftwfComplexXYPlanCreate(basePointer, width, height, 0)
-        if xyPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.xy.plan create failed in native helper."
-        zPlan <- Chunk.NativeSp.fftwfComplexZPlanCreate(basePointer, width, height, depth, 0)
-        if zPlan = nativeint 0 then
-            invalidOp "fft3d.lowlevel.z.plan create failed in native helper."
-
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            for z in 0 .. depth - 1 do
-                let planePointer = IntPtr.Add(basePointer, z * planeValues * sizeof<float32>)
-                Chunk.NativeSp.fftwfComplexXYPlanExecute(xyPlan, planePointer)
-                |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.xy.plan.execute"
-            Chunk.NativeSp.fftwfComplexZPlanExecute(zPlan, basePointer)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.z.plan.execute"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        if zPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexZPlanDestroy(zPlan)
-        if xyPlan <> nativeint 0 then
-            Chunk.NativeSp.fftwfComplexXYPlanDestroy(xyPlan)
-        handle.Free()
-
-let private runLowlevelFullFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let complexCount = width * height * depth
-    let values = Array.zeroCreate<float32> (complexCount * 2)
-    let handle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let basePointer = handle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillInterleavedComplex64FromReal source values
-            Chunk.NativeSp.fftwfComplex3DInplace(basePointer, width, height, depth, 0)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.full"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        handle.Free()
-
-let private fillRealVolumeFromReal (source: float32[,,]) (target: float32[]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let mutable offset = 0
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                target[offset] <- source[x, y, z]
-                offset <- offset + 1
-
-let private runLowlevelRealToComplexFullFft3DKernel iterations (source: float32[,,]) =
-    let width = source.GetLength 0
-    let height = source.GetLength 1
-    let depth = source.GetLength 2
-    let realCount = width * height * depth
-    let complexWidth = width / 2 + 1
-    let complexCount = complexWidth * height * depth
-    let real = Array.zeroCreate<float32> realCount
-    let values = Array.zeroCreate<float32> (complexCount * 2)
-    let realHandle = GCHandle.Alloc(real, GCHandleType.Pinned)
-    let complexHandle = GCHandle.Alloc(values, GCHandleType.Pinned)
-    try
-        let realPointer = realHandle.AddrOfPinnedObject()
-        let complexPointer = complexHandle.AddrOfPinnedObject()
-        let stopwatch = Stopwatch.StartNew()
-        for _ in 1 .. iterations do
-            fillRealVolumeFromReal source real
-            Chunk.NativeSp.fftwfReal3DToComplex(realPointer, complexPointer, width, height, depth)
-            |> Chunk.NativeSp.checkStatus "fft3d.lowlevel.r2c.full"
-        stopwatch.Stop()
-        stopwatch.Elapsed, checksumComplex64Interleaved values
-    finally
-        complexHandle.Free()
-        realHandle.Free()
-
 let private runFft3DKernel opts =
     let shape = require "shape" opts |> parseShape
     let iterations = optional "iterations" "1" opts |> Int32.Parse
@@ -3657,41 +3460,23 @@ let private runFft3DKernel opts =
     if shape.Width > uint Int32.MaxValue || shape.Height > uint Int32.MaxValue || shape.Depth > uint Int32.MaxValue then
         invalidArg "shape" $"FFT3D kernel benchmark dimensions must fit Int32, got {shape.Width}x{shape.Height}x{shape.Depth}."
 
-    let variants = optional "variant" "all" opts |> parseFft3DKernelVariant
-    let source = fft3DInputArray shape
-    let inputImage =
-        if variants |> List.contains Fft3DSimpleItk then
-            Some (Image<float32>.ofArray3D(source, "fft3d.input", 0))
-        else
-            None
+    match optional "variant" "all" opts with
+    | "simpleitk" | "SimpleITK" | "sitk" | "all" | "All" | "ALL" -> ()
+    | value -> invalidArg "variant" $"Unsupported FFT3D variant '{value}'. Use run-chunk-fft3d-stage for ChunkProcessing."
 
+    let inputImage = Image<float32>.ofArray3D(fft3DInputArray shape, "fft3d.input", 0)
     try
-        let mutable total = TimeSpan.Zero
-        for variant in variants do
-            let elapsed, checksum =
-                match variant with
-                | Fft3DSimpleItk -> runSimpleItkFft3DKernel iterations inputImage.Value
-                | Fft3DLowlevel -> runLowlevelFft3DKernel iterations source
-                | Fft3DLowlevelXYPlan -> runLowlevelXYPlanFft3DKernel iterations source
-                | Fft3DLowlevelXYZPlan -> runLowlevelXYZPlanFft3DKernel iterations source
-                | Fft3DLowlevelFull -> runLowlevelFullFft3DKernel iterations source
-                | Fft3DLowlevelRealToComplexFull -> runLowlevelRealToComplexFullFft3DKernel iterations source
-            total <- total + elapsed
-            printfn
-                "variant=%s shape=%ux%ux%u iterations=%d totalSeconds=%s perIterationSeconds=%s checksum=%u"
-                (fft3DKernelVariantName variant)
-                shape.Width
-                shape.Height
-                shape.Depth
-                iterations
-                (elapsed.TotalSeconds.ToString("F9", invariant))
-                ((elapsed.TotalSeconds / float iterations).ToString("F9", invariant))
-                checksum
-
-        writeInternalSeconds total
+        let elapsed, checksum = runSimpleItkFft3DKernel iterations inputImage
+        printfn
+            "variant=simpleitk shape=%ux%ux%u iterations=%d totalSeconds=%s perIterationSeconds=%s checksum=%u"
+            shape.Width shape.Height shape.Depth iterations
+            (elapsed.TotalSeconds.ToString("F9", invariant))
+            ((elapsed.TotalSeconds / float iterations).ToString("F9", invariant))
+            checksum
+        writeInternalSeconds elapsed
         0
     finally
-        inputImage |> Option.iter (fun image -> image.decRefCount())
+        inputImage.decRefCount()
 
 let private fft3DInputChunks (shape: Shape) =
     if shape.Width > uint Int32.MaxValue || shape.Height > uint Int32.MaxValue || shape.Depth > uint Int32.MaxValue then
@@ -4267,7 +4052,7 @@ let private run opts =
         | "threshold", UInt8 -> runChunkThresholdTyped<uint8> input output thresholdValue availableMemory
         | "threshold", UInt16 -> runChunkThresholdTyped<uint16> input output thresholdValue availableMemory
         | "threshold", Float32 -> runChunkThresholdTyped<float32> input output thresholdValue availableMemory
-        | "median", UInt8 -> runChunkMedianStandardUInt8 input output radius availableMemory
+        | "median", UInt8 -> runChunkMedianNativeNthUInt8 input output radius workerCount availableMemory
         | "median", UInt16 -> runChunkMedianNativeNthUInt16 input output radius workerCount availableMemory
         | "median", Float32 -> runChunkMedianNativeNthFloat32 input output radius workerCount availableMemory
         | "median-ph", UInt8 -> runChunkMedianPhUInt8 input output radius availableMemory
@@ -4315,7 +4100,7 @@ let private runChunkHistogramDenseTyped<'T when 'T: equality and 'T: comparison 
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> if windowSize > 1 then ChunkFunctions.histogramDenseReducerParallel<'T> windowSize else ChunkFunctions.histogramDenseReducer<'T> ()
+        >=> if windowSize > 1 then StackChunk.histogramDenseReducerParallel<'T> windowSize else StackChunk.histogramDenseReducer<'T> ()
         |> drain
 
     ensureNonEmptyHistogram "chunk dense histogram" histogram
@@ -4325,7 +4110,7 @@ let private runChunkHistogramSparseTyped<'T when 'T: equality and 'T: comparison
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> if windowSize > 1 then ChunkFunctions.histogramReducerParallel<'T> windowSize else ChunkFunctions.histogramReducer<'T> ()
+        >=> if windowSize > 1 then StackChunk.histogramReducerParallel<'T> windowSize else StackChunk.histogramReducer<'T> ()
         |> drain
 
     ensureNonEmptyHistogram "chunk sparse histogram" histogram
@@ -4336,7 +4121,7 @@ let private runChunkHistogramLeftEdgesTyped<'T when 'T: equality and 'T: (new: u
     let histogram =
         benchmarkSource availableMemory
         |> read<'T> input ".tiff"
-        >=> ChunkFunctions.histogramLeftEdgesReducer<'T> leftEdges
+        >=> StackChunk.histogramLeftEdgesReducer<'T> leftEdges
         |> drain
 
     ensureNonEmptyHistogram "chunk left-edge histogram" histogram
@@ -4938,7 +4723,7 @@ let private symmetricEigenJacobiAllocLocal xx xy xz yy yz zz =
         rotate 1 2
 
     [ for i in 0 .. 2 ->
-        let vector = TinyLinAlg.normalize (TinyLinAlg.v3 v[0, i] v[1, i] v[2, i])
+        let vector = TinyLinAlg.v3Normalize (TinyLinAlg.v3 v[0, i] v[1, i] v[2, i])
         a[i, i], vector ]
     |> List.sortByDescending fst
 
@@ -6988,32 +6773,32 @@ let private runChunkPixelwiseFloat32 opts =
         let action =
             match variant with
             | "scalar-add" -> fun () -> scalarMapFloat32 "scalarAddFloat32" (fun x -> x + 3.25f) a |> replaceOutput
-            | "vector-add" -> fun () -> ChunkCore.ChunkFunctions.mapFloat32Vector "vectorAddFloat32" (fun x -> x + 3.25f) (fun v -> v + Vector<float32>(3.25f)) a |> replaceOutput
+            | "vector-add" -> fun () -> ReferencePointwise.mapFloat32Vector "vectorAddFloat32" (fun x -> x + 3.25f) (fun v -> v + Vector<float32>(3.25f)) a |> replaceOutput
             | "scalar-mul" -> fun () -> scalarMapFloat32 "scalarMulFloat32" (fun x -> x * 1.25f) a |> replaceOutput
-            | "vector-mul" -> fun () -> ChunkCore.ChunkFunctions.mapFloat32Vector "vectorMulFloat32" (fun x -> x * 1.25f) (fun v -> v * Vector<float32>(1.25f)) a |> replaceOutput
+            | "vector-mul" -> fun () -> ReferencePointwise.mapFloat32Vector "vectorMulFloat32" (fun x -> x * 1.25f) (fun v -> v * Vector<float32>(1.25f)) a |> replaceOutput
             | "scalar-threshold" -> fun () -> scalarMapFloat32 "scalarThresholdFloat32" (fun x -> if x >= 128.0f then 1.0f else 0.0f) a |> replaceOutput
             | "vector-threshold" ->
                 let threshold = Vector<float32>(128.0f)
                 let one = Vector<float32>(1.0f)
                 let zero = Vector<float32>.Zero
                 fun () ->
-                    ChunkCore.ChunkFunctions.mapFloat32Vector
+                    ReferencePointwise.mapFloat32Vector
                         "vectorThresholdFloat32"
                         (fun x -> if x >= 128.0f then 1.0f else 0.0f)
                         (fun v -> Vector.ConditionalSelect(Vector.GreaterThanOrEqual(v, threshold), one, zero))
                         a
                     |> replaceOutput
             | "scalar-pair-add" -> fun () -> scalarMap2Float32 "scalarPairAddFloat32" (fun x y -> x + y) a b |> replaceOutput
-            | "vector-pair-add" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorPairAddFloat32" (fun x y -> x + y) (fun x y -> x + y) a b |> replaceOutput
+            | "vector-pair-add" -> fun () -> ReferencePointwise.map2Float32Vector "vectorPairAddFloat32" (fun x y -> x + y) (fun x y -> x + y) a b |> replaceOutput
             | "scalar-pair-mul" -> fun () -> scalarMap2Float32 "scalarPairMulFloat32" (fun x y -> x * y) a b |> replaceOutput
-            | "vector-pair-mul" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorPairMulFloat32" (fun x y -> x * y) (fun x y -> x * y) a b |> replaceOutput
+            | "vector-pair-mul" -> fun () -> ReferencePointwise.map2Float32Vector "vectorPairMulFloat32" (fun x y -> x * y) (fun x y -> x * y) a b |> replaceOutput
             | "scalar-absdiff" -> fun () -> scalarMap2Float32 "scalarAbsDiffFloat32" (fun x y -> abs (x - y)) a b |> replaceOutput
-            | "vector-absdiff" -> fun () -> ChunkCore.ChunkFunctions.map2Float32Vector "vectorAbsDiffFloat32" (fun x y -> abs (x - y)) (fun x y -> Vector.Abs(x - y)) a b |> replaceOutput
+            | "vector-absdiff" -> fun () -> ReferencePointwise.map2Float32Vector "vectorAbsDiffFloat32" (fun x y -> abs (x - y)) (fun x y -> Vector.Abs(x - y)) a b |> replaceOutput
             | "scalar-blend" -> fun () -> scalarMap2Float32 "scalarBlendFloat32" (fun x y -> if x >= 128.0f then x else y) a b |> replaceOutput
             | "vector-blend" ->
                 let threshold = Vector<float32>(128.0f)
                 fun () ->
-                    ChunkCore.ChunkFunctions.map2Float32Vector
+                    ReferencePointwise.map2Float32Vector
                         "vectorBlendFloat32"
                         (fun x y -> if x >= 128.0f then x else y)
                         (fun x y -> Vector.ConditionalSelect(Vector.GreaterThanOrEqual(x, threshold), x, y))
@@ -7800,6 +7585,62 @@ let private runNativeLibTiffRawStripVolumeChunkCopy opts =
     | :? EntryPointNotFoundException as ex ->
         invalidOp $"Native libtiff shim is missing an expected entry point. Rebuild benchmarks/native-libtiff-shim. Loader detail: {ex.Message}"
 
+let private runTiffSeries opts =
+    let input = require "input" opts
+    let output = require "output" opts
+    let operation = require "operation" opts
+    let pixelType = require "pixel-type" opts |> parsePixelType
+    let level = Double.Parse(optional "threshold" "128" opts, invariant)
+    let memory = optional "available-memory" (string (1UL <<< 40)) opts |> UInt64.Parse
+    let workers = optional "workers" "3" opts |> Int32.Parse
+    let radius = optional "radius" "1" opts |> UInt32.Parse
+    let kernelSize = optional "kernel-size" "3" opts |> UInt32.Parse
+    let window = optional "window" "16" opts |> Int32.Parse
+    if workers < 1 then invalidArg "workers" "Expected a positive worker count."
+    let token = Threading.CancellationToken.None
+    let stopwatch = Stopwatch.StartNew()
+    let src = benchmarkSource memory
+    let publish plan = StackIO.publishTiffSeries output token plan
+    let processSlices plan =
+        match operation with
+        | "copy" -> plan |> publish
+        | "threshold" -> plan >=> StackChunk.threshold level |> publish
+        | "median" -> plan >=> StackMedian.median (Checked.int radius) workers |> publish
+        | "convolve" ->
+            let kernel = uniformKernel3DFloat32 kernelSize
+            let filter =
+                if workers = 1 then StackChunk.convolveFixedKernelNative kernel
+                else StackChunk.convolveFixedKernelNativeParallel kernel workers
+            plan >=> filter |> publish
+        | _ -> invalidArg "operation" $"Unsupported TIFF series operation or pixel type: {operation}, {pixelType}."
+    match operation, pixelType with
+    | "zarrToTiff", UInt8 ->
+        let shape = require "shape" opts |> parseShape
+        let chunkDepth = (getZarrInfo input 0 0).chunks |> List.last |> uint
+        src
+        |> readZarrThick<uint8> 0u (shape.Depth - 1u) chunkDepth input 0 0 0 0 0
+        |> StackIO.publishThickTiffSeries output token shape.Depth
+    | "connectedComponents", UInt8 ->
+        src
+        |> read<uint8> input ".tiff"
+        >=> StackChunk.threshold<uint8> level
+        >=> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers window
+        |> publish
+    | "dilate", UInt8 ->
+        src |> read<uint8> input ".tiff" >=> thresholdRange level infinity >=> binaryDilate radius |> publish
+    | "dilate-zonohedral", UInt8 ->
+        let dilation =
+            if workers = 1 then StackChunk.binaryDilateZonohedral radius
+            else StackChunk.binaryDilateZonohedralParallel radius workers
+        src |> read<uint8> input ".tiff" >=> StackChunk.threshold<uint8> level >=> dilation |> publish
+    | _, UInt8 -> src |> read<uint8> input ".tiff" |> processSlices
+    | _, UInt16 -> src |> read<uint16> input ".tiff" |> processSlices
+    | _, Float32 -> src |> read<float32> input ".tiff" |> processSlices
+    | _ -> invalidArg "pixel-type" "Expected UInt8, UInt16 or Float32."
+    stopwatch.Stop()
+    writeInternalSeconds stopwatch.Elapsed
+    0
+
 let private runStackReadWrite opts =
     let pixelType = require "pixel-type" opts |> parsePixelType
     let input = require "input" opts
@@ -8220,6 +8061,7 @@ let main args =
         | _ when args[0] = "run-native-libtiff-raw-strip-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-chunk-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripChunkCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-volume-chunk-copy" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripVolumeChunkCopy
+        | _ when args[0] = "run-tiff-series" -> args[1..] |> parseArgs |> runTiffSeries
         | _ when args[0] = "run-stack-read-write" -> args[1..] |> parseArgs |> runStackReadWrite
         | _ when args[0] = "run-stack-tiff-path-copy" -> args[1..] |> parseArgs |> runStackTiffPathCopy
         | _ when args[0] = "run-native-libtiff-raw-strip-readonly" -> args[1..] |> parseArgs |> runNativeLibTiffRawStripReadOnly

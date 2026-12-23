@@ -12,6 +12,16 @@ Each backend should measure the same user-visible task, with the same input stac
 
 ## Backends
 
+For Zarr.NET versus the ChunkProcessing Zarr binding, see the
+[Zarr streaming comparison](ZarrPathBench/README.md). It includes separate
+controls for .NET buffering and Rust write durability.
+
+For the [ChunkProcessing TIFF integration](TiffPathBench/CHUNKPROCESSING.md) see the paired pipeline results.
+For BitMiracle versus the earlier standalone Rust TIFF readers,
+see the [read-into comparison](TiffPathBench/READ_INTO.md) and
+[original streaming TIFF benchmark](TiffPathBench/README.md). They use the
+StackProcessing pipeline and do not change the production reader or writer.
+
 - `StackProcessing.Benchmarks`: F# StackProcessing executable.
 - `python-skimage-scipy`: Python/scikit-image/SciPy implementation.
 - `cpp-itk`: C++/ITK implementation skeleton and CMake project.
@@ -76,7 +86,7 @@ The initial benchmark intentionally focuses on TIFF only. Format-specific behavi
 
 The fairness rule is that a case should read the same stack type, use the simplest native 3D operator available in that environment, and write the same output type across all backends. All generated inputs are deterministic ramps over the same value range `0..255`, regardless of storage type. `threshold` uses an inclusive lower threshold (`input >= 128`). `dilate` and `connectedComponents` are defined only for `UInt8` source stacks and use `input >= 128` to form their binary masks.
 
-`convolve` is represented in StackProcessing by the Chunk-native fixed-kernel convolution path with `Float32` kernels. Typed integer chunks stay in their storage type across the DSL stage; the native hot loop reads the source type, accumulates in `Float32`, and clamps/rounds back to the same output type. `copy`, `convolve`, and `median` write the same pixel type they read (`UInt8`, `UInt16`, or `Float32`). The `UInt8` median row uses the current StackProcessing policy path, while `UInt16` and `Float32` median rows use the Chunk-native C++ `nth_element` implementation. `threshold` and `dilate` write `UInt8` masks. `connectedComponents` writes `UInt32` labels for the StackProcessing rows and is plotted as a label-producing operation rather than as a byte mask. `dilate` is kept to `UInt8` because the operation is binary morphology, not gray-value morphology over `UInt16` or `Float32` intensities. The dilation implementations are not identical internally: StackProcessing uses its streaming zonohedral/VHGW line approximation, Python/scikit-image/SciPy uses scikit-image's decomposed 3D ball sequence, MATLAB uses `strel("sphere", r)` with MATLAB's structuring-element decomposition machinery, and C++/ITK currently remains the exact binary-ball baseline. `connectedComponents` is included because it is an important dependency-sensitive operation. The semantic target for all TIFF-stack backends is 3D component labelling: StackProcessing may stream internally, while MATLAB, Python/scikit-image/SciPy, and C++/ITK read the full stack into a volume before processing.
+`convolve` is represented in StackProcessing by the Chunk-native fixed-kernel convolution path with `Float32` kernels. Typed integer chunks stay in their storage type across the DSL stage; the native hot loop reads the source type, accumulates in `Float32`, and clamps/rounds back to the same output type. `copy`, `convolve`, and `median` write the same pixel type they read (`UInt8`, `UInt16`, or `Float32`). StackProcessing calls ChunkProcessing on borrowed planes. For the measured 3D integer medians it uses a comparison network at radius 1 and rolling histograms at radii 2 and 3 (blocked columns for `UInt8`, two levels for `UInt16`). At these radii `Float32` uses exact sliding rank selection, replacing one YZ face per X step. The StackProcessing exterior is zero, whereas the archived MATLAB median runs used symmetric padding. The TIFF comparison measures workflows, not bit-identical borders. `threshold` and `dilate` write `UInt8` masks. `dilate` is kept to `UInt8` because the operation is binary morphology, not gray-value morphology over `UInt16` or `Float32` intensities. The dilation implementations are not identical internally: StackProcessing uses its streaming zonohedral/VHGW line approximation, Python/scikit-image/SciPy uses scikit-image's decomposed 3D ball sequence, MATLAB uses `strel("sphere", r)` with MATLAB's structuring-element decomposition machinery, and C++/ITK currently remains the exact binary-ball baseline. `connectedComponents` is included because it is an important dependency-sensitive operation. The semantic target for all TIFF-stack backends is 3D component labelling: StackProcessing may stream internally, while MATLAB, Python/scikit-image/SciPy, and C++/ITK read the full stack into a volume before processing.
 
 The StackProcessing backend deliberately runs with the StackProcessing optimiser disabled. This keeps the benchmark focused on the current streaming implementation and avoids mixing benchmark results with experimental optimiser choices.
 
@@ -176,6 +186,103 @@ benchmarks/results/summary.csv
 
 `raw.csv` contains `wallSeconds`, `internalSeconds`, and `peakRssKiB`. `summary.csv` reports median and mean wall time, internal time, wrapper overhead (`wallSeconds - internalSeconds`), and peak resident memory.
 
+The 22 December 2026 windowed refresh used StackProcessing `74d0ea93`.
+The 504 runs cover 198 TIFF cases including repeats, 252 worker-sweep
+runs, 45 local Zarr convolution and grouped conversion runs, and nine
+full-range median checks. No slow-filesystem run was included.
+
+The subsequent [TIFF series comparison](TiffPathBench/CHUNKPROCESSING.md)
+replaced the 18 StackProcessing copy and threshold cases with four repeats
+each using ChunkProcessing `4811834` and one directory publication per
+stack. The matched per-file controls are separate from the main grid:
+[raw timings](results/raw.tiff-file.csv), [summary](results/summary.tiff-file.csv).
+All other TIFF cases still have three repeats per backend.
+
+The TIFF series refresh used the working tree based on `85c83381` and
+ChunkProcessing `4811834`. Its 549 new measurements supersede the
+earlier windowed runs: 198 StackProcessing TIFF runs, 27 external
+connected-component runs, 252 worker measurements, 63 local Zarr runs
+and nine full-range UInt16 median checks. The copy and threshold pairs
+above were retained. No slow-filesystem measurements were substituted.
+Of the 66 newly measured StackProcessing TIFF cases, 52 had lower
+median internal time than the preceding per-file runs. These separate
+sweeps do not isolate the effect of changing publication policy.
+
+For the remaining December report runs, use the Release benchmark DLL with
+`STACKPROCESSING_TIFF=chunkprocessing` and an absent output directory
+under an existing trusted parent. The timer includes publication. For example:
+
+```sh
+export STACKPROCESSING_TIFF=chunkprocessing
+dotnet benchmarks/StackProcessing.Benchmarks/bin/Release/net10.0/StackProcessing.Benchmarks.dll \
+  run-tiff-series --operation connectedComponents --pixel-type UInt8 \
+  --input tmp/benchmarks/input/UInt8_512x512x512 --output tmp/labels512 --window 64
+```
+
+Use the command fields in the raw CSVs with fresh output paths. The original
+`run` and `run-chunk-*` TIFF writers still publish per file. For the report:
+
+* `run-tiff-series` takes `convolve --kernel-size N`, `median --radius N`,
+  `dilate --radius N` or `connectedComponents --window N` as operation
+  and parameters. The worker sweeps use `convolve` and `dilate-zonohedral`
+  with explicit `--workers`; the latter retains the byte threshold stage.
+* `run-tiff-series --operation zarrToTiff --pixel-type UInt8 --shape WxHxD`
+  splits thick chunks directly into numbered TIFF files. Only this direction
+  in the local Zarr comparison uses the TIFF writer. Keep `run-zarr` for
+  Zarr output and `run-chunk-histogram` for reductions without image output.
+
+For `connectedComponents`, all four TIFF backends use 6-connectivity,
+background 0 and uncompressed UInt32 output. ITK labels directly into
+UInt32 and SciPy uses `ndimage.label(..., output=np.uint32)`. MATLAB
+checks the count and widens the compact `labelmatrix` output per slice.
+StackProcessing retains its existing slab schedule and global remapping.
+Do not reuse the older UInt8 comparison results: those writers could
+merge distinct labels or turn label 256 into background.
+
+The final UInt32 comparison uses three repeats per size and backend.
+The three external backends ran serially in rotating order; StackProcessing
+ran separately with the other TIFF series cases. Outside timing, each output was read in slice
+order, renumbered by first occurrence with zero reserved, and hashed.
+All outputs agreed for each size (19, 38 and 76 components respectively).
+The CSV window field identifies the StackProcessing schedule for the
+comparison; the other backends process full volumes.
+
+Rebuild the ITK and StackProcessing benchmark executables before checking
+the on-disk contract. Run from the repository root with the benchmark
+Python environment and MATLAB on PATH:
+
+```sh
+python benchmarks/tools/check_component_labels.py
+```
+
+The check spans two full slabs and a partial third. A bridge on the last
+slice leaves 359 distinct labels; object numbering need not agree.
+
+The integer median measurements used ChunkProcessing `4811834`. For
+the subsequent Float32 refresh, rebuild the Release bindings with
+ChunkProcessing `d5d67cd` and replay the nine `run-tiff-series` Float32 median
+cases from [raw.csv](results/raw.csv) with fresh output directories.
+The previous results are in StackProcessing `4f65f37d`. Both versions used three
+workers and uncompressed TIFF stacks. Each of the 27 new runs was checked
+outside timing against the exact sorted rank for each ramp phase and
+zero-padded boundary configuration, comparing every output Float32 bitwise.
+The median of the nine before/after time ratios was 1.95. At 1024 cubed,
+the 5x5x5 time fell from 95.53 to 42.70 s with median peak RSS of 109.1 MiB.
+This is a workflow comparison on the ramp, not a kernel-only measurement.
+
+The main ramp spans 0 to 255 even
+for UInt16. [Full-range UInt16](results/raw.median-uint16-full.csv) is a
+separate check, not part of the main grid. Generate its 256 uncompressed
+1024-square TIFF slices in order with NumPy `default_rng(20261222)`,
+calling `rng.integers(0, 65536, (1024, 1024), dtype=np.uint16)` once per
+slice. Median internal times for radii 1/2/3 were 2.50/10.01/13.49 s.
+
+See the separate [borrowed versus packed windows experiment](ChunkBackend/Windows.md)
+for in-memory measurements that hold the native kernels fixed.
+The [window traversal audit](ChunkBackend/Traversal/README.md) compares
+ChunkProcessing `d5d67cd` and `2574ee8`. It keeps paired TIFF controls and
+resident extrema and Sobel probes separate from the ranked LMIP results.
+
 Generate paper-oriented PDF figures from the summary table:
 
 ```bash
@@ -196,10 +303,10 @@ local stencil operations. It compares:
 
 ```text
 C++/ITK:          read TIFF slices -> full-volume FFT3D -> inverse FFT3D -> write TIFF slices
-StackProcessing: read TIFF slices -> real-to-complex FFTW XY -> compact spectral Zarr
-                 -> FFTW Z -> compact spectral Zarr
-                 -> inverse FFTW Z -> compact spectral Zarr
-                 -> complex-to-real inverse FFTW XY -> write TIFF slices
+StackProcessing: read TIFF slices -> real-to-complex ChunkProcessing XY -> compact spectral Zarr
+                 -> ChunkProcessing Z -> compact spectral Zarr
+                 -> inverse ChunkProcessing Z -> compact spectral Zarr
+                 -> complex-to-real inverse ChunkProcessing XY -> write TIFF slices
 ```
 
 Build both binaries once:

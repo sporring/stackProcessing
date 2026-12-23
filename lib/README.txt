@@ -1,6 +1,17 @@
-This directory holds platform-native helper libraries used by StackProcessing.
+The default build restores ChunkProcessing and its TIFF, Zarr and HDF5
+libraries from NuGet. It needs no files here. See docs/CHUNKPROCESSING_NUGET.md.
 
-Build the current low-level helper from the repository root:
+For local development with Rust/Cargo and .NET 10, set ChunkProcessingMode=Source
+in the environment for preparation, restore, build, test and publish. Prepare
+the matching wrapper and native libraries from the repository root:
+
+dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true -p:WithHdf5=true
+
+Preparation builds Zarr by default. TIFF and HDF5 switches are optional
+in source mode. See docs/CHUNKPROCESSING_STORAGE.md.
+
+Do not ship lowlevel with StackProcessing. For historical TIFF benchmarks only, the
+optional native helper can be built from the repository root:
 
 ```bash
 bash lowlevel/build.sh
@@ -23,6 +34,5 @@ liblowlevel.dylib
 [WINDOWS]
 lowlevel.dll
 
-The helper depends on single-precision FFTW. On Linux and macOS, install FFTW
-through the system package manager before building. On Windows, install FFTW
-with vcpkg or place the matching FFTW runtime DLL beside lowlevel.dll.
+The helper depends on LibTIFF. On Unix install libtiff and pkg-config;
+on Windows install tiff with vcpkg or provide the TIFF include and library paths.

@@ -8,6 +8,9 @@ let allTests =
     testSequenced
     <| testList "All Tests" [
         Tests.ChunkTests.chunkSuite
+        Tests.BackendTests.suite
+        Tests.StreamingTests.suite
+        Tests.FftTests.suite
     ]
 
 [<EntryPoint>]

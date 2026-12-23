@@ -24,6 +24,10 @@
     <Error Condition="'$(SimpleITKNativePath)'!='' and !Exists('$(SimpleITKNativePath)')" Text="Missing SimpleITK native library: $(SimpleITKNativePath). Download the SimpleITK CSharp release for your platform and extract it into the FSharpITK lib directory." />
   </Target>
   <ItemGroup>
+    <Compile Include="../ReferenceKernels/ReferenceMedian.fs" Link="ReferenceKernels/ReferenceMedian.fs" />
+    <Compile Include="../ReferenceKernels/ReferenceConvolve.fs" Link="ReferenceKernels/ReferenceConvolve.fs" />
+    <Compile Include="../ReferenceKernels/ReferenceThreshold.fs" Link="ReferenceKernels/ReferenceThreshold.fs" />
+    <Compile Include="../ReferenceKernels/ReferencePointwise.fs" Link="ReferenceKernels/ReferencePointwise.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>

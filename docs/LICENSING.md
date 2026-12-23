@@ -42,14 +42,14 @@ See [MPL-2.0 sections 1.7, 1.10 and 3.1-3.4](https://www.mozilla.org/en-US/MPL/2
 
 ## Native Libraries and GPL Combinations
 
-The default native helper links directly to single-precision FFTW and
-LibTIFF. The use of a shared library, P/Invoke, or system package installation
-does not by itself settle how GPL terms apply to a distributed linked
-combination. FFTW is offered under GPL-2.0-or-later or a separately obtained
-license. LibTIFF has distinct attribution and name-use terms. A separate
-issue is that StackProcessing.Core has a managed project reference to the
-Zarr.NET fork, whose reviewed revision carries GPLv3. Review both links
-when deciding the terms of an artifact that contains or depends on them.
+Production TIFF I/O uses BitMiracle.LibTiff.NET. The optional `lowlevel`
+benchmark helper links native LibTIFF and is not shipped with the library.
+Carry the matching
+[ChunkProcessing FFT notices](../THIRD_PARTY_NOTICES.md) with its shared
+library. Check older binaries and external ITK benchmarks separately:
+they can still link FFTW. Exclude stale copies of `lowlevel` from releases.
+StackProcessing.Core still references the Zarr.NET fork whose reviewed
+revision carries GPLv3. Review the actual distribution and linking arrangement.
 [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html),
 [GNU GPL FAQ on linking](https://www.gnu.org/licenses/gpl-faq.html#GPLStaticVsDynamic),
 and [Zarr.NET fork](https://github.com/sporring/Zarr.NET).
@@ -59,11 +59,8 @@ allows eligible covered source to be distributed additionally under an
 applicable GPL Secondary License. StackProcessing applies the ordinary
 MPL-2.0 notice without the Exhibit B incompatibility notice. A GPL route
 still requires GPL compliance for the applicable combination, including
-corresponding source and notices. If the combination includes both
-GPL-2.0-or-later FFTW and the reviewed GPLv3 Zarr.NET, evaluate GPLv3 for
-that combination. Check every included component, the exact linking
-arrangement, and how source will be delivered. A separate FFTW license
-addresses FFTW only. [Mozilla MPL FAQ, Q14](https://www.mozilla.org/en-US/MPL/2.0/FAQ/#q14).
+corresponding source and notices. Check every included component, the exact linking
+arrangement and how source will be delivered. [Mozilla MPL FAQ, Q14](https://www.mozilla.org/en-US/MPL/2.0/FAQ/#q14).
 
 ## Contributors and Earlier History
 
@@ -105,7 +102,7 @@ under MPL-2.0. For a port based on StackProcessing source:
 3. Keep the Gorpho/pygorpho MIT attribution with any reused coefficient table.
    Carry forward any other applicable third-party notices. Reassess the
    dependency graph for each binding and native build. A standalone kernel
-   can avoid the FFTW, LibTIFF or Zarr.NET terms by avoiding those dependencies
+   can avoid the LibTIFF or Zarr.NET terms by avoiding those dependencies
    and any code derived from them.
 4. Hold back the distance-transform routine pending evidence of its origin.
    For an independent implementation from a paper or a behavioral
@@ -113,11 +110,11 @@ under MPL-2.0. For a port based on StackProcessing source:
    process. Verify permission separately for any code or fixture actually
    copied.
 
-The managed threshold and convolution kernels are candidates for the first
-ports. Review each selected symbol and its helpers at the pinned revision.
-Treat ports that use `lowlevel.cpp` as a separate review, including whether
-the selected code can be extracted without the unresolved distance-transform
-routine or linked dependencies.
+The current host consumes ChunkProcessing for thresholding, convolution and
+other kernels. Record the revision and include its corresponding notices
+and source information when shipping the binding and native library.
+Historical ports from `lowlevel.cpp` still need a separate provenance
+review. Its distance transform was removed, not relicensed.
 
 ## Release Checks
 
@@ -130,9 +127,9 @@ routine or linked dependencies.
   The pack targets include the root license and notice documents. Include the
   source location and any additional artifact-specific notices at release.
   [NuGet pack metadata](https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#pack-target).
-- Resolve the FFTW and Zarr.NET distribution terms for the actual source and
+- Resolve the Zarr.NET distribution terms for the actual source and
   binary combinations. Confirm `lowlevel.cpp` provenance before making an
-  MPL claim for that file or redistributing it on that basis. If the EDT code
+  MPL claim for that file or redistributing it on that basis. For historical copies, if the EDT code
   came from the GPL reference, restore the required attribution and honor
   its license, obtain separate permission, or replace it with an independent
   implementation.
@@ -143,6 +140,6 @@ routine or linked dependencies.
   inventory components included in its exact binary.
 
 These are release checks for the current inventory. The unresolved questions
-are the EDT's origin, surviving pre-license contributions, full artifact-level
+include the retired EDT's origin, surviving pre-license contributions, full artifact-level
 dependency terms, and permissions for any additional external assets. See the
 [developer release process](../notes/DeveloperReleaseProcess.md).

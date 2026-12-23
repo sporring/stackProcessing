@@ -289,7 +289,7 @@ def plot_by_size(rows: list[dict[str, object]], output_dir: Path, pixel_type: st
                     or row["backend"] != "stackprocessing"
                 )
             ]
-            title_parameter = "window 256/64/16"
+            title_parameter = "UInt32 labels; SP window 256/64/16"
         else:
             subset = [
                 row

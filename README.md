@@ -18,6 +18,9 @@ More technical notes are in:
 - [notes/StackProcessing.md](notes/StackProcessing.md): how Chunk operations are bound to the streaming engine.
 - [notes/ChunkBackboneStageGaps.md](notes/ChunkBackboneStageGaps.md): current Chunk runtime status.
 - [notes/supportingSoftware.md](notes/supportingSoftware.md): build, test, calibration, and benchmark support tools.
+- [ChunkProcessing integration](docs/CHUNKPROCESSING.md): required Rust kernels, supported operations and measured results.
+- [Remaining ChunkProcessing work](docs/CHUNKPROCESSING_REMAINING.md): migration priorities, open decisions and acceptance criteria.
+- [StackProcessing.Core audit](docs/STACKPROCESSING_CORE_AUDIT.md): streaming correctness, chunk ownership and numerical work by module.
 - [notes/dsl-stage-graph-enrichment.md](notes/dsl-stage-graph-enrichment.md): possible future optimizer/DSL graph work.
 
 Those notes are written for programmers, maintainers, and theoretically minded readers.
@@ -49,10 +52,10 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-1. Install the .NET 10 SDK.
-2. Clone the repository.
-3. Build the solution.
-4. Run Studio.
+Install the .NET 10 SDK. The build restores [ChunkProcessing 0.1.0](docs/CHUNKPROCESSING_NUGET.md)
+and its TIFF, Zarr and HDF5 packages from NuGet. No Rust toolchain, Python
+installation, ChunkProcessing checkout or native build is needed.
+Zarr.NET is still a separate project dependency for metadata and other profiles.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
@@ -62,14 +65,22 @@ dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
-The current developer build expects the `Zarr.NET` checkout to sit next to
-`stackProcessing`. If it is elsewhere, pass
-`/p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj` to `dotnet build`.
+For another Zarr.NET location set `ZarrNetProject` to the absolute path of
+`Zarr.NET.csproj`. For [ChunkProcessing development from source](docs/CHUNKPROCESSING_NUGET.md#source-development),
+set `ChunkProcessingMode=Source` and prepare the local bindings before building.
+Both modes use the same numerical backend.
 
-Some high-performance Chunk stages use low-level native helper libraries built
-from the `lowlevel/` sources. Build or restore those native binaries before running
-samples that use median filters, convolution, FFT, resampling, signed distance
-bands, or connected components.
+TIFF defaults to BitMiracle.LibTiff.NET, with no system LibTIFF dependency.
+For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),
+run with `STACKPROCESSING_TIFF=chunkprocessing`.
+Use a fresh output directory. The native writer does not overwrite existing files.
+
+[Scalar OME-Zarr I/O](docs/CHUNKPROCESSING_STORAGE.md) uses ChunkProcessing
+by default for supported local v3 arrays. Zarr.NET still handles metadata and other profiles;
+set `STACKPROCESSING_ZARR=net` to force the managed path. For tiled slice
+and thick transfers, use a concurrency limit of 1 for serial I/O, 0 for
+automatic selection, or a positive upper bound for independent XY tiles.
+NeXus pixel transfers use the included HDF5 package.
 
 ## Studio
 
@@ -232,18 +243,13 @@ streaming halo.
 
 ## F# Interactive
 
-Programmers can experiment in F# Interactive after building the solution.
-
-On macOS:
+Publish the Probe app for the current machine so the managed assemblies
+and native libraries are together. Run from the repository root:
 
 ```bash
-cd <root of StackProcessing>
-dotnet build
-DYLD_LIBRARY_PATH="$(pwd)/src/StackProcessing/bin/Debug/net10.0:$(pwd)/lib" dotnet fsi
+dotnet publish src/StackProcessing.Probe -c Release --use-current-runtime --self-contained false -o tmp/fsi
+dotnet fsi
 ```
-
-On Linux use `LD_LIBRARY_PATH` similarly. On Windows, ensure the build output and
-native helper directory are on `PATH`.
 
 Inside `dotnet fsi`:
 
@@ -263,7 +269,7 @@ source availableMemory
 
 | Path | Purpose |
 | ---- | ------- |
-| `src/Chunk` | Chunk payloads, typed spans, ownership helpers, and ChunkFunctions. |
+| `src/Chunk` | Chunk payloads, ownership, ChunkProcessing adapters and the direct `ChunkCore.ChunkFunctions` API. |
 | `src/SlimPipeline` | Generic streaming, stages, plans, deferred execution, and cost metadata. |
 | `src/StackProcessing.Core` | Chunk IO, algorithms, windows, objects, points, registration, manifests, and more. |
 | `src/StackProcessing` | Public F# DSL re-exporting the StackProcessing API. |
@@ -280,6 +286,10 @@ Build, test, calibration, and benchmark support commands are collected in [notes
 
 ## Design Principles
 
+> StackProcessing owns the movement, lifetime and scheduling of data. ChunkProcessing owns numerical operations on that data, including SIMD optimization.
+
+See the [integration contract](docs/CHUNKPROCESSING.md#boundary-and-selection) for this division of responsibilities and the [migration backlog](docs/CHUNKPROCESSING_REMAINING.md) for remaining exceptions.
+
 - Keep workflows visual and reproducible.
 - Stream large volumes instead of materializing them when possible.
 - Make memory use explicit.
@@ -294,7 +304,8 @@ StackProcessing builds on excellent open-source work, including:
 - FSharp.Control.AsyncSeq for asynchronous streams.
 - Avalonia, NodeEditorAvalonia, PanAndZoom, and CommunityToolkit.Mvvm for Studio.
 - Plotly.NET for charts and reports.
-- PureHDF and ZarrNET for HDF5/NeXus and Zarr-style array storage.
+- PureHDF for NeXus inspection, Zarr.NET for OME metadata and ChunkProcessing
+  for local Zarr transfers and optional HDF5 datasets.
 - DIKU.Graph for graph algorithms used in the core.
 
 ## How To Cite

@@ -15,7 +15,7 @@ let main args =
     // read an image and calculate its keypoints
     src
     |> read<uint8> input ".tiff"
-    >=> harris3DKeypoints 3.0 1.5 0.04 0.1 16u
+    >=> harris3DKeypoints 3.0 1.5 0.005 0.1 16u
     >=> writePointSet output ".csv"
     |> sink
 

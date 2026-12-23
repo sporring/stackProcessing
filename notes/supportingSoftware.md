@@ -6,7 +6,9 @@ This note collects developer-facing support tooling for StackProcessing. The roo
 
 StackProcessing is a .NET 10 F# solution.
 
-Build the full solution from the repository root:
+With the [Zarr.NET checkout](../README.md#install-and-run-studio) in place,
+build from the repository root. [ChunkProcessing](../docs/CHUNKPROCESSING_NUGET.md)
+is restored from NuGet by default.
 
 ```bash
 dotnet build StackProcessing.sln
@@ -87,4 +89,4 @@ StackProcessing builds on:
 - PureHDF and ZarrNET for HDF5/NeXus and Zarr-style array storage.
 - Expecto, YoloDev.Expecto.TestSdk, Microsoft.NET.Test.Sdk, and coverlet for tests.
 - DIKU.Graph for graph algorithms used in the core.
-- Low-level native helper libraries from `lowlevel/` for selected Chunk kernels.
+- ChunkProcessing for numerical kernels, FFT and native storage; `lowlevel/` is for historical TIFF benchmarks only.

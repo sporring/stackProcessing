@@ -54,14 +54,6 @@ type NumberStats<'T when 'T: comparison> =
       Minimum: 'T
       Maximum: 'T }
 
-module NativeSp =
-    let ensureAvailable () = ChunkPrimitive.NativeSp.ensureAvailable ()
-    let fftwfComplexXYInplace(interleaved, width, height, inverse) =
-        ChunkPrimitive.NativeSp.fftwfComplexXYInplace(interleaved, width, height, inverse)
-    let fftwfComplexZInplace(interleaved, width, height, depth, inverse) =
-        ChunkPrimitive.NativeSp.fftwfComplexZInplace(interleaved, width, height, depth, inverse)
-    let checkStatus operation status = ChunkPrimitive.NativeSp.checkStatus operation status
-
 module Histogram =
     let ofMap counts =
         { Counts = counts
@@ -412,6 +404,67 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     else
         None
 
+// Coordinates belong to this stream, not to the source file's possibly sparse Index.
+type internal PlaneRegion = ChunkCore.NativeKernels.PlaneRegion
+
+// Workers borrow from one queue. No worker releases an input; after the join
+// the queue drops precisely the prefix that the next batch cannot reference.
+let internal parallelCollectPlanes name (radius:int) (workers:int)
+    (releaseInput:'S -> unit) (releaseOutput:'T -> unit)
+    (compute:PlaneRegion -> 'S[] -> 'T) memoryNeed : Stage<'S,'T> =
+    if radius < 0 || workers < 1 then invalidArg "workers" "Invalid radius or worker count."
+    let r = uint64 radius
+    let apply debug (input:AsyncSeq<'S>) = asyncSeq {
+        let arrivals = AsyncSeq.append (AsyncSeq.map ValueSome input) (AsyncSeq.singleton ValueNone)
+        let pending = ResizeArray<'S>()
+        let mutable first = 0UL
+        let mutable next = 0UL
+        let mutable received = 0UL
+        let results = Array.zeroCreate<'T> workers
+        let ready = Array.zeroCreate<bool> workers
+        try
+            for arrival in arrivals do
+                match arrival with
+                | ValueSome item ->
+                    pending.Add item
+                    received <- Checked.(+) received 1UL
+                | ValueNone -> ()
+                // The sentinel flushes the remaining partial windows after EOF.
+                while next < received && (ValueOption.isNone arrival || received-next >= uint64 workers+r) do
+                    let count = int (min (uint64 workers) (received-next))
+
+                    if debug && DebugLevel.current() >= 3u then
+                        printfn $"[{name}] Processing batch of {count} clipped windows"
+                    let run i =
+                        let z = next + uint64 i
+                        let start = max z r - r
+                        // Before EOF the received prefix includes the complete right halo.
+                        let stop = z + min (received-z) (r+1UL)
+                        let items = Array.init (int (stop-start)) (fun j -> pending[int (start-first)+j])
+                        results[i] <- compute ({Depth=received; Z=z; First=start}:PlaneRegion) items
+                        ready[i] <- true
+                    if count = 1 then run 0
+                    else System.Threading.Tasks.Parallel.For(0,count,Action<int> run) |> ignore
+                    next <- next + uint64 count
+                    let expired =
+                        if ValueOption.isNone arrival && next = received then pending.Count
+                        else int (max next r - r - first)
+                    for i = 0 to expired-1 do releaseInput pending[i]
+                    pending.RemoveRange(0,expired)
+                    first <- first + uint64 expired
+                    for i = 0 to count-1 do
+                        let output = results[i]
+                        results[i] <- Unchecked.defaultof<'T>
+                        ready[i] <- false
+                        yield output
+        finally
+            for i = 0 to workers-1 do
+                if ready[i] then releaseOutput results[i]
+            for item in pending do releaseInput item
+    }
+    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map memoryNeed) id
+
 let parallelCollectWithResourceWindow<'S, 'T>
     name
     windowSize
@@ -423,39 +476,101 @@ let parallelCollectWithResourceWindow<'S, 'T>
     memoryNeed
     elementTransformation
     : Stage<'S, 'T> =
-    let resourceOps =
-        fanoutResourceOps<'S>()
+    match fanoutResourceOps<'S>() with
+    | None ->
+        Stage.parallelCollect name windowSize batchSize stride pad zeroMaker mapper memoryNeed elementTransformation
+    | Some ops ->
+        if windowSize < 1 || batchSize < 1 || stride < 1 || pad < 0 then
+            invalidArg "windowSize" "Expected positive window, batch and stride and nonnegative padding."
+        let releaseOutput =
+            match fanoutResourceOps<'T>() with
+            | Some outputs -> outputs.Release
+            | None -> ignore
 
-    let retainedOverlapCount =
-        max 0 (windowSize - stride)
+        let processBatch debug (pending: ResizeArray<'S>) (batch: Window<'S>[]) =
+            if debug && batchSize > 1 && DebugLevel.current() >= 3u then
+                printfn $"[{name}] Processing batch of {batch.Length} windows"
 
-    let retainedMapper debug (window: Window<'S>) =
-        match resourceOps with
-        | Some ops when retainedOverlapCount > 0 ->
-            let retainedItems =
-                window.Items
-                |> List.skip (max 0 (window.Items.Length - retainedOverlapCount))
+            // Mappers own their release prefixes. Reserve each shared prefix
+            // once before starting workers, independent of execution order.
+            let consumed = batch |> Array.sumBy (fun w -> min w.Items.Length (int w.ReleaseCount))
+            let firstShared =
+                if batch.Length > 1 && windowSize > stride then min stride consumed else consumed
+            let results = Array.create batch.Length []
+            let started = Array.zeroCreate<bool> batch.Length
+            let run i =
+                started[i] <- true
+                results[i] <- mapper debug batch[i]
 
-            retainedItems |> List.iter ops.Retain
             try
-                mapper debug window
-            finally
-                retainedItems |> List.iter ops.Release
-        | None ->
-            mapper debug window
-        | Some _ ->
-            mapper debug window
+                for j = firstShared to consumed - 1 do ops.Retain pending[j]
+                try
+                    if batch.Length = 1 then run 0
+                    else System.Threading.Tasks.Parallel.For(0,batch.Length,Action<int> run) |> ignore
+                finally
+                    // Parallel.For may skip workers after the first error.
+                    for i = 0 to batch.Length - 1 do
+                        if not started[i] then
+                            batch[i].Items |> List.truncate (int batch[i].ReleaseCount) |> List.iter ops.Release
+                    for j = firstShared to consumed - 1 do ops.Release pending[j]
+                    pending.RemoveRange(0,consumed)
+                results
+            with _ ->
+                for items in results do List.iter releaseOutput items
+                reraise()
 
-    Stage.parallelCollect
-        name
-        windowSize
-        batchSize
-        stride
-        pad
-        zeroMaker
-        retainedMapper
-        memoryNeed
-        elementTransformation
+        let apply debug input = asyncSeq {
+            // Track arrivals, including an incomplete window if upstream stops.
+            let pending = ResizeArray<'S>()
+            let track item =
+                pending.Add item
+                item
+            let padding index source =
+                let item = zeroMaker index source
+                // splitAt can read ahead. Left padding always precedes real input.
+                if index < 0 then pending.Insert(index + pad, item)
+                else pending.Add item
+                item
+
+            let windows = Stage.window name (uint windowSize) (uint pad) padding (uint stride)
+            let stream = (windows.Build()).Apply debug (AsyncSeq.map track input)
+            try
+                for batch in AsyncSeq.chunkBySize batchSize stream do
+                    let results = processBatch debug pending batch
+                    try
+                        for i = 0 to results.Length - 1 do
+                            while not results[i].IsEmpty do
+                                let item = results[i].Head
+                                results[i] <- results[i].Tail
+                                yield item
+                    finally
+                        for items in results do List.iter releaseOutput items
+            finally
+                for item in pending do ops.Release item
+        }
+
+        Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+            (StageMemoryModel.fromSinglePeak Map memoryNeed) elementTransformation
+
+// Single-worker window mappers borrow the whole window. The same queue as
+// parallelCollect owns the overlap and any prefetched inputs on disposal.
+let internal mapChunkWindow name size pad stride padding compute =
+    let mapper _ (window:Window<Chunk<'T>>) =
+        try [compute window]
+        finally
+            window.Items |> List.truncate (int window.ReleaseCount) |> List.iter Chunk.decRef
+    let memory n = n * uint64 size * uint64 (Marshal.SizeOf<'T>())
+    let stage = parallelCollectWithResourceWindow name size 1 stride pad padding mapper memory id
+    // Keep the same lead as Stage.window --> mapWindow for synchronized branches.
+    let build () =
+        { stage.Build() with Profile = Window(uint size, uint stride, uint pad, 0u, uint size) }
+    { stage with Build = build }
+
+let internal indexUnlocatedSlices () =
+    Stage.mapi "indexUnlocatedSlices" (fun _ z (chunk:Chunk<'T>) ->
+        match chunk.Index with
+        | Some _ -> chunk
+        | None -> Chunk.withIndex (0,0,int z) chunk) id id
 
 let skip count : Stage<'S, 'S> =
     let releaseDropped =

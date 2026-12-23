@@ -35,7 +35,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../benchmarks/ReferenceKernels/ReferenceMedian.fs" Link="ReferenceKernels/ReferenceMedian.fs" />
+    <Compile Include="../../benchmarks/ReferenceKernels/ReferenceConvolve.fs" Link="ReferenceKernels/ReferenceConvolve.fs" />
+    <Compile Include="../../benchmarks/ReferenceKernels/ReferenceThreshold.fs" Link="ReferenceKernels/ReferenceThreshold.fs" />
     <Compile Include="ChunkTests.fs" />
+    <Compile Include="BackendTests.fs" />
+    <Compile Include="StreamingTests.fs" />
+    <Compile Include="FftTests.fs" />
     <Compile Include="Tests.fs" />
   </ItemGroup>
 </Project>

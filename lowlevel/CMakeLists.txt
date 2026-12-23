@@ -11,24 +11,7 @@ add_library(lowlevel SHARED lowlevel.cpp)
 target_compile_features(lowlevel PRIVATE cxx_std_17)
 
 if(WIN32)
-    find_package(FFTW3 CONFIG QUIET)
     find_package(TIFF CONFIG QUIET)
-
-    if(TARGET FFTW3::fftw3f)
-        target_link_libraries(lowlevel PRIVATE FFTW3::fftw3f)
-    elseif(TARGET unofficial::fftw3::fftw3f)
-        target_link_libraries(lowlevel PRIVATE unofficial::fftw3::fftw3f)
-    else()
-        find_path(FFTW3F_INCLUDE_DIR fftw3.h)
-        find_library(FFTW3F_LIBRARY NAMES fftw3f libfftw3f-3)
-
-        if(NOT FFTW3F_INCLUDE_DIR OR NOT FFTW3F_LIBRARY)
-            message(FATAL_ERROR "Could not find single-precision FFTW on Windows. Install fftw3 with vcpkg and pass -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake, or set FFTW3F_INCLUDE_DIR and FFTW3F_LIBRARY.")
-        endif()
-
-        target_include_directories(lowlevel PRIVATE "${FFTW3F_INCLUDE_DIR}")
-        target_link_libraries(lowlevel PRIVATE "${FFTW3F_LIBRARY}")
-    endif()
 
     if(TARGET TIFF::TIFF)
         target_link_libraries(lowlevel PRIVATE TIFF::TIFF)
@@ -45,9 +28,8 @@ if(WIN32)
     endif()
 else()
     find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFTW3F REQUIRED IMPORTED_TARGET fftw3f)
     pkg_check_modules(TIFF REQUIRED IMPORTED_TARGET libtiff-4)
-    target_link_libraries(lowlevel PRIVATE PkgConfig::FFTW3F PkgConfig::TIFF)
+    target_link_libraries(lowlevel PRIVATE PkgConfig::TIFF)
 endif()
 
 set_target_properties(

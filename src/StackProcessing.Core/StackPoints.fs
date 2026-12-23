@@ -319,721 +319,131 @@ let selectGroupedValueOutput (groupSize: uint) (part: uint) : Stage<'T, 'T> =
         (fun values -> (values + uint64 groupSize - 1UL) / uint64 groupSize)
     --> StackCore.flattenList ()
 
-let private chunkToVolume<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunks: Chunk<'T> list) =
-    match chunks with
-    | [] -> Array3D.zeroCreate<double> 0 0 0
-    | first :: _ ->
-        let width64, height64, depth64 = first.Size
-        if depth64 <> 1UL then
-            invalidArg "chunks" $"Chunk keypoint stages expect 2D slice chunks with depth 1, got {first.Size}."
-        if width64 > uint64 Int32.MaxValue || height64 > uint64 Int32.MaxValue then
-            invalidArg "chunks" $"Chunk keypoint slice dimensions must fit Int32, got {first.Size}."
+let private rollingKeypoints<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    name stride threshold (plan:StackKeypoints.Plan) : Stage<Chunk<'T>,PointSet> =
+    if stride = 0u then invalidArg "stride" "Keypoint stride must be positive."
+    let halo = plan.Halo
+    let size = Checked.(+) (Checked.int stride) (Checked.(*) 2 halo)
+    let inputBytes = uint64 (Runtime.CompilerServices.Unsafe.SizeOf<'T>())
+    let castBytes = if typeof<'T> = typeof<float32> then 0UL else 4UL
+    let memory = StackKeypoints.memory plan (inputBytes + castBytes)
+    let apply _ (input:AsyncSeq<Chunk<'T>>) = asyncSeq {
+        let buffers = ResizeArray<Chunk<float32>>()
+        let mutable indices = Array.empty<int>
+        let mutable workspace = Array.empty<byte>
+        let mutable zero = Unchecked.defaultof<Chunk<float32>>
+        let mutable push = Unchecked.defaultof<int -> Chunk<float32> -> unit>
+        let mutable shape = (0UL,0UL,0UL)
+        let locations = Collections.Generic.Queue<ChunkIndex>()
+        let groups = plan.Scales |> Array.map (fun _ -> ResizeArray<CoordinatePoint>())
+        let mutable position = 0
+        let mutable emitted = 0u
 
-        let width = int width64
-        let height = int height64
-        let depth = chunks.Length
-        let volume = Array3D.zeroCreate<double> width height depth
+        let initialize (w,h,d) =
+            if d <> 1UL || w = 0UL || h = 0UL || w > uint64 Int32.MaxValue / 4UL / h then
+                invalidArg "chunk" "Expected a nonempty XY slice fitting a Float32 buffer."
+            shape <- w,h,d
+            let rent () =
+                let plane = Chunk.create<float32> shape
+                buffers.Add plane
+                plane
+            let emit i offset value =
+                let x,y,z = locations.Peek()
+                groups[i].Add
+                    { X=float x + float (offset % int w); Y=float y + float (offset / int w)
+                      Z=float z; Scale=plan.Scales[i]; Response=float value }
+            indices <- Buffers.ArrayPool<int>.Shared.Rent(max 0 (int w-2) * max 0 (int h-2))
+            workspace <- Buffers.ArrayPool<byte>.Shared.Rent(StackKeypoints.workspaceBytes plan)
+            zero <- rent()
+            (Chunk.span zero).Clear()
+            push <- StackKeypoints.processor plan (ChunkProcessing.Shape2(h,w)) rent workspace indices threshold emit
+            // Pad the source only. Subsequent Z stencils also need the
+            // smoothed values produced just outside the physical stack.
+            for j = 0 to halo-1 do push j zero
+            position <- halo
 
-        chunks
-        |> List.iteri (fun z chunk ->
-            if chunk.Size <> first.Size then
-                invalidArg "chunks" $"Chunk keypoint windows need same-sized slices, got {chunk.Size} and {first.Size}."
-            let pixels = Chunk.span chunk
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    volume[x, y, z] <- Convert.ToDouble(pixels[Chunk.toIndex width height x y 0], invariant))
+        let advance src =
+            ChunkCore.NativeKernels.invoke (fun () -> push position src)
+            if position >= 2*halo then
+                locations.Dequeue() |> ignore
+                emitted <- emitted + 1u
+            position <- Checked.(+) position 1
 
-        volume
+        let flush () =
+            let points = [ for group in groups do yield! group ]
+            for group in groups do group.Clear()
+            emitted <- 0u
+            { Points=points }
 
-let private chunkToVolumeFloat32<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (chunks: Chunk<'T> list) =
-    match chunks with
-    | [] -> Array3D.zeroCreate<float32> 0 0 0
-    | first :: _ ->
-        let width64, height64, depth64 = first.Size
-        if depth64 <> 1UL then
-            invalidArg "chunks" $"Chunk keypoint stages expect 2D slice chunks with depth 1, got {first.Size}."
-        if width64 > uint64 Int32.MaxValue || height64 > uint64 Int32.MaxValue then
-            invalidArg "chunks" $"Chunk keypoint slice dimensions must fit Int32, got {first.Size}."
-
-        let width = int width64
-        let height = int height64
-        let depth = chunks.Length
-        let volume = Array3D.zeroCreate<float32> width height depth
-
-        chunks
-        |> List.iteri (fun z chunk ->
-            if chunk.Size <> first.Size then
-                invalidArg "chunks" $"Chunk keypoint windows need same-sized slices, got {chunk.Size} and {first.Size}."
-            let pixels = Chunk.span chunk
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    volume[x, y, z] <- Convert.ToSingle(pixels[Chunk.toIndex width height x y 0], invariant))
-
-        volume
-
-let private clamp lo hi value =
-    if value < lo then lo elif value > hi then hi else value
-
-let private gaussianBlur3D sigma (source: double[,,]) =
-    let radius = max 1 (int (ceil (3.0 * sigma)))
-    let kernel =
-        [| for i in -radius .. radius -> Math.Exp(-(float (i * i)) / (2.0 * sigma * sigma)) |]
-    let kernelSum = kernel |> Array.sum
-    for i in 0 .. kernel.Length - 1 do
-        kernel[i] <- kernel[i] / kernelSum
-
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-    let tmpX = Array3D.zeroCreate<double> width height depth
-    let tmpY = Array3D.zeroCreate<double> width height depth
-    let output = Array3D.zeroCreate<double> width height depth
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * source[clamp 0 (width - 1) (x + k), y, z]
-                tmpX[x, y, z] <- acc
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * tmpX[x, clamp 0 (height - 1) (y + k), z]
-                tmpY[x, y, z] <- acc
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * tmpY[x, y, clamp 0 (depth - 1) (z + k)]
-                output[x, y, z] <- acc
-
-    output
-
-let private gaussianBlur3DFloat32 sigma (source: float32[,,]) =
-    let radius = max 1 (int (ceil (3.0 * sigma)))
-    let sigma32 = float32 sigma
-    let kernel =
-        [| for i in -radius .. radius ->
-            MathF.Exp(-(float32 (i * i)) / (2.0f * sigma32 * sigma32)) |]
-    let kernelSum = kernel |> Array.sum
-    for i in 0 .. kernel.Length - 1 do
-        kernel[i] <- kernel[i] / kernelSum
-
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-    let tmpX = Array3D.zeroCreate<float32> width height depth
-    let tmpY = Array3D.zeroCreate<float32> width height depth
-    let output = Array3D.zeroCreate<float32> width height depth
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0f
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * source[clamp 0 (width - 1) (x + k), y, z]
-                tmpX[x, y, z] <- acc
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0f
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * tmpX[x, clamp 0 (height - 1) (y + k), z]
-                tmpY[x, y, z] <- acc
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let mutable acc = 0.0f
-                for k in -radius .. radius do
-                    acc <- acc + kernel[k + radius] * tmpY[x, y, clamp 0 (depth - 1) (z + k)]
-                output[x, y, z] <- acc
-
-    output
-
-let private central (source: double[,,]) x y z axis =
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-
-    match axis with
-    | 0 -> (source[clamp 0 (width - 1) (x + 1), y, z] - source[clamp 0 (width - 1) (x - 1), y, z]) / 2.0
-    | 1 -> (source[x, clamp 0 (height - 1) (y + 1), z] - source[x, clamp 0 (height - 1) (y - 1), z]) / 2.0
-    | _ -> (source[x, y, clamp 0 (depth - 1) (z + 1)] - source[x, y, clamp 0 (depth - 1) (z - 1)]) / 2.0
-
-let private centralFloat32 (source: float32[,,]) x y z axis =
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-
-    match axis with
-    | 0 -> (source[clamp 0 (width - 1) (x + 1), y, z] - source[clamp 0 (width - 1) (x - 1), y, z]) * 0.5f
-    | 1 -> (source[x, clamp 0 (height - 1) (y + 1), z] - source[x, clamp 0 (height - 1) (y - 1), z]) * 0.5f
-    | _ -> (source[x, y, clamp 0 (depth - 1) (z + 1)] - source[x, y, clamp 0 (depth - 1) (z - 1)]) * 0.5f
-
-let private second (source: double[,,]) x y z axis =
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-
-    match axis with
-    | 0 -> source[clamp 0 (width - 1) (x + 1), y, z] - 2.0 * source[x, y, z] + source[clamp 0 (width - 1) (x - 1), y, z]
-    | 1 -> source[x, clamp 0 (height - 1) (y + 1), z] - 2.0 * source[x, y, z] + source[x, clamp 0 (height - 1) (y - 1), z]
-    | _ -> source[x, y, clamp 0 (depth - 1) (z + 1)] - 2.0 * source[x, y, z] + source[x, y, clamp 0 (depth - 1) (z - 1)]
-
-let private secondFloat32 (source: float32[,,]) x y z axis =
-    let width = source.GetLength(0)
-    let height = source.GetLength(1)
-    let depth = source.GetLength(2)
-
-    match axis with
-    | 0 -> source[clamp 0 (width - 1) (x + 1), y, z] - 2.0f * source[x, y, z] + source[clamp 0 (width - 1) (x - 1), y, z]
-    | 1 -> source[x, clamp 0 (height - 1) (y + 1), z] - 2.0f * source[x, y, z] + source[x, clamp 0 (height - 1) (y - 1), z]
-    | _ -> source[x, y, clamp 0 (depth - 1) (z + 1)] - 2.0f * source[x, y, z] + source[x, y, clamp 0 (depth - 1) (z - 1)]
-
-let private mixedFloat32 (source: float32[,,]) x y z axisA axisB =
-    let shifted da db =
-        let sx = if axisA = 0 then x + da elif axisB = 0 then x + db else x
-        let sy = if axisA = 1 then y + da elif axisB = 1 then y + db else y
-        let sz = if axisA = 2 then z + da elif axisB = 2 then z + db else z
-        source[clamp 0 (source.GetLength(0) - 1) sx, clamp 0 (source.GetLength(1) - 1) sy, clamp 0 (source.GetLength(2) - 1) sz]
-
-    (shifted 1 1 - shifted 1 -1 - shifted -1 1 + shifted -1 -1) * 0.25f
-
-let private isStrictLocalMaximum (response: double[,,]) x y z =
-    let value = response[x, y, z]
-    let mutable isMaximum = true
-    let mutable dz = -1
-
-    while isMaximum && dz <= 1 do
-        let mutable dy = -1
-        while isMaximum && dy <= 1 do
-            let mutable dx = -1
-            while isMaximum && dx <= 1 do
-                if dx <> 0 || dy <> 0 || dz <> 0 then
-                    if value <= response[x + dx, y + dy, z + dz] then
-                        isMaximum <- false
-                dx <- dx + 1
-            dy <- dy + 1
-        dz <- dz + 1
-
-    isMaximum
-
-let private isStrictLocalMaximumFloat32 (response: float32[,,]) x y z =
-    let value = response[x, y, z]
-    let mutable isMaximum = true
-    let mutable dz = -1
-
-    while isMaximum && dz <= 1 do
-        let mutable dy = -1
-        while isMaximum && dy <= 1 do
-            let mutable dx = -1
-            while isMaximum && dx <= 1 do
-                if dx <> 0 || dy <> 0 || dz <> 0 then
-                    if value <= response[x + dx, y + dy, z + dz] then
-                        isMaximum <- false
-                dx <- dx + 1
-            dy <- dy + 1
-        dz <- dz + 1
-
-    isMaximum
-
-let private keypointsFromChunkResponse threshold scale (window: Window<Chunk<'T>>) (response: double[,,]) =
-    let width = response.GetLength(0)
-    let height = response.GetLength(1)
-    let depth = response.GetLength(2)
-    let emitStart, emitCount = window.EmitRange
-    let emitStop = int emitStart + int emitCount - 1
-    let points = ResizeArray<CoordinatePoint>()
-
-    if width >= 3 && height >= 3 && depth >= 3 then
-        for z in 1 .. depth - 2 do
-            if z >= int emitStart && z <= emitStop then
-                for y in 1 .. height - 2 do
-                    for x in 1 .. width - 2 do
-                        let value = response[x, y, z]
-                        if value >= threshold && isStrictLocalMaximum response x y z then
-                            points.Add
-                                { X = float x
-                                  Y = float y
-                                  Z = float z
-                                  Scale = scale
-                                  Response = value }
-
-    { Points = points |> Seq.toList }
-
-let private keypointsFromChunkResponseFloat32 threshold scale (window: Window<Chunk<'T>>) (response: float32[,,]) =
-    let width = response.GetLength(0)
-    let height = response.GetLength(1)
-    let depth = response.GetLength(2)
-    let emitStart, emitCount = window.EmitRange
-    let emitStop = int emitStart + int emitCount - 1
-    let points = ResizeArray<CoordinatePoint>()
-
-    if width >= 3 && height >= 3 && depth >= 3 then
-        for z in 1 .. depth - 2 do
-            if z >= int emitStart && z <= emitStop then
-                for y in 1 .. height - 2 do
-                    for x in 1 .. width - 2 do
-                        let value = response[x, y, z]
-                        if float value >= threshold && isStrictLocalMaximumFloat32 response x y z then
-                            points.Add
-                                { X = float x
-                                  Y = float y
-                                  Z = float z
-                                  Scale = scale
-                                  Response = float value }
-
-    { Points = points |> Seq.toList }
-
-let private releaseConsumedChunks (window: Window<Chunk<'T>>) =
-    window.Items
-    |> List.take (min (int window.ReleaseCount) window.Items.Length)
-    |> List.iter Chunk.decRef
-
-let private zeroChunkLike<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> _index (source: Chunk<'T>) =
-    let width, height, depth = source.Size
-    if depth <> 1UL then
-        invalidArg "source" $"Chunk keypoint stages expect 2D slice chunks with depth 1, got {source.Size}."
-    let chunk = Chunk.create<'T> (width, height, 1UL)
-    chunk.Bytes.AsSpan(0, chunk.ByteLength).Clear()
-    chunk
-
-let private localChunkKeypointStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    name
-    sigma
-    stride
-    response
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" $"{name} sigma must be positive."
-    if stride = 0u then invalidArg "stride" $"{name} stride must be positive."
-
-    let pad = uint (ceil (3.0 * sigma)) + 2u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
         try
-            let volume = chunkToVolume window.Items
-            response window volume
+            for c in input do
+                try
+                    if position = 0 then initialize c.Size
+                    if c.Size <> shape then invalidArg "chunk" "Keypoint slices must have matching shapes."
+                    locations.Enqueue(match c.Index with Some xyz -> xyz | None -> 0,0,position-halo)
+                    if typeof<'T> = typeof<float32> then
+                        advance (unbox<Chunk<float32>> (box c))
+                    else
+                        let converted = ChunkCore.ChunkFunctions.castChunkToFloat32 c
+                        try advance converted
+                        finally Chunk.decRef converted
+                finally Chunk.decRef c
+                if emitted = stride then yield flush()
+            if position > 0 then
+                for _ = 1 to halo do
+                    advance zero
+                    if emitted = stride then yield flush()
+                // Preserve Stage.window's terminal group, even at an exact stride.
+                yield flush()
         finally
-            releaseConsumedChunks window
-
-    Stage.window $"{name}.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow name mapper id id
-
-let private localChunkWindowStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    name
-    sigma
-    stride
-    response
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" $"{name} sigma must be positive."
-    if stride = 0u then invalidArg "stride" $"{name} stride must be positive."
-
-    let pad = uint (ceil (3.0 * sigma)) + 2u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            response window
-        finally
-            releaseConsumedChunks window
-
-    Stage.window $"{name}.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow name mapper id id
-
-let private dogKeypointsInChunkWindow<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    sigma0
-    scaleFactor
-    scaleLevels
-    contrastThreshold
-    (window: Window<Chunk<'T>>)
-    =
-    let scaleLevels = int scaleLevels
-    if scaleLevels < 4 then
-        invalidArg "scaleLevels" "chunkDogKeypoints needs at least 4 Gaussian scale levels, giving at least 3 Difference-of-Gaussian levels."
-
-    let volume = chunkToVolume window.Items
-    let width = volume.GetLength(0)
-    let height = volume.GetLength(1)
-    let depth = volume.GetLength(2)
-    let emitStart, emitCount = window.EmitRange
-    let emitStop = int emitStart + int emitCount - 1
-
-    if width < 3 || height < 3 || depth < 3 then
-        PointSet.empty
-    else
-        let sigmas =
-            [| for level in 0 .. scaleLevels - 1 -> sigma0 * Math.Pow(scaleFactor, float level) |]
-
-        let blurred =
-            sigmas
-            |> Array.map (fun sigma -> gaussianBlur3D sigma volume)
-
-        let dogs =
-            [| for level in 0 .. scaleLevels - 2 ->
-                let lower = blurred[level]
-                let upper = blurred[level + 1]
-                let dog = Array3D.zeroCreate<double> width height depth
-                for z in 0 .. depth - 1 do
-                    for y in 0 .. height - 1 do
-                        for x in 0 .. width - 1 do
-                            dog[x, y, z] <- upper[x, y, z] - lower[x, y, z]
-                dog |]
-
-        let points = ResizeArray<CoordinatePoint>()
-
-        for scaleIndex in 0 .. dogs.Length - 1 do
-            let dog = dogs[scaleIndex]
-            for z in 1 .. depth - 2 do
-                if z >= int emitStart && z <= emitStop then
-                    for y in 1 .. height - 2 do
-                        for x in 1 .. width - 2 do
-                            let value = dog[x, y, z]
-                            if abs value >= contrastThreshold then
-                                let mutable greater = true
-                                let mutable less = true
-
-                                let scaleNeighborStart = max 0 (scaleIndex - 1)
-                                let scaleNeighborStop = min (dogs.Length - 1) (scaleIndex + 1)
-
-                                for neighborScaleIndex in scaleNeighborStart .. scaleNeighborStop do
-                                    let neighborDog = dogs[neighborScaleIndex]
-                                    for dz in -1 .. 1 do
-                                        for dy in -1 .. 1 do
-                                            for dx in -1 .. 1 do
-                                                if neighborScaleIndex <> scaleIndex || dz <> 0 || dy <> 0 || dx <> 0 then
-                                                    let neighbor = neighborDog[x + dx, y + dy, z + dz]
-                                                    if value <= neighbor then greater <- false
-                                                    if value >= neighbor then less <- false
-
-                                if greater || less then
-                                    points.Add
-                                        { X = float x
-                                          Y = float y
-                                          Z = float z
-                                          Scale = sigmas[scaleIndex]
-                                          Response = value }
-
-        { Points = points |> Seq.toList }
+            for c in buffers do Chunk.decRef c
+            if indices.Length > 0 then Buffers.ArrayPool<int>.Shared.Return indices
+            if workspace.Length > 0 then Buffers.ArrayPool<byte>.Shared.Return workspace
+    }
+    Stage.fromAsyncSeqWithPipeProfile name apply (Window(uint size,stride,uint halo,0u,uint size))
+        (ProfileTransition.create Streaming Streaming) (StageMemoryModel.fromSinglePeak Map memory) id
 
 let dogKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (sigma0: float)
-    (scaleFactor: float)
-    (scaleLevels: uint)
-    (contrastThreshold: float)
-    (stride: uint)
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma0 <= 0.0 then invalidArg "sigma0" "chunkDogKeypoints sigma0 must be positive."
-    if scaleFactor <= 1.0 then invalidArg "scaleFactor" "chunkDogKeypoints scaleFactor must be greater than 1."
-    if scaleLevels < 4u then invalidArg "scaleLevels" "chunkDogKeypoints needs at least 4 Gaussian scale levels."
-    if stride = 0u then invalidArg "stride" "chunkDogKeypoints stride must be positive."
-
-    let maxSigma = sigma0 * Math.Pow(scaleFactor, float (scaleLevels - 1u))
-    let pad = uint (ceil (3.0 * maxSigma)) + 1u
-    let windowSize = stride + 2u * pad
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            dogKeypointsInChunkWindow sigma0 scaleFactor scaleLevels contrastThreshold window
-        finally
-            releaseConsumedChunks window
-
-    Stage.window "chunkDogKeypoints.window" windowSize pad zeroChunkLike<'T> stride
-    --> StackCore.mapWindow "chunkDogKeypoints" mapper id id
+    (sigma0:float) (scaleFactor:float) (scaleLevels:uint) (contrastThreshold:float) (stride:uint) =
+    if scaleFactor <= 1. || not (Double.IsFinite scaleFactor) then invalidArg "scaleFactor" "Expected a finite scale factor above one."
+    if scaleLevels < 4u then invalidArg "scaleLevels" "Expected at least four Gaussian scales."
+    if contrastThreshold < 0. || not (Double.IsFinite contrastThreshold) then invalidArg "contrastThreshold" "Expected finite nonnegative contrast."
+    StackKeypoints.differences sigma0 scaleFactor (Checked.int scaleLevels)
+    |> rollingKeypoints<'T> "chunkDogKeypoints" stride contrastThreshold
 
 let logBlobKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (sigma: float)
-    (threshold: float)
-    (stride: uint)
-    : Stage<Chunk<'T>, PointSet> =
-    localChunkKeypointStage<'T> "chunkLogBlobKeypoints" sigma stride (fun window volume ->
-        let smoothed = gaussianBlur3D sigma volume
-        let width = smoothed.GetLength(0)
-        let height = smoothed.GetLength(1)
-        let depth = smoothed.GetLength(2)
-        let response = Array3D.zeroCreate<double> width height depth
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let laplacian =
-                        second smoothed x y z 0
-                        + second smoothed x y z 1
-                        + second smoothed x y z 2
-                    response[x, y, z] <- sigma * sigma * abs laplacian
-
-        keypointsFromChunkResponse threshold sigma window response)
-
-let inline private sortValuesDescending3 a b c =
-    if a >= b then
-        if b >= c then struct (a, b, c)
-        elif a >= c then struct (a, c, b)
-        else struct (c, a, b)
-    else
-        if a >= c then struct (b, a, c)
-        elif b >= c then struct (b, c, a)
-        else struct (c, b, a)
-
-let inline private symmetricEigenvalues3Raw xx xy xz yy yz zz =
-    let p1 = xy * xy + xz * xz + yz * yz
-    if p1 = 0.0 then
-        sortValuesDescending3 xx yy zz
-    else
-        let q = (xx + yy + zz) / 3.0
-        let axx = xx - q
-        let ayy = yy - q
-        let azz = zz - q
-        let p2 = axx * axx + ayy * ayy + azz * azz + 2.0 * p1
-        let p = sqrt (p2 / 6.0)
-        let bxx = axx / p
-        let bxy = xy / p
-        let bxz = xz / p
-        let byy = ayy / p
-        let byz = yz / p
-        let bzz = azz / p
-        let detB =
-            bxx * (byy * bzz - byz * byz)
-            - bxy * (bxy * bzz - byz * bxz)
-            + bxz * (bxy * byz - byy * bxz)
-        let r = detB / 2.0
-        let phi =
-            if r <= -1.0 then Math.PI / 3.0
-            elif r >= 1.0 then 0.0
-            else Math.Acos(r) / 3.0
-        let e0 = q + 2.0 * p * Math.Cos(phi)
-        let e2 = q + 2.0 * p * Math.Cos(phi + 2.0 * Math.PI / 3.0)
-        let e1 = 3.0 * q - e0 - e2
-        sortValuesDescending3 e0 e1 e2
-
-let inline private sortAbsValuesDescending3 a b c =
-    sortValuesDescending3 (abs a) (abs b) (abs c)
-
-let private hessianResponseFloat32 (responseKind: string) sigma (smoothed: float32[,,]) =
-    let width = smoothed.GetLength(0)
-    let height = smoothed.GetLength(1)
-    let depth = smoothed.GetLength(2)
-    let response = Array3D.zeroCreate<float32> width height depth
-    let kind = responseKind.Trim().ToLowerInvariant()
-    let scale = float32 (sigma ** 6.0)
-    let epsilon = 1.0e-12f
-
-    for z in 0 .. depth - 1 do
-        for y in 0 .. height - 1 do
-            for x in 0 .. width - 1 do
-                let hxx = secondFloat32 smoothed x y z 0
-                let hyy = secondFloat32 smoothed x y z 1
-                let hzz = secondFloat32 smoothed x y z 2
-                let hxy = mixedFloat32 smoothed x y z 0 1
-                let hxz = mixedFloat32 smoothed x y z 0 2
-                let hyz = mixedFloat32 smoothed x y z 1 2
-                let value =
-                    match kind with
-                    | "blob"
-                    | "blobness" ->
-                        abs
-                            (hxx * (hyy * hzz - hyz * hyz)
-                             - hxy * (hxy * hzz - hyz * hxz)
-                             + hxz * (hxy * hyz - hyy * hxz))
-                    | "tube"
-                    | "tubeness"
-                    | "vessel"
-                    | "vesselness" ->
-                        let struct (l1, l2, l3) =
-                            symmetricEigenvalues3Raw
-                                (float hxx) (float hxy) (float hxz)
-                                (float hyy) (float hyz) (float hzz)
-                            |> fun struct (e0, e1, e2) -> sortAbsValuesDescending3 (float32 e0) (float32 e1) (float32 e2)
-                        l2 * l3 / (l1 + epsilon)
-                    | "sheet"
-                    | "sheetness" ->
-                        let struct (l1, l2, l3) =
-                            symmetricEigenvalues3Raw
-                                (float hxx) (float hxy) (float hxz)
-                                (float hyy) (float hyz) (float hzz)
-                            |> fun struct (e0, e1, e2) -> sortAbsValuesDescending3 (float32 e0) (float32 e1) (float32 e2)
-                        l1 * l3 / (l2 + epsilon)
-                    | _ ->
-                        invalidArg "responseKind" $"Unsupported Hessian response kind '{responseKind}'. Expected Blob, Tube, or Sheet."
-
-                response[x, y, z] <- scale * value
-
-    response
+    (sigma:float) (threshold:float) (stride:uint) =
+    StackKeypoints.spatial (StackKeypoints.Laplacian sigma) sigma
+    |> rollingKeypoints<'T> "chunkLogBlobKeypoints" stride threshold
 
 let hessianKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (sigma: float)
-    (responseKind: string)
-    (threshold: float)
-    (stride: uint)
-    : Stage<Chunk<'T>, PointSet> =
-    localChunkWindowStage<'T> "chunkHessianKeypoints" sigma stride (fun window ->
-        let volume = chunkToVolumeFloat32 window.Items
-        let smoothed = gaussianBlur3DFloat32 sigma volume
-        let response = hessianResponseFloat32 responseKind sigma smoothed
-        keypointsFromChunkResponseFloat32 threshold sigma window response)
+    (sigma:float) (responseKind:string) (threshold:float) (stride:uint) =
+    let kind =
+        match responseKind.Trim().ToLowerInvariant() with
+        | "blob" | "blobness" -> ChunkProcessing.HessianResponse.Blob
+        | "tube" | "tubeness" | "vessel" | "vesselness" -> ChunkProcessing.HessianResponse.Tube
+        | "sheet" | "sheetness" -> ChunkProcessing.HessianResponse.Sheet
+        | _ -> invalidArg "responseKind" "Expected Blob, Tube, or Sheet."
+    StackKeypoints.spatial (StackKeypoints.Hessian(kind,sigma)) sigma
+    |> rollingKeypoints<'T> "chunkHessianKeypoints" stride threshold
 
 let harris3DKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (sigma: float)
-    (rho: float)
-    (k: float)
-    (threshold: float)
-    (stride: uint)
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" "chunkHarris3DKeypoints sigma must be positive."
-    if rho <= 0.0 then invalidArg "rho" "chunkHarris3DKeypoints rho must be positive."
-    if stride = 0u then invalidArg "stride" "chunkHarris3DKeypoints stride must be positive."
-
-    localChunkWindowStage<'T> "chunkHarris3DKeypoints" (max sigma rho) stride (fun window ->
-        let volume = chunkToVolumeFloat32 window.Items
-        let smoothed = gaussianBlur3DFloat32 sigma volume
-        let width = smoothed.GetLength(0)
-        let height = smoothed.GetLength(1)
-        let depth = smoothed.GetLength(2)
-        let ixx = Array3D.zeroCreate<float32> width height depth
-        let iyy = Array3D.zeroCreate<float32> width height depth
-        let izz = Array3D.zeroCreate<float32> width height depth
-        let ixy = Array3D.zeroCreate<float32> width height depth
-        let ixz = Array3D.zeroCreate<float32> width height depth
-        let iyz = Array3D.zeroCreate<float32> width height depth
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let gx = centralFloat32 smoothed x y z 0
-                    let gy = centralFloat32 smoothed x y z 1
-                    let gz = centralFloat32 smoothed x y z 2
-                    ixx[x, y, z] <- gx * gx
-                    iyy[x, y, z] <- gy * gy
-                    izz[x, y, z] <- gz * gz
-                    ixy[x, y, z] <- gx * gy
-                    ixz[x, y, z] <- gx * gz
-                    iyz[x, y, z] <- gy * gz
-
-        let ixx = gaussianBlur3DFloat32 rho ixx
-        let iyy = gaussianBlur3DFloat32 rho iyy
-        let izz = gaussianBlur3DFloat32 rho izz
-        let ixy = gaussianBlur3DFloat32 rho ixy
-        let ixz = gaussianBlur3DFloat32 rho ixz
-        let iyz = gaussianBlur3DFloat32 rho iyz
-        let response = Array3D.zeroCreate<float32> width height depth
-        let k = float32 k
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let xx = ixx[x, y, z]
-                    let xy = ixy[x, y, z]
-                    let xz = ixz[x, y, z]
-                    let yy = iyy[x, y, z]
-                    let yz = iyz[x, y, z]
-                    let zz = izz[x, y, z]
-                    let trace = xx + yy + zz
-                    let det =
-                        xx * (yy * zz - yz * yz)
-                        - xy * (xy * zz - yz * xz)
-                        + xz * (xy * yz - yy * xz)
-                    response[x, y, z] <- det - k * trace * trace * trace
-
-        keypointsFromChunkResponseFloat32 threshold (max sigma rho) window response)
+    (sigma:float) (rho:float) (k:float) (threshold:float) (stride:uint) =
+    StackKeypoints.tensor ChunkProcessing.TensorResponse.Harris sigma rho k
+    |> rollingKeypoints<'T> "chunkHarris3DKeypoints" stride threshold
 
 let forstner3DKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (sigma: float)
-    (rho: float)
-    (threshold: float)
-    (stride: uint)
-    : Stage<Chunk<'T>, PointSet> =
-    if sigma <= 0.0 then invalidArg "sigma" "chunkForstner3DKeypoints sigma must be positive."
-    if rho <= 0.0 then invalidArg "rho" "chunkForstner3DKeypoints rho must be positive."
-    if stride = 0u then invalidArg "stride" "chunkForstner3DKeypoints stride must be positive."
-
-    localChunkWindowStage<'T> "chunkForstner3DKeypoints" (max sigma rho) stride (fun window ->
-        let volume = chunkToVolumeFloat32 window.Items
-        let smoothed = gaussianBlur3DFloat32 sigma volume
-        let width = smoothed.GetLength(0)
-        let height = smoothed.GetLength(1)
-        let depth = smoothed.GetLength(2)
-        let ixx = Array3D.zeroCreate<float32> width height depth
-        let iyy = Array3D.zeroCreate<float32> width height depth
-        let izz = Array3D.zeroCreate<float32> width height depth
-        let ixy = Array3D.zeroCreate<float32> width height depth
-        let ixz = Array3D.zeroCreate<float32> width height depth
-        let iyz = Array3D.zeroCreate<float32> width height depth
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let gx = centralFloat32 smoothed x y z 0
-                    let gy = centralFloat32 smoothed x y z 1
-                    let gz = centralFloat32 smoothed x y z 2
-                    ixx[x, y, z] <- gx * gx
-                    iyy[x, y, z] <- gy * gy
-                    izz[x, y, z] <- gz * gz
-                    ixy[x, y, z] <- gx * gy
-                    ixz[x, y, z] <- gx * gz
-                    iyz[x, y, z] <- gy * gz
-
-        let ixx = gaussianBlur3DFloat32 rho ixx
-        let iyy = gaussianBlur3DFloat32 rho iyy
-        let izz = gaussianBlur3DFloat32 rho izz
-        let ixy = gaussianBlur3DFloat32 rho ixy
-        let ixz = gaussianBlur3DFloat32 rho ixz
-        let iyz = gaussianBlur3DFloat32 rho iyz
-        let response = Array3D.zeroCreate<float32> width height depth
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let xx = ixx[x, y, z]
-                    let xy = ixy[x, y, z]
-                    let xz = ixz[x, y, z]
-                    let yy = iyy[x, y, z]
-                    let yz = iyz[x, y, z]
-                    let zz = izz[x, y, z]
-                    let trace = xx + yy + zz
-                    if trace <= 1.0e-12f then
-                        response[x, y, z] <- 0.0f
-                    else
-                        let det =
-                            xx * (yy * zz - yz * yz)
-                            - xy * (xy * zz - yz * xz)
-                            + xz * (xy * yz - yy * xz)
-                        response[x, y, z] <- det / trace
-
-        keypointsFromChunkResponseFloat32 threshold (max sigma rho) window response)
+    (sigma:float) (rho:float) (threshold:float) (stride:uint) =
+    StackKeypoints.tensor ChunkProcessing.TensorResponse.Forstner sigma rho 0.
+    |> rollingKeypoints<'T> "chunkForstner3DKeypoints" stride threshold
 
 let phaseCongruencyKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (sigma: float)
     (threshold: float)
     (stride: uint)
     : Stage<Chunk<'T>, PointSet> =
-    localChunkKeypointStage<'T> "chunkPhaseCongruencyKeypoints" sigma stride (fun window volume ->
-        let smoothed = gaussianBlur3D sigma volume
-        let width = smoothed.GetLength(0)
-        let height = smoothed.GetLength(1)
-        let depth = smoothed.GetLength(2)
-        let response = Array3D.zeroCreate<double> width height depth
-
-        for z in 0 .. depth - 1 do
-            for y in 0 .. height - 1 do
-                for x in 0 .. width - 1 do
-                    let gx = central smoothed x y z 0
-                    let gy = central smoothed x y z 1
-                    let gz = central smoothed x y z 2
-                    let gradient = sqrt (gx * gx + gy * gy + gz * gz)
-                    let laplacian =
-                        second smoothed x y z 0
-                        + second smoothed x y z 1
-                        + second smoothed x y z 2
-                    response[x, y, z] <- abs laplacian / (gradient + 1.0e-6)
-
-        keypointsFromChunkResponse threshold sigma window response)
+    StackKeypoints.spatial StackKeypoints.Phase sigma
+    |> rollingKeypoints<'T> "chunkPhaseCongruencyKeypoints" stride threshold
 
 let siftKeypointsChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (sigma0: float)

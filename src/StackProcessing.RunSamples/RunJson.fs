@@ -282,22 +282,7 @@ let private ensureRunProject repositoryRoot job =
 
     let projectPath = Path.Combine(job.RunDirectory, "GraphRun.fsproj")
     let assemblyName = processNameForGraph job.Name
-    let probingOutput = Path.Combine(repositoryRoot, "src", "StackProcessing.Probe", "bin", "Debug", "net10.0")
     let stackProcessingProject = Path.Combine(repositoryRoot, "src", "StackProcessing", "StackProcessing.fsproj")
-
-    let referenceItems =
-        if Directory.Exists probingOutput then
-            Directory.GetFiles(probingOutput, "*.dll")
-            |> Array.sort
-            |> Array.map (fun dll ->
-                let includeName = Path.GetFileNameWithoutExtension dll
-                $"""    <Reference Include="{xml includeName}">
-      <HintPath>{xml dll}</HintPath>
-      <Private>true</Private>
-    </Reference>""")
-            |> String.concat Environment.NewLine
-        else
-            $"""    <ProjectReference Include="{xml stackProcessingProject}" />"""
 
     let projectFile =
         $"""<Project Sdk="Microsoft.NET.Sdk">
@@ -307,7 +292,7 @@ let private ensureRunProject repositoryRoot job =
     <AssemblyName>{xml assemblyName}</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-{referenceItems}
+    <ProjectReference Include="{xml stackProcessingProject}" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="Program.fs" />

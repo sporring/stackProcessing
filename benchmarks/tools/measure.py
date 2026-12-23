@@ -72,6 +72,9 @@ def trim_path_suffix(value: str) -> str:
 
 
 def benchmark_preclean_paths(command: list[str]) -> list[Path]:
+    if "run-tiff-series" in command:
+        # Exclusive publication requires an absent target. Never remove an existing series.
+        return []
     output = command_option(command, "--output")
     if not output:
         return []

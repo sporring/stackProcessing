@@ -10,6 +10,9 @@
   <ItemGroup>
     <ProjectReference Include="../../../FSharpITK/src/Image/Image.fsproj" />
     <ProjectReference Include="../../src/StackProcessing.Core/StackProcessing.Core.fsproj" />
+    <Reference Include="SimpleITKCSharp">
+      <HintPath>../../../FSharpITK/lib/SimpleITKCSharpManaged.dll</HintPath>
+    </Reference>
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
   </ItemGroup>

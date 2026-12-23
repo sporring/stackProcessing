@@ -166,35 +166,23 @@ let private meshBetweenChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and
 let marchingCubesChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     surfaceValue
     : Stage<Chunk<'T>, TriangleSet> =
-    let releaseConsumed (window: Window<Chunk<'T>>) =
-        window.Items
-        |> List.take (min (int window.ReleaseCount) window.Items.Length)
-        |> List.iter Chunk.decRef
-
-    let mapper (_debug: bool) (window: Window<Chunk<'T>>) =
-        try
-            match window.Items with
-            | lower :: upper :: _ ->
-                let emitStart, _emitCount = window.EmitRange
-                let lowerDefault = (0, 0, int emitStart)
-                let upperDefault = (0, 0, int emitStart + 1)
-                let lowerOrigin = lower.Index |> Option.defaultValue lowerDefault
-                let upperOrigin = upper.Index |> Option.defaultValue upperDefault
-                meshBetweenChunks surfaceValue lowerOrigin upperOrigin lower upper
-            | _ -> TriangleSet.empty
-        finally
-            releaseConsumed window
+    let mapper (window: Window<Chunk<'T>>) =
+        match window.Items with
+        | lower :: upper :: _ ->
+            meshBetweenChunks surfaceValue lower.Index.Value upper.Index.Value lower upper
+        | _ -> TriangleSet.empty
 
     let zeroMaker index (source: Chunk<'T>) =
         let width, height, depth = source.Size
         if depth <> 1UL then
             invalidArg "source" $"marchingCubesChunk expects 2D slice chunks with depth 1, got {source.Size}."
-        let originX, originY, _sourceZ = source.Index |> Option.defaultValue (0, 0, 0)
+        let originX, originY, z = source.Index.Value
+        let paddingZ = if index < 0 then z - 1 else z + 1
         zeroChunkTyped<'T> (int width) (int height)
-        |> Chunk.withIndex (originX, originY, index)
+        |> Chunk.withIndex (originX, originY, paddingZ)
 
-    Stage.window "marchingCubesChunk.window" 2u 1u zeroMaker 1u
-    --> StackCore.mapWindow "marchingCubesChunk" mapper id id
+    indexUnlocatedSlices ()
+    --> mapChunkWindow "marchingCubesChunk" 2 1 1 zeroMaker mapper
 
 let private validateUnit name value =
     if value <= 0.0 then

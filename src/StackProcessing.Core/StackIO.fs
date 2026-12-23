@@ -65,68 +65,14 @@ let private friendlyScalarTypeName (t: Type) =
 let private imageIoCost<'T> kind evaluation calibrationKey bytes ops : StageTimeCostModel =
     StackProcessingCost.imageIoCost<'T> kind evaluation calibrationKey bytes ops
 
-let private fixedImageOperatorTimeCost<'T> operator evaluation voxels fallback =
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context _ =
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            operator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
 let private suffixCostLabel (suffix: string) =
     if String.IsNullOrWhiteSpace suffix then
         "unknown"
     else
         suffix.Trim().TrimStart('.').ToLowerInvariant()
 
-let private imageStackOperatorName operator suffix =
-    $"{operator}.{suffixCostLabel suffix}"
-
-let private fixedImageStackOperatorTimeCost<'T> operator evaluation suffix voxels fallback =
-    let stackOperator = imageStackOperatorName operator suffix
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context _ =
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            stackOperator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
-let private imageStackOperatorTimeCost<'T> operator evaluation suffix fallback =
-    let stackOperator = imageStackOperatorName operator suffix
-    let pixelType = StackProcessingCost.pixelTypeName<'T>
-    let context input =
-        let voxels = inputValue input
-        StackProcessingCost.Fitting.OperatorEstimateContext.create
-            stackOperator
-            (Some pixelType)
-            (Some voxels)
-            (Some(StackProcessingCost.imageBytes<'T> voxels))
-            None
-            None
-            None
-            None
-
-    StackProcessingCost.Fitting.OperatorCostRuntime.timeCostModel evaluation context fallback
-
 let private withCostModel costModel stage =
     StackProcessingCost.withCostModel costModel stage
-
-let private cleanStage name cleanup =
-    { identityStage name with Cleaning = [ cleanup ] }
 
 let private isTiffStackSuffix (suffix: string) =
     let trimmed = suffix.Trim()
@@ -429,11 +375,24 @@ let private writeBitMiracleEncodedTiffPageFrom options fileName width height bit
     if not (tiff.WriteDirectory()) then
         invalidOp $"BitMiracle could not write TIFF directory to '{fileName}'."
 
-let private tiffDirectoryCount (filename: string) =
+// Selected once per process. Never retry I/O through a second codec.
+let private nativeTiff =
+    match Environment.GetEnvironmentVariable("STACKPROCESSING_TIFF") with
+    | null | "" | "bitmiracle" -> false
+    | "chunkprocessing" -> true
+    | value -> invalidArg "STACKPROCESSING_TIFF" $"Unknown TIFF backend '{value}'."
+
+let private bitMiracleDirectoryCount (filename: string) =
     match tryBitMiracleTiffDirectoryCount filename with
     | Some count -> count
     | None ->
         invalidOp $"Could not count TIFF directories in '{filename}' through BitMiracle. This TIFF layout is currently unsupported."
+
+let private tiffDirectoryCount filename =
+    if nativeTiff then
+        use reader = new ChunkProcessing.TiffReader(filename)
+        Checked.uint32 reader.PageCount
+    else bitMiracleDirectoryCount filename
 
 let private tiffBytesPerSample bitsPerSample sampleFormat =
     match sampleFormat, bitsPerSample with
@@ -472,19 +431,19 @@ let getFileInfo (filename: string) : FileInfo =
     if not isTiffVolume then
         invalidArg "filename" $"getFileInfo currently supports TIFF/BigTIFF files only: {filename}"
 
-    let info = bitMiracleTiffInfoPageOrFail filename 0
-    let depth = tiffDirectoryCount filename |> uint64
-    let dimensions = if depth > 1UL then 3u else 2u
-    let size =
-        if depth > 1UL then
-            [ uint64 info.Width; uint64 info.Height; depth ]
+    let width,height,bits,format,channels,depth =
+        if nativeTiff then
+            use reader = new ChunkProcessing.TiffReader(filename)
+            let layout = reader.PageInfo(0UL).Layout
+            layout.Width,layout.Height,int layout.Bits,uint16 layout.Format,layout.Channels,reader.PageCount
         else
-            [ uint64 info.Width; uint64 info.Height ]
+            let info = bitMiracleTiffInfoPageOrFail filename 0
+            info.Width,info.Height,int info.BitsPerSample,info.SampleFormat,uint info.SamplesPerPixel,uint64 (bitMiracleDirectoryCount filename)
 
-    { dimensions = dimensions
-      size = size
-      componentType = tiffComponentType (int info.BitsPerSample) info.SampleFormat
-      numberOfComponents = uint info.SamplesPerPixel }
+    { dimensions = if depth > 1UL then 3u else 2u
+      size = [ uint64 width; uint64 height; if depth > 1UL then depth ]
+      componentType = tiffComponentType bits format
+      numberOfComponents = channels }
 
 let private validateTiffSamples samplesPerPixel =
     if samplesPerPixel <> 1 then
@@ -498,27 +457,35 @@ let private ensureDirectTiffChunkWrite<'T> suffix =
     if not (canWriteDirectTiffStack<'T> suffix) then
         invalidArg "suffix" $"writeChunkSlices currently supports direct scalar TIFF stack output for UInt8, Int8, UInt16, Int16, UInt32, Int32, and Float32; got suffix '{suffix}' and type {typeof<'T>.Name}."
 
-let private castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+let internal castChunkStage<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                                   and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
     if typeof<'S> = typeof<'T> then
         unbox (box (identityStage "cast.identity"))
     elif typeof<'T> = typeof<float32> then
-        unbox (box (ChunkFunctions.castToFloat32<'S>))
+        unbox (box (StackChunk.castToFloat32<'S>))
     elif typeof<'T> = typeof<uint8> then
-        unbox (box (ChunkFunctions.castToUInt8<'S>))
+        unbox (box (StackChunk.castToUInt8<'S>))
     elif typeof<'S> = typeof<float32> then
-        unbox (box (ChunkFunctions.castFromFloat32<'T>))
+        unbox (box (StackChunk.castFromFloat32<'T>))
     else
-        ChunkFunctions.castChunk<'S, 'T>
+        StackChunk.castChunk<'S, 'T>
+
+type private ScalarTiffStrategy =
+    | ChunkProcessingStrips
+    | BitMiracleStrips of TiffReadStrategy
 
 type private ChunkTiffReadPlan =
     { Width: uint
       Height: uint
       RowBytes: int
-      Strategy: TiffReadStrategy
+      Strategy: ScalarTiffStrategy
       ConvertUInt8ToFloat32: bool }
+    member plan.StrategyName =
+        match plan.Strategy with
+        | ChunkProcessingStrips -> "chunkprocessing"
+        | BitMiracleStrips strategy -> tiffReadStrategyName strategy
 
-let private inspectChunkTiffSliceForRead<'T> fileName =
+let private inspectBitMiracleSlice<'T> fileName =
     let expectedBits, expectedFormat, expectedBytesPerSample = tiffPixelLayout<'T> ()
     let info = bitMiracleTiffInfoPageOrFail fileName 0
     let width = uint info.Width
@@ -545,7 +512,7 @@ let private inspectChunkTiffSliceForRead<'T> fileName =
         { Width = width
           Height = height
           RowBytes = rowBytes
-          Strategy = strategy
+          Strategy = BitMiracleStrips strategy
           ConvertUInt8ToFloat32 = false }
     elif typeof<'T> = typeof<float32> && bitsPerSample = 8 && sampleFormat = TiffSampleFormatUInt then
         if info.IsTiled <> 0 || info.PlanarConfig <> TiffConstants.PlanarConfigContig then
@@ -553,10 +520,45 @@ let private inspectChunkTiffSliceForRead<'T> fileName =
         { Width = width
           Height = height
           RowBytes = int width * sizeof<float32>
-          Strategy = GeneralBitMiraclePath
+          Strategy = BitMiracleStrips GeneralBitMiraclePath
           ConvertUInt8ToFloat32 = true }
     else
         invalidOp $"Input slice '{fileName}' does not match {typeof<'T>.Name}: got {bitsPerSample}-bit sample format {sampleFormat}."
+
+let private inspectChunkTiffSliceForRead<'T> fileName =
+    if not nativeTiff then inspectBitMiracleSlice<'T> fileName
+    else
+        use reader = new ChunkProcessing.TiffReader(fileName)
+        let info = reader.PageInfo(0UL)
+        let layout = info.Layout
+        let bits,format,bytes = tiffPixelLayout<'T> ()
+        let convert = typeof<'T> = typeof<float32> && layout.Bits = 8u && layout.Format = 1u
+        if info.Status <> 0u || layout.Channels <> 1u ||
+           (not convert && (layout.Bits <> uint bits || layout.Format <> uint format)) then
+            invalidOp $"Unsupported TIFF for {typeof<'T>.Name}: '{fileName}', {layout}, status {info.Status}."
+        let rowBytes = Checked.(*) (Checked.int layout.Width) bytes
+        if uint64 rowBytes * uint64 layout.Height > uint64 Int32.MaxValue then
+            invalidOp $"TIFF page exceeds the active chunk limit: '{fileName}'."
+        { Width = layout.Width; Height = layout.Height; RowBytes = rowBytes
+          Strategy = ChunkProcessingStrips; ConvertUInt8ToFloat32 = convert }
+
+let private readNativePage (plan:ChunkTiffReadPlan) (reader:ChunkProcessing.TiffReader)
+                           (page:int) (chunk:Chunk<'T>) offset =
+    let bits,format,_ = tiffPixelLayout<'T> ()
+    let targetBytes = plan.RowBytes * int plan.Height
+    if offset < 0 || targetBytes > chunk.ByteLength - offset then invalidArg "offset" "Page exceeds active bytes."
+    let active = chunk.Bytes.AsSpan(offset,targetBytes)
+    if plan.ConvertUInt8ToFloat32 then
+        let layout = ChunkProcessing.TiffLayout(plan.Width,plan.Height,8u,1u,1u)
+        let n = targetBytes / sizeof<float32>
+        let scratch = ArrayPool<byte>.Shared.Rent n
+        try
+            reader.ReadPageInto(uint64 page,layout,scratch.AsSpan(0,n))
+            ChunkKernel.castUInt8SpanToFloat32 (ReadOnlySpan<byte>(scratch,0,n)) (MemoryMarshal.Cast<byte,float32>(active))
+        finally ArrayPool<byte>.Shared.Return scratch
+    else
+        let layout = ChunkProcessing.TiffLayout(plan.Width,plan.Height,uint bits,uint format,1u)
+        reader.ReadPageInto(uint64 page,layout,active)
 
 let private validateBitMiracleReadBuffer fileName expectedBytes sliceOffsetBytes (chunk: Chunk<'T>) =
     if expectedBytes > uint64 Int32.MaxValue ||
@@ -651,19 +653,22 @@ let private scalarTiffReaderForPlan<'T when 'T: equality and 'T: (new: unit -> '
     (plan: ChunkTiffReadPlan)
     : string -> int -> Chunk<'T> -> int -> unit =
 
-    if plan.ConvertUInt8ToFloat32 then
+    let sliceBytes = uint64 plan.RowBytes * uint64 plan.Height
+    match plan.Strategy with
+    | ChunkProcessingStrips ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            use reader = new ChunkProcessing.TiffReader(fileName)
+            readNativePage plan reader pageIndex chunk sliceOffsetBytes
+    | BitMiracleStrips _ when plan.ConvertUInt8ToFloat32 ->
         fun fileName pageIndex chunk sliceOffsetBytes ->
             let floatChunk = box chunk :?> Chunk<float32>
             readBitMiracleUInt8TiffPageAsFloat32IntoOffset fileName pageIndex plan.Width plan.Height sliceOffsetBytes floatChunk
-    else
-        let sliceBytes = uint64 plan.RowBytes * uint64 plan.Height
-        match plan.Strategy with
-        | RawFastPath ->
-            fun fileName pageIndex chunk sliceOffsetBytes ->
-                readBitMiracleRawTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
-        | GeneralBitMiraclePath ->
-            fun fileName pageIndex chunk sliceOffsetBytes ->
-                readBitMiracleDecodedTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
+    | BitMiracleStrips RawFastPath ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            readBitMiracleRawTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
+    | BitMiracleStrips GeneralBitMiraclePath ->
+        fun fileName pageIndex chunk sliceOffsetBytes ->
+            readBitMiracleDecodedTiffPageIntoOffsetNoMetadata fileName pageIndex sliceBytes sliceOffsetBytes chunk
 
 type private ComplexTiffReadPlan =
     { LogicalWidth: uint
@@ -754,11 +759,41 @@ let private writeEncodedChunkTiffSliceFromOffset<'T when 'T: equality> options f
         let pageBytes = uint64 width * uint64 height * uint64 bytesPerSample
         writeBitMiracleEncodedTiffPageFrom options fileName width height bitsPerSample sampleFormat 1us pageBytes sliceOffsetBytes chunk
 
+let private nativeTiffOptions (options:TiffWriteOptions) =
+    let order =
+        match options.ByteOrder with
+        | TiffByteOrder.Native -> 0u
+        | TiffByteOrder.Opposite -> if BitConverter.IsLittleEndian then 2u else 1u
+        | other -> invalidArg "options" $"Unsupported TIFF byte order {other}."
+    let compression =
+        match options.Compression with
+        | TiffCompression.None -> 1u
+        | TiffCompression.Lzw -> 5u
+        | TiffCompression.Deflate -> 8u
+        | other -> invalidArg "options" $"ChunkProcessing cannot encode {other}."
+    ChunkProcessing.TiffOptions(0u,order,compression,0u)
+
+let private writeNativePages privateSeries options fileName (chunk:Chunk<'T>) width height offset count =
+    let bits,format,bytes = tiffPixelLayout<'T> ()
+    let layout = ChunkProcessing.TiffLayout(Checked.uint32 width,Checked.uint32 height,uint bits,uint format,1u)
+    let size = Checked.(*) (Checked.(*) (Checked.int width) (Checked.int height)) bytes
+    if offset < 0 || size <= 0 || count < 1 || count > (chunk.ByteLength - offset) / size then
+        invalidArg "chunk" "TIFF output exceeds active bytes."
+    use writer =
+        if privateSeries then ChunkProcessing.TiffWriter.CreateDirect(fileName,options)
+        else new ChunkProcessing.TiffWriter(fileName,options)
+    for i in 0 .. count - 1 do
+        writer.WritePage(layout, ReadOnlySpan<byte>(chunk.Bytes,offset + i*size,size))
+    if writer.Finish().Pages <> uint64 count then invalidOp $"Incomplete TIFF file '{fileName}'."
+
 let private scalarTiffWriterForOptions<'T when 'T: equality>
-    options
+    privateSeries options
     : string -> Chunk<'T> -> uint64 -> uint64 -> int -> unit =
 
-    if options = defaultTiffWriteOptions then
+    if nativeTiff then
+        let config = nativeTiffOptions options
+        fun fileName chunk width height offset -> writeNativePages privateSeries config fileName chunk width height offset 1
+    elif options = defaultTiffWriteOptions then
         writeChunkTiffSliceFromOffset<'T>
     else
         writeEncodedChunkTiffSliceFromOffset<'T> options
@@ -770,8 +805,11 @@ let private writeChunkTiffSlice<'T when 'T: equality> fileName (chunk: Chunk<'T>
 
     writeChunkTiffSliceFromOffset<'T> fileName chunk width height 0
 
-let private writeChunkTiffFile<'T when 'T: equality> fileName (_chunk: Chunk<'T>) =
-    invalidOp $"Writing a multi-page TIFF chunk file is currently unsupported in the BitMiracle TIFF path. Use split slice TIFF output for '{fileName}'."
+let private writeChunkTiffFile<'T when 'T: equality> options fileName (chunk: Chunk<'T>) =
+    if not nativeTiff then
+        invalidOp $"Writing a multi-page TIFF chunk file is currently unsupported in the BitMiracle TIFF path. Use split slice TIFF output for '{fileName}'."
+    let width,height,depth = chunk.Size
+    writeNativePages false (nativeTiffOptions options) fileName chunk width height 0 (Checked.int depth)
 
 type private ColorTiffReadPlan =
     { Width: uint
@@ -821,16 +859,7 @@ let private readColorChunkTiffSliceByPlan (plan: ColorTiffReadPlan) fileName : V
         let spatialSize = (uint64 width, uint64 height, 1UL)
         let components = Array.init 3 (fun _ -> Chunk.create<uint8> spatialSize)
         try
-            let packedPixels = Chunk.span<uint8> packed
-            let redPixels = Chunk.span<uint8> components[0]
-            let greenPixels = Chunk.span<uint8> components[1]
-            let bluePixels = Chunk.span<uint8> components[2]
-            let pixelCount = int width * int height
-            for i in 0 .. pixelCount - 1 do
-                let source = i * 3
-                redPixels[i] <- packedPixels[source]
-                greenPixels[i] <- packedPixels[source + 1]
-                bluePixels[i] <- packedPixels[source + 2]
+            KernelBackend.splitRgb packed components
 
             Chunk.decRef packed
             { SpatialSize = spatialSize
@@ -853,7 +882,7 @@ let private writeColorChunkTiffSlice fileName (vector: VectorChunk<uint8>) =
 
     let rowBytes = int width * 3
     let pageBytes = uint64 rowBytes * uint64 height
-    let packed = Chunk.toChunk vector
+    let packed = KernelBackend.joinRgb vector
     try
         if packed.ByteLength < rowBytes * int height then
             invalidArg "vector" $"RGB vector chunk byte length {packed.ByteLength} is smaller than the TIFF page payload {rowBytes * int height}."
@@ -1022,10 +1051,6 @@ let private zarrScalarElementBytes<'T> () =
         zarrDataType<'T> () |> ignore
         failwith "unreachable"
 
-let private isSupportedZarrDataType (dataType: string) =
-    [ "uint8"; "uint16"; "float32"; "float64"; "complex64"; "complex128" ]
-    |> List.exists (fun supported -> String.Equals(dataType, supported, StringComparison.OrdinalIgnoreCase))
-
 let private nullableParallelChunks maxParallelChunks =
     if maxParallelChunks > 0 then
         Nullable<int>(maxParallelChunks)
@@ -1052,7 +1077,7 @@ let private zarrShapeTCZYX (shape: int64[]) =
         let shapeText = String.Join("x", shape)
         failwith $"Expected a 5D OME-Zarr array with t,c,z,y,x axes, but shape was {shapeText}."
 
-    int shape[0], int shape[1], int shape[2], int shape[3], int shape[4]
+    Checked.int shape[0], Checked.int shape[1], Checked.int shape[2], Checked.int shape[3], Checked.int shape[4]
 
 let private validateZarrScalarChunkType<'T> (dataType: string) =
     let expected = zarrDataType<'T> ()
@@ -1094,40 +1119,6 @@ let private zarrThickChunkAs<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     Buffer.BlockCopy(bytes, 0, chunk.Bytes, 0, expectedBytes)
     chunk
 
-let private hdfDataType<'T> () =
-    let t = typeof<'T>
-
-    if t = typeof<uint8>
-       || t = typeof<int8>
-       || t = typeof<uint16>
-       || t = typeof<int16>
-       || t = typeof<uint32>
-       || t = typeof<int32>
-       || t = typeof<float32>
-       || t = typeof<float> then
-        t.Name
-    else
-        failwith $"HDF5/NeXus image IO supports scalar numeric images, but was {t.Name}."
-
-let private hdfDataset (path: string) (datasetPath: string) =
-    let file = H5File.OpenRead(path)
-    file, file.Dataset(datasetPath)
-
-let private addHdfDatasetPath (file: H5File) (datasetPath: string) (dataset: obj) =
-    let parts = datasetPath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries)
-
-    if parts.Length = 0 then
-        invalidArg "datasetPath" "HDF5 dataset path must name a dataset."
-
-    let mutable group = file :> H5Group
-
-    for part in parts[0 .. parts.Length - 2] do
-        let next = H5Group()
-        group.Add(part, next)
-        group <- next
-
-    group.Add(parts[parts.Length - 1], dataset)
-
 let private hdfDatasetChunks (dataset: IH5Dataset) =
     try
         dataset.Layout.Chunks
@@ -1139,7 +1130,7 @@ let private hdfDatasetChunks (dataset: IH5Dataset) =
         |> Array.toList
 
 
-let private validateHdfAxes rank frameAxis yAxis xAxis =
+let internal validateHdfAxes rank frameAxis yAxis xAxis =
     let axes = [ frameAxis; yAxis; xAxis ]
 
     if axes |> List.exists (fun axis -> axis < 0 || axis >= rank) then
@@ -1237,10 +1228,6 @@ let private getStackPagesForFiles (files: string[]) =
             |> Array.collect (fun fileName ->
                 let pageCount = tiffDirectoryCount fileName |> int
                 Array.init pageCount (fun pageIndex -> fileName, pageIndex))
-
-let private getStackPages inputDir suffix =
-    getStackFiles inputDir suffix
-    |> getStackPagesForFiles
 
 let getStackDepth (inputDir: string) (suffix: string) : uint =
     let files = getStackFiles inputDir suffix
@@ -1350,7 +1337,7 @@ let private readChunkSlicesExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
                   "height", string height
                   "depth", string files.Length
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (i: int) =
@@ -1575,7 +1562,7 @@ let readChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
                   "chunkDepth", string chunkDepth
                   "groups", string groupCount
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (groupIndex: int) =
@@ -1586,10 +1573,18 @@ let readChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
 
         let chunk = Chunk.create<'T> (uint64 width, uint64 height, uint64 zCount)
         try
-            for localZ in 0 .. zCount - 1 do
+            let mutable localZ = 0
+            while localZ < zCount do
                 let fileName, pageIndex = pages[firstSlice + localZ]
-                let sliceOffset = localZ * sliceBytes
-                readSliceIntoOffset fileName pageIndex chunk sliceOffset
+                if nativeTiff then
+                    // Reuse the IFD index for consecutive pages, never across rentals.
+                    use reader = new ChunkProcessing.TiffReader(fileName)
+                    while localZ < zCount && fst pages[firstSlice + localZ] = fileName do
+                        readNativePage readPlan reader (snd pages[firstSlice + localZ]) chunk (localZ * sliceBytes)
+                        localZ <- localZ + 1
+                else
+                    readSliceIntoOffset fileName pageIndex chunk (localZ * sliceBytes)
+                    localZ <- localZ + 1
             chunk
         with
         | _ ->
@@ -1795,7 +1790,7 @@ let readChunkThickFiles<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
                   "sourceDepth", string (pageCounts |> Array.sum)
                   "maxPagesPerFile", string maxPagesPerFile
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                  "tiffStrategy", readPlan.StrategyName
                   "rowBytes", string readPlan.RowBytes ])
 
     let mapper (i: int) =
@@ -1806,9 +1801,13 @@ let readChunkThickFiles<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
 
         let chunk = Chunk.create<'T> (uint64 width, uint64 height, uint64 zCount)
         try
-            for localZ in 0 .. zCount - 1 do
-                let sliceOffset = localZ * sliceBytes
-                readSliceIntoOffset fileName localZ chunk sliceOffset
+            if nativeTiff then
+                use reader = new ChunkProcessing.TiffReader(fileName)
+                for localZ in 0 .. zCount - 1 do
+                    readNativePage readPlan reader localZ chunk (localZ * sliceBytes)
+            else
+                for localZ in 0 .. zCount - 1 do
+                    readSliceIntoOffset fileName localZ chunk (localZ * sliceBytes)
             chunk
         with
         | _ ->
@@ -1871,7 +1870,7 @@ let private readSelectedChunkSlices<'T when 'T: equality and 'T: (new: unit -> '
                    "sourceDepth", string sourcePages.Length
                    "sourceFiles", string sourceFiles.Length
                    "pixelType", typeof<'T>.Name
-                   "tiffStrategy", tiffReadStrategyName readPlan.Strategy
+                   "tiffStrategy", readPlan.StrategyName
                    "rowBytes", string readPlan.RowBytes ]
                  @ sourcePeekFields))
 
@@ -1972,7 +1971,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
     confidence
     targetError
     (pl: Plan<unit, unit>)
-    : Plan<unit, ChunkFunctions.HistogramEstimate<'T>> =
+    : Plan<unit, StackChunk.HistogramEstimate<'T>> =
 
     let name = "histogramEstimate"
     if maxSlices = 0u then invalidArg "maxSlices" "histogramEstimate maxSlices must be positive."
@@ -2009,7 +2008,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
                   "method", method
                   "confidence", string confidence
                   "targetError", string targetError
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy ])
+                  "tiffStrategy", readPlan.StrategyName ])
 
     let mapper (_: int) =
         let rng = Random()
@@ -2019,7 +2018,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
         let mutable holdoutSamples = 0UL
         let mutable sampleIndex = 0UL
         let mutable slicesRead = 0u
-        let mutable latest: ChunkFunctions.HistogramEstimate<'T> option = None
+        let mutable latest: StackChunk.HistogramEstimate<'T> option = None
         let mutable doneSampling = false
 
         while slicesRead < maxSlices && not doneSampling do
@@ -2036,7 +2035,7 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
             try
                 readSliceIntoOffset fileName pageIndex chunk 0
                 let estimateSamples', holdoutSamples', sampleIndex' =
-                    ChunkFunctions.addHistogramEstimateChunk 1 estimate holdout estimateSamples holdoutSamples sampleIndex chunk
+                    StackChunk.addHistogramEstimateChunk 1 estimate holdout estimateSamples holdoutSamples sampleIndex chunk
 
                 estimateSamples <- estimateSamples'
                 holdoutSamples <- holdoutSamples'
@@ -2045,13 +2044,13 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
                 Chunk.decRef chunk
 
             slicesRead <- slicesRead + 1u
-            let estimateMap = ChunkFunctions.dictionaryToMap estimate
-            let holdoutMap = ChunkFunctions.dictionaryToMap holdout
+            let estimateMap = StackChunk.dictionaryToMap estimate
+            let holdoutMap = StackChunk.dictionaryToMap holdout
             let current =
-                ChunkFunctions.finishHistogramEstimate method confidence slicesRead estimateSamples holdoutSamples estimateMap holdoutMap
+                StackChunk.finishHistogramEstimate method confidence slicesRead estimateSamples holdoutSamples estimateMap holdoutMap
 
             latest <- Some current
-            doneSampling <- ChunkFunctions.histogramEstimateErrorReached method targetError current
+            doneSampling <- StackChunk.histogramEstimateErrorReached method targetError current
 
         match latest with
         | Some estimate -> estimate
@@ -2210,9 +2209,7 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
     let width = readPlan.Width
     let height = readPlan.Height
     let readSliceIntoOffset = scalarTiffReaderForPlan<'T> readPlan
-    let depth =
-        tryBitMiracleTiffDirectoryCount filename
-        |> Option.defaultWith (fun () -> tiffDirectoryCount filename)
+    let depth = tiffDirectoryCount filename
     let elementBytes = uint64 readPlan.RowBytes * uint64 height
     let sourcePeek =
         SourcePeek.create
@@ -2226,9 +2223,9 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
                   "height", string height
                   "depth", string depth
                   "pixelType", typeof<'T>.Name
-                  "tiffStrategy", tiffReadStrategyName readPlan.Strategy ])
+                  "tiffStrategy", readPlan.StrategyName ])
 
-    let mapper (index: int) =
+    let mapper readPage (index: int) =
         if pl.debug then
             printfn $"[readChunkVolume] Reading TIFF page {index} from {filename} as {typeof<'T>.Name}"
 
@@ -2237,7 +2234,7 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
             |> Chunk.withIndex (0, 0, index)
             |> Chunk.withSourceDepth (uint depth)
         try
-            readSliceIntoOffset filename index chunk 0
+            readPage index chunk 0
             chunk
         with
         | _ ->
@@ -2252,12 +2249,21 @@ let private readChunkVolumeExact<'T when 'T: equality and 'T: (new: unit -> 'T) 
         imageIoCost<'T>
             "readVolume"
             Source
-            $"readChunkVolume.tiff.{tiffReadStrategyName readPlan.Strategy}.{typeof<'T>.Name}"
+            $"readChunkVolume.tiff.{readPlan.StrategyName}.{typeof<'T>.Name}"
             (fun _ -> elementBytes)
             (fun _ -> 1UL)
 
     let stage =
-        Stage.init "readChunkVolume" depth mapper transition memoryNeed elementTransformation
+        (if nativeTiff then
+            let apply _ _ = asyncSeq {
+                use reader = new ChunkProcessing.TiffReader(filename)
+                let load = mapper (readNativePage readPlan reader)
+                for i in 0 .. Checked.int depth - 1 do
+                    yield load i
+            }
+            Stage.fromAsyncSeqWithPipeProfile "readChunkVolume" apply Unit transition memoryModel elementTransformation
+         else
+            Stage.init "readChunkVolume" depth (mapper (readSliceIntoOffset filename)) transition memoryNeed elementTransformation)
         |> withCostModel (StageCostModel.create memoryModel timeCostModel)
         |> Some
 
@@ -2297,7 +2303,7 @@ let readChunkVolume<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struc
     | sourceType ->
         invalidOp $"readChunkVolume cannot read TIFF source component type '{sourceType}' as {friendlyScalarTypeName typeof<'T>}."
 
-let private randomIndices count depth =
+let internal randomIndices count depth =
     if depth <= 0 then
         invalidArg "depth" "Cannot sample random slices from an empty image source."
 
@@ -2422,7 +2428,7 @@ let readChunkSlicesAtIndices<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     | sourceType ->
         invalidOp $"readAtIndices cannot read TIFF source component type '{sourceType}' as {friendlyScalarTypeName typeof<'T>}."
 
-let private rangeIndices (first: uint) step (last: uint) depth =
+let internal rangeIndices (first: uint) step (last: uint) depth =
     if step = 0 then
         invalidArg "step" "readRange step must be non-zero."
 
@@ -2581,11 +2587,6 @@ let getZarrInfo (path: string) (multiscaleIndex: int) (datasetIndex: int) : Imag
       numberOfComponents = 1u
       chunks = chunks }
 
-let private zarrChunkDepthFromInfo (chunkInfo: ImageInfo) =
-    match chunkInfo.chunks with
-    | _x :: _y :: z :: _ -> max 1u (uint z)
-    | _ -> 1u
-
 let getNexusInfo (path: string) (datasetPath: string) (frameAxis: int) (yAxis: int) (xAxis: int) : ImageInfo =
     use file = H5File.OpenRead(path)
     let dataset = file.Dataset(datasetPath)
@@ -2609,17 +2610,58 @@ let getNexusInfo (path: string) (datasetPath: string) (frameAxis: int) (yAxis: i
       numberOfComponents = 1u
       chunks = [ chunkAt xAxis; chunkAt yAxis; chunkAt frameAxis ] }
 
-let private nexusFrameChunkDepth (info: ImageInfo) (_frameAxis: int) =
-    info.chunks
-    |> List.tryItem 2
-    |> Option.map (fun z -> max 1u (uint z))
-    |> Option.defaultValue 1u
-
 let getChunkFilename (path: string) (suffix: string) (i: int) (j: int) (k: int) =
     Path.Combine(path, sprintf "chunk%d_%d_%d%s" i j k suffix)
 
 
-let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private spatialZarrLayout pixelType sizeX sizeY sizeZ chunkX chunkY chunkZ : ChunkLayout =
+    let count n step =
+        if n <= 0 || step <= 0 then invalidOp "Expected positive Zarr dimensions."
+        1 + (n-1)/step
+    let chunkCounts = count sizeX chunkX, count sizeY chunkY, count sizeZ chunkZ
+
+    { VolumeSize = (uint64 sizeX, uint64 sizeY, uint64 sizeZ)
+      ChunkSize = (uint64 chunkX, uint64 chunkY, uint64 chunkZ)
+      ChunkCounts = chunkCounts
+      PixelType = pixelType
+      Components = 1u }
+
+let private nativeZarrInput path (level:ResolutionLevelNode) timepoint channel =
+    match StackZarr.access() with
+    | None -> None
+    | Some _ ->
+        use store = new LocalFileSystemStore(path)
+        let group = ZarrGroup.OpenRootAsync(store,CancellationToken.None) |> runTask
+        let array = group.OpenArrayAsync(level.Dataset.Path,CancellationToken.None) |> runTask
+        let m = array.Metadata
+        let axes = [|"t";"c";"z";"y";"x"|]
+        let grid = m.ChunkShape
+        let codecs =
+            match m.Codecs |> Array.map (fun c -> c.Name) with
+            | [|"bytes"|] | [|"bytes";"zstd"|] -> true
+            | [|"bytes";"blosc"|] when m.Codecs[1].Configuration.HasValue ->
+                match m.Codecs[1].Configuration.Value.TryGetProperty("cname") with
+                | true, value -> value.GetString() = "lz4" || value.GetString() = "zstd"
+                | _ -> false
+            | _ -> false
+        if m.ZarrVersion <> 3 || not codecs || grid.Length <> 5 || grid[0] <> 1 || grid[1] <> 1 ||
+           (level.EffectiveAxes |> Array.map (fun axis -> axis.Name)) <> axes ||
+           (not (isNull m.DimensionNames) && m.DimensionNames <> axes) then
+            if String.IsNullOrEmpty(Environment.GetEnvironmentVariable "STACKPROCESSING_ZARR") then None
+            else invalidOp "Unsupported native Zarr profile. Expected regular TCZYX v3 with unit T and C chunks."
+        else
+            let t,c,d,h,w = zarrShapeTCZYX level.Shape
+            if timepoint < 0 || timepoint >= t || channel < 0 || channel >= c then
+                invalidArg "channel" "Zarr timepoint or channel outside array."
+            let input : StackZarr.Input =
+                { Directory = Path.Combine(path,level.Dataset.Path)
+                  Shape = Array.map Checked.uint64 level.Shape
+                  Layout = spatialZarrLayout level.DataType w h d grid[4] grid[3] grid[2]
+                  Time = timepoint; Channel = channel }
+            Some input
+
+let private readZarrSelectedSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (randomCount: uint option)
     (first: uint)
     (step: int)
     (last: uint)
@@ -2634,7 +2676,7 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
 
     suppressZarrNetDebugLogging ()
 
-    let name = "readZarrChunkSlicesRange"
+    let name = if randomCount.IsSome then "readZarrRandom" else "readZarrChunkSlicesRange"
     let level = openZarrResolutionLevel path multiscaleIndex datasetIndex
     let sizeT, sizeC, sizeZ, sizeY, sizeX = zarrShapeTCZYX level.Shape
     validateZarrScalarChunkType<'T> level.DataType
@@ -2644,7 +2686,10 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
     if channel < 0 || channel >= sizeC then
         invalidArg "channel" $"Channel {channel} is outside the Zarr channel range 0..{sizeC - 1}."
 
-    let selected = rangeIndices first step last sizeZ
+    let selected =
+        match randomCount with
+        | None -> rangeIndices first step last sizeZ
+        | Some n -> randomIndices n sizeZ
     let elementBytes = uint64 sizeX * uint64 sizeY * uint64 (zarrScalarElementBytes<'T> ())
     let parallelChunks = nullableParallelChunks maxParallelChunks
     let sourcePeek =
@@ -2683,21 +2728,32 @@ let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 
         deleteZarrNetDebugLogs ()
         zarrPlaneChunkAs<'T> level.DataType sizeX sizeY result.Data
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = 256UL
-    let memoryNeed = fun _ -> memPeak
-    let elementTransformation = id
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> 1UL)
-    let stage =
-        Stage.init name (uint selected.Length) mapper transition memoryNeed elementTransformation
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+    match nativeZarrInput path level timepoint channel with
+    | Some input -> StackZarr.planes<'T> input name selected.Length (fun i -> selected[i],1) 1 maxParallelChunks sourcePeek pl
+    | None ->
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = 256UL
+        let memoryNeed = fun _ -> memPeak
+        let elementTransformation = id
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> 1UL)
+        let stage =
+            Stage.init name (uint selected.Length) mapper transition memoryNeed elementTransformation
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 selected.Length) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 selected.Length) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
+
+let readZarrChunkSlicesRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    first step last path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl =
+    readZarrSelectedSlices<'T> None first step last path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl
+
+let readZarrRandom<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    count path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl =
+    readZarrSelectedSlices<'T> (Some count) 0u 1 UInt32.MaxValue path multiscaleIndex datasetIndex timepoint channel maxParallelChunks pl
 
 let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (first: uint)
@@ -2733,8 +2789,8 @@ let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and '
     if first < 0 || first >= sizeZ || last < first then
         invalidArg "first" $"Invalid Zarr z range {first}..{last} for source depth {sizeZ}."
 
-    let thickDepth = max 1u thickDepth |> int
-    let groupCount = (last - first + 1 + thickDepth - 1) / thickDepth
+    let thickDepth = min (uint (last-first+1)) (max 1u thickDepth) |> int
+    let groupCount = 1 + (last-first)/thickDepth
     let elementBytes = uint64 sizeX * uint64 sizeY * uint64 thickDepth * uint64 (zarrScalarElementBytes<'T> ())
     let parallelChunks = nullableParallelChunks maxParallelChunks
     let sourcePeek =
@@ -2775,21 +2831,28 @@ let readZarrChunkThickRange<'T when 'T: equality and 'T: (new: unit -> 'T) and '
         deleteZarrNetDebugLogs ()
         zarrThickChunkAs<'T> level.DataType sizeX sizeY zCount result.Data
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = 256UL
-    let memoryNeed = fun _ -> memPeak
-    let elementTransformation n = n * uint64 thickDepth
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkThickRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> uint64 thickDepth)
-    let stage =
-        Stage.init name (uint groupCount) mapper transition memoryNeed elementTransformation
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+    match nativeZarrInput path level timepoint channel with
+    | Some input ->
+        let region i =
+            let z = first + i*thickDepth
+            z, min thickDepth (last-z+1)
+        StackZarr.planes<'T> input name groupCount region thickDepth maxParallelChunks sourcePeek pl
+    | None ->
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = 256UL
+        let memoryNeed = fun _ -> memPeak
+        let elementTransformation n = n * uint64 thickDepth
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkThickRange.{typeof<'T>.Name}") (fun _ -> elementBytes) (fun _ -> uint64 thickDepth)
+        let stage =
+            Stage.init name (uint groupCount) mapper transition memoryNeed elementTransformation
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 groupCount) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 groupCount) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
 
 let readZarrChunkSlicesAlignedRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (first: uint)
@@ -2823,144 +2886,155 @@ let readZarrChunkSlicesAlignedRange<'T when 'T: equality and 'T: (new: unit -> '
     if first < 0 || first >= sizeZ || last < first then
         invalidArg "first" $"Invalid Zarr z range {first}..{last} for source depth {sizeZ}."
 
-    let store = new LocalFileSystemStore(path)
-    let rootGroup =
-        ZarrGroup.OpenRootAsync(store, CancellationToken.None)
-        |> runTask
-    let array =
-        rootGroup.OpenArrayAsync(level.Dataset.Path, CancellationToken.None)
-        |> runTask
+    match nativeZarrInput path level timepoint channel with
+    | Some input ->
+        let chunkX,chunkY,chunkZ = input.Layout.ChunkSize
+        let sliceBytes = uint64 sizeX * uint64 sizeY * uint64 (zarrScalarElementBytes<'T> ())
+        let depth = last - first + 1
+        let sourcePeek =
+            SourcePeek.create
+                name
+                (uint64 sliceBytes)
+                (Some (uint64 depth))
+                (Map.ofList
+                    [ "kind", "zarr-chunk-slices-aligned"
+                      "path", path
+                      "width", string sizeX
+                      "height", string sizeY
+                      "depth", string depth
+                      "sourceDepth", string sizeZ
+                      "chunkX", string chunkX
+                      "chunkY", string chunkY
+                      "chunkZ", string chunkZ
+                      "pixelType", typeof<'T>.Name ])
+        StackZarr.planes<'T> input name depth (fun i -> first+i,1) 1 0 sourcePeek pl
+    | None ->
+        let store = new LocalFileSystemStore(path)
+        let rootGroup =
+            ZarrGroup.OpenRootAsync(store, CancellationToken.None)
+            |> runTask
+        let array =
+            rootGroup.OpenArrayAsync(level.Dataset.Path, CancellationToken.None)
+            |> runTask
 
-    let rawChunkShape = array.Metadata.ChunkShape
-    let chunkZ = rawChunkShape[2]
-    let chunkY = rawChunkShape[3]
-    let chunkX = rawChunkShape[4]
-    let chunks =
-        collectZarrChunks array
-        |> Array.filter (fun chunkRef ->
-            chunkRef.Origin[0] = int64 timepoint
-            && chunkRef.Origin[1] = int64 channel)
+        let rawChunkShape = array.Metadata.ChunkShape
+        let chunkZ = rawChunkShape[2]
+        let chunkY = rawChunkShape[3]
+        let chunkX = rawChunkShape[4]
+        let chunks =
+            collectZarrChunks array
+            |> Array.filter (fun chunkRef ->
+                chunkRef.Origin[0] = int64 timepoint
+                && chunkRef.Origin[1] = int64 channel)
 
-    let chunksByZ =
-        chunks
-        |> Array.groupBy (fun chunkRef -> int chunkRef.ChunkCoord[2])
-        |> Map.ofArray
+        let chunksByZ =
+            chunks
+            |> Array.groupBy (fun chunkRef -> int chunkRef.ChunkCoord[2])
+            |> Map.ofArray
 
-    let elementBytes = zarrScalarElementBytes<'T> ()
-    let sliceBytes = sizeX * sizeY * elementBytes
-    let fullZarrChunkBytes = chunkX * chunkY * chunkZ * elementBytes
-    let mutable cachedZChunk = -1
-    let mutable cachedSlices: Chunk<'T>[] = Array.empty
+        let elementBytes = zarrScalarElementBytes<'T> ()
+        let sliceBytes = sizeX * sizeY * elementBytes
+        let fullZarrChunkBytes = chunkX * chunkY * chunkZ * elementBytes
+        let mutable cachedZChunk = -1
+        let mutable cachedSlices: Chunk<'T>[] = Array.empty
 
-    let loadZChunk zChunk =
-        let zStart = zChunk * chunkZ
-        let zStop = min (last + 1) (zStart + chunkZ)
-        let zCount = zStop - zStart
-        let outputSlices =
-            Array.init zCount (fun _ -> Chunk.create<'T> (uint64 sizeX, uint64 sizeY, 1UL))
+        let loadZChunk zChunk =
+            let zStart = zChunk * chunkZ
+            let zStop = min (last + 1) (zStart + chunkZ)
+            let zCount = zStop - zStart
+            let outputSlices =
+                Array.init zCount (fun _ -> Chunk.create<'T> (uint64 sizeX, uint64 sizeY, 1UL))
 
-        try
-            match chunksByZ.TryFind zChunk with
-            | Some zChunks ->
-                let parallelOptions = ParallelOptions(MaxDegreeOfParallelism = Environment.ProcessorCount)
-                let readChunk =
-                    Action<ZarrChunkRef>(fun (chunkRef: ZarrChunkRef) ->
-                        let scratch = ArrayPool<byte>.Shared.Rent(fullZarrChunkBytes)
-                        try
-                            array.ReadChunkDecodedAsync(
-                                chunkRef,
-                                Memory<byte>(scratch, 0, fullZarrChunkBytes),
-                                true,
-                                CancellationToken.None)
-                            |> runUnitTask
+            try
+                match chunksByZ.TryFind zChunk with
+                | Some zChunks ->
+                    let parallelOptions = ParallelOptions(MaxDegreeOfParallelism = Environment.ProcessorCount)
+                    let readChunk =
+                        Action<ZarrChunkRef>(fun (chunkRef: ZarrChunkRef) ->
+                            let scratch = ArrayPool<byte>.Shared.Rent(fullZarrChunkBytes)
+                            try
+                                array.ReadChunkDecodedAsync(
+                                    chunkRef,
+                                    Memory<byte>(scratch, 0, fullZarrChunkBytes),
+                                    true,
+                                    CancellationToken.None)
+                                |> runUnitTask
 
-                            let originZ = int chunkRef.Origin[2]
-                            let originY = int chunkRef.Origin[3]
-                            let originX = int chunkRef.Origin[4]
-                            let actualZ = int chunkRef.Shape[2]
-                            let actualY = int chunkRef.Shape[3]
-                            let actualX = int chunkRef.Shape[4]
-                            let rowBytes = actualX * elementBytes
+                                let originZ = int chunkRef.Origin[2]
+                                let originY = int chunkRef.Origin[3]
+                                let originX = int chunkRef.Origin[4]
+                                let actualZ = int chunkRef.Shape[2]
+                                let actualY = int chunkRef.Shape[3]
+                                let actualX = int chunkRef.Shape[4]
+                                let rowBytes = actualX * elementBytes
 
-                            for localChunkZ in 0 .. actualZ - 1 do
-                                let globalZ = originZ + localChunkZ
-                                if globalZ >= first && globalZ <= last then
-                                    let output = outputSlices[globalZ - zStart]
-                                    for localY in 0 .. actualY - 1 do
-                                        let sourceOffset =
-                                            ((localChunkZ * chunkY + localY) * chunkX) * elementBytes
-                                        let destinationOffset =
-                                            ((originY + localY) * sizeX + originX) * elementBytes
-                                        Buffer.BlockCopy(scratch, sourceOffset, output.Bytes, destinationOffset, rowBytes)
-                        finally
-                            ArrayPool<byte>.Shared.Return(scratch))
-                Parallel.ForEach<ZarrChunkRef>(zChunks, parallelOptions, readChunk) |> ignore
-            | None -> ()
+                                for localChunkZ in 0 .. actualZ - 1 do
+                                    let globalZ = originZ + localChunkZ
+                                    if globalZ >= first && globalZ <= last then
+                                        let output = outputSlices[globalZ - zStart]
+                                        for localY in 0 .. actualY - 1 do
+                                            let sourceOffset =
+                                                ((localChunkZ * chunkY + localY) * chunkX) * elementBytes
+                                            let destinationOffset =
+                                                ((originY + localY) * sizeX + originX) * elementBytes
+                                            Buffer.BlockCopy(scratch, sourceOffset, output.Bytes, destinationOffset, rowBytes)
+                            finally
+                                ArrayPool<byte>.Shared.Return(scratch))
+                    Parallel.ForEach<ZarrChunkRef>(zChunks, parallelOptions, readChunk) |> ignore
+                | None -> ()
 
-            deleteZarrNetDebugLogs ()
-            outputSlices
-        with
-        | ex ->
-            for output in outputSlices do
-                Chunk.decRef output
-            raise ex
+                deleteZarrNetDebugLogs ()
+                outputSlices
+            with
+            | ex ->
+                for output in outputSlices do
+                    Chunk.decRef output
+                raise ex
 
-    let mapper (outputIndex: int) : Chunk<'T> =
-        let globalZ = first + outputIndex
-        let zChunk = globalZ / chunkZ
-        if zChunk <> cachedZChunk then
-            cachedSlices <- loadZChunk zChunk
-            cachedZChunk <- zChunk
+        let mapper (outputIndex: int) : Chunk<'T> =
+            let globalZ = first + outputIndex
+            let zChunk = globalZ / chunkZ
+            if zChunk <> cachedZChunk then
+                cachedSlices <- loadZChunk zChunk
+                cachedZChunk <- zChunk
 
-        let localZ = globalZ - zChunk * chunkZ
-        if pl.debug then
-            printfn $"[readZarrChunkSlicesAlignedRange] Reading z {globalZ} from {path} as {typeof<'T>.Name}"
-        cachedSlices[localZ]
+            let localZ = globalZ - zChunk * chunkZ
+            if pl.debug then
+                printfn $"[readZarrChunkSlicesAlignedRange] Reading z {globalZ} from {path} as {typeof<'T>.Name}"
+            cachedSlices[localZ]
 
-    let depth = last - first + 1
-    let sourcePeek =
-        SourcePeek.create
-            name
-            (uint64 sliceBytes)
-            (Some (uint64 depth))
-            (Map.ofList
-                [ "kind", "zarr-chunk-slices-aligned"
-                  "path", path
-                  "width", string sizeX
-                  "height", string sizeY
-                  "depth", string depth
-                  "sourceDepth", string sizeZ
-                  "chunkX", string chunkX
-                  "chunkY", string chunkY
-                  "chunkZ", string chunkZ
-                  "pixelType", typeof<'T>.Name ])
+        let depth = last - first + 1
+        let sourcePeek =
+            SourcePeek.create
+                name
+                (uint64 sliceBytes)
+                (Some (uint64 depth))
+                (Map.ofList
+                    [ "kind", "zarr-chunk-slices-aligned"
+                      "path", path
+                      "width", string sizeX
+                      "height", string sizeY
+                      "depth", string depth
+                      "sourceDepth", string sizeZ
+                      "chunkX", string chunkX
+                      "chunkY", string chunkY
+                      "chunkZ", string chunkZ
+                      "pixelType", typeof<'T>.Name ])
 
-    let transition = ProfileTransition.create Unit Streaming
-    let memPeak = uint64 sliceBytes
-    let memoryNeed = fun _ -> memPeak
-    let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
-    let timeCostModel =
-        StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesAlignedRange.{typeof<'T>.Name}") (fun _ -> uint64 fullZarrChunkBytes) (fun _ -> 1UL)
-    let stage =
-        Stage.init name (uint depth) mapper transition memoryNeed id
-        |> withCostModel (StageCostModel.create memoryModel timeCostModel)
-        |> Some
+        let transition = ProfileTransition.create Unit Streaming
+        let memPeak = uint64 sliceBytes
+        let memoryNeed = fun _ -> memPeak
+        let memoryModel = StageMemoryModel.fromSinglePeak Source memoryNeed
+        let timeCostModel =
+            StageTimeCostModel.ioRead Source (Some $"readZarrChunkSlicesAlignedRange.{typeof<'T>.Name}") (fun _ -> uint64 fullZarrChunkBytes) (fun _ -> 1UL)
+        let stage =
+            Stage.init name (uint depth) mapper transition memoryNeed id
+            |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+            |> Some
 
-    Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 depth) pl.debug pl.optimize
-    |> Plan.withRuntimeOptionsFrom pl
-    |> Plan.withSourcePeek sourcePeek
-
-let private spatialZarrLayout pixelType sizeX sizeY sizeZ chunkX chunkY chunkZ : ChunkLayout =
-    let chunkCounts =
-        ((sizeX + chunkX - 1) / chunkX,
-         (sizeY + chunkY - 1) / chunkY,
-         (sizeZ + chunkZ - 1) / chunkZ)
-
-    { VolumeSize = (uint64 sizeX, uint64 sizeY, uint64 sizeZ)
-      ChunkSize = (uint64 chunkX, uint64 chunkY, uint64 chunkZ)
-      ChunkCounts = chunkCounts
-      PixelType = pixelType
-      Components = 1u }
+        Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 depth) pl.debug pl.optimize
+        |> Plan.withRuntimeOptionsFrom pl
+        |> Plan.withSourcePeek sourcePeek
 
 let private copyDecodedZarrChunkToChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (decoded: byte[])
@@ -3024,7 +3098,7 @@ let private readDecodedZarrChunkToLocatedChunk<'T when 'T: equality and 'T: (new
 let private zarrChunkCoordKey (chunkRef: ZarrChunkRef) =
     String.Join("/", chunkRef.ChunkCoord)
 
-let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private readManagedZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (path: string)
     (multiscaleIndex: int)
     (datasetIndex: int)
@@ -3106,6 +3180,21 @@ let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T:
     Plan.createWithOptimizer stage pl.memAvail memPeak memPeak (uint64 chunks.Length) pl.debug pl.optimize
     |> Plan.withRuntimeOptionsFrom pl
     |> Plan.withSourcePeek sourcePeek
+
+let readZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (path: string)
+    (multiscaleIndex: int)
+    (datasetIndex: int)
+    (timepoint: int)
+    (channel: int)
+    (pl: Plan<unit, unit>)
+    : Plan<unit, LocatedChunk<'T>> =
+
+    let level = openZarrResolutionLevel path multiscaleIndex datasetIndex
+    validateZarrScalarChunkType<'T> level.DataType
+    match nativeZarrInput path level timepoint channel with
+    | None -> readManagedZarrLocatedChunks<'T> path multiscaleIndex datasetIndex timepoint channel pl
+    | Some input -> StackZarr.read<'T> input.Directory input.Shape input.Layout timepoint channel pl
 
 let readZarrEncodedChunks
     (path: string)
@@ -3376,7 +3465,7 @@ let writeZarrEncodedChunks
         physicalSizeZ
         maxConcurrentWrites
 
-let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -3551,6 +3640,23 @@ let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: uni
 
     Stage.mapi $"writeZarrLocatedChunks \"{outputPath}\"" mapper memoryNeed id
 
+let writeZarrLocatedChunksWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<LocatedChunk<'T>, unit> =
+
+    match StackZarr.access() with
+    | Some access ->
+        StackZarr.write<'T> access compression outputPath name physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ())
+    | None ->
+        writeManagedZarrLocatedChunksWithCompression<'T>
+            compression outputPath name physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
+
 let writeZarrLocatedChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)
     (name: string)
@@ -3589,27 +3695,26 @@ let private cleanImageSeriesFiles outputDir suffix =
         Directory.GetFiles(outputDir, pattern)
         |> Array.iter File.Delete
 
-let private cleanChunkFiles outputDir suffix =
-    if Directory.Exists(outputDir) then
-        let pattern = sprintf "chunk*%s" suffix
-        Directory.GetFiles(outputDir, pattern)
-        |> Array.iter File.Delete
+let private prepareScalarSeries outputDir suffix =
+    if nativeTiff then
+        if Directory.EnumerateFiles(outputDir, $"image_*{suffix}") |> Seq.isEmpty |> not then
+            raise (IOException($"ChunkProcessing TIFF requires a new output series in '{outputDir}'."))
+    else cleanImageSeriesFiles outputDir suffix
 
-
-let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: CancellationToken option) options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
-    if not split3DChunks && options <> defaultTiffWriteOptions then
+    if not nativeTiff && not split3DChunks && options <> defaultTiffWriteOptions then
         invalidArg "options" "Compressed TIFF writeThickFiles output is not supported for multipage chunk files yet. Use split writeThick or default TIFF options."
 
     Directory.CreateDirectory(outputDir) |> ignore
-    let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let prepared = lazy (prepareScalarSeries outputDir suffix)
     let indexLock = obj()
     let mutable nextSliceIndex = 0L
-    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
+    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
-        cleaned.Force()
         try
+            prepared.Force()
             let width, height, depth = chunk.Size
             if depth = 0UL then
                 invalidArg "chunk" $"writeChunkThick cannot write an empty-depth chunk: {chunk.Size}."
@@ -3627,6 +3732,9 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
                         first)
 
                 for localZ in 0 .. int depth - 1 do
+                    match series with
+                    | Some token -> token.ThrowIfCancellationRequested()
+                    | None -> ()
                     let sliceIndex = firstSliceIndex + int64 localZ
                     let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" sliceIndex suffix)
                     let sliceOffset = localZ * sliceBytes
@@ -3640,7 +3748,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
                 let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
                 if debug then
                     printfn $"[writeChunkThick] Saved chunk {idx} with depth {depth} to {fileName} as {typeof<'T>.Name}"
-                writeChunkTiffFile<'T> fileName chunk
+                writeChunkTiffFile<'T> options fileName chunk
         finally
             Chunk.decRef chunk
 
@@ -3658,17 +3766,20 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> options split3D
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
 
 let private writeChunkThickCore<'T when 'T: equality> split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> defaultTiffWriteOptions split3DChunks outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None defaultTiffWriteOptions split3DChunks outputDir suffix
 
-let writeChunkSlicesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToken option) options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     Directory.CreateDirectory(outputDir) |> ignore
-    let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
-    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> options
+    let prepared = lazy (prepareScalarSeries outputDir suffix)
+    let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
-        cleaned.Force()
         try
+            match series with
+            | Some token -> token.ThrowIfCancellationRequested()
+            | None -> ()
+            prepared.Force()
             let width, height, depth = chunk.Size
             if depth <> 1UL then
                 invalidArg "chunk" $"write expects slice chunks with depth 1. Use writeThick for depth {depth} chunks."
@@ -3692,6 +3803,28 @@ let writeChunkSlicesWithOptions<'T when 'T: equality> options (outputDir: string
 
     Stage.mapi $"writeChunkSlices \"{outputDir}/*{suffix}\"" mapper memoryNeed id
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
+
+let writeChunkSlicesWithOptions<'T when 'T: equality> options outputDir suffix =
+    writeChunkSlicesCore<'T> None options outputDir suffix
+
+let private publishSeries outputDir token expectedSlices writeStage (plan: Plan<unit, Chunk<'T>>) =
+    if not nativeTiff then invalidOp "Series publication requires STACKPROCESSING_TIFF=chunkprocessing."
+    TiffSeries.publish outputDir token (fun stage ->
+        plan
+        >=> writeStage stage ".tiff"
+        |> StackCore.sink
+        let count = Directory.EnumerateFiles(stage, "image_*.tiff") |> Seq.length
+        if uint64 count <> expectedSlices then
+            raise (IOException($"Incomplete TIFF series: expected {expectedSlices} slices, wrote {count}.")))
+
+/// Terminal operation for a known-length stack in a new directory under a trusted parent.
+let publishTiffSeries outputDir token (plan: Plan<unit, Chunk<'T>>) =
+    publishSeries outputDir token plan.length (writeChunkSlicesCore (Some token) defaultTiffWriteOptions) plan
+
+/// Split thick chunks directly into the private series. Depth counts slices, not chunks.
+let publishThickTiffSeries outputDir token (depth: uint) plan =
+    publishSeries outputDir token (uint64 depth)
+        (writeChunkThickCoreWithOptions (Some token) defaultTiffWriteOptions true) plan
 
 let writeChunkSlices<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkSlicesWithOptions<'T> defaultTiffWriteOptions outputDir suffix
@@ -3778,13 +3911,13 @@ let writeChunkThick<'T when 'T: equality> (outputDir: string) (suffix: string) :
     writeChunkThickCore<'T> true outputDir suffix
 
 let writeChunkThickWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> options true outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None options true outputDir suffix
 
 let writeChunkThickFiles<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkThickCore<'T> false outputDir suffix
 
 let writeChunkThickFilesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> options false outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None options false outputDir suffix
 
 let writeComplex64ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk<float32>, unit> =
     if not (isTiffStackSuffix suffix) then
@@ -3927,7 +4060,7 @@ let writeColorChunkSlices<'Color> (outputDir: string) (suffix: string) : Stage<'
         invalidArg "Color" $"writeColor supports VectorChunk<uint8> and packed Chunk<uint8> RGB images, got {typeof<'Color>.Name}."
 
 
-let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4029,7 +4162,29 @@ let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit 
 
     Stage.mapi $"writeZarrChunkSlices \"{outputPath}\"" mapper memoryNeed id
 
-let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let writeZarrChunkSlicesWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) false maxConcurrentWrites "writeZarrChunkSlices"
+    | None ->
+        writeManagedZarrChunkSlicesWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
+
+let private writeManagedZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4446,6 +4601,28 @@ let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -
 
     Stage.mapi $"writeZarrChunkThick \"{outputPath}\"" mapper memoryNeed id
 
+let writeZarrChunkThickWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) true maxConcurrentWrites "writeZarrChunkThick"
+    | None ->
+        writeManagedZarrChunkThickWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
+
 let writeZarrChunkSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)
     (name: string)
@@ -4498,7 +4675,7 @@ let writeZarrChunkThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
         physicalSizeZ
         maxConcurrentWrites
 
-let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+let private writeManagedZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (compression: ZarrCompression)
     (outputPath: string)
     (name: string)
@@ -4697,6 +4874,28 @@ let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new
         nPixels * uint64 elementBytes
 
     Stage.mapi $"writeZarrChunkSlicesAligned \"{outputPath}\"" mapper memoryNeed id
+
+let writeZarrChunkSlicesAlignedWithCompression<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (compression: ZarrCompression)
+    (outputPath: string)
+    (name: string)
+    (depth: uint)
+    (chunkX: uint)
+    (chunkY: uint)
+    (chunkZ: uint)
+    (physicalSizeX: float)
+    (physicalSizeY: float)
+    (physicalSizeZ: float)
+    (maxConcurrentWrites: int)
+    : Stage<Chunk<'T>, unit> =
+    match StackZarr.access() with
+    | Some access ->
+        suppressZarrNetDebugLogging ()
+        StackZarr.writePlanes<'T> access compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ (zarrDataType<'T> ()) false maxConcurrentWrites "writeZarrChunkSlicesAligned"
+    | None ->
+        writeManagedZarrChunkSlicesAlignedWithCompression<'T> compression outputPath name depth chunkX chunkY chunkZ
+            physicalSizeX physicalSizeY physicalSizeZ maxConcurrentWrites
 
 let writeZarrChunkSlicesAligned<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (outputPath: string)
@@ -5748,7 +5947,6 @@ let private transformZComplex64InterleavedZarrTiles
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -5762,6 +5960,7 @@ let private transformZComplex64InterleavedZarrTiles
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -5824,16 +6023,7 @@ let private transformZComplex64InterleavedZarrTiles
                 if result.Data.Length <> expectedBytes then
                     invalidOp $"{operationName} expected tile payload {expectedBytes} bytes, got {result.Data.Length}."
 
-                let mutable dataHandle = Unchecked.defaultof<GCHandle>
-                let mutable dataPinned = false
-                try
-                    dataHandle <- GCHandle.Alloc(result.Data, GCHandleType.Pinned)
-                    dataPinned <- true
-                    NativeSp.fftwfComplexZInplace(dataHandle.AddrOfPinnedObject(), currentTileX, currentTileY, depth, if inverse then 1 else 0)
-                    |> NativeSp.checkStatus (if inverse then "inverse fftwf z complex tiled" else "fftwf z complex tiled")
-                finally
-                    if dataPinned then
-                        dataHandle.Free()
+                transform.Run(inverse,currentTileX,currentTileY,result.Data)
 
                 outputLevel.WriteRegionAsync(region, result.Data, CancellationToken.None)
                 |> runUnitTask
@@ -5867,7 +6057,6 @@ let private transformZComplex64InterleavedZarrRawChunks
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -5877,6 +6066,7 @@ let private transformZComplex64InterleavedZarrRawChunks
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -5956,7 +6146,8 @@ let private transformZComplex64InterleavedZarrRawChunks
         invalidOp $"{operationName} expected {chunkCount} input chunks, got {inputChunks.Length}."
     if outputChunks.Length <> chunkCount then
         invalidOp $"{operationName} expected {chunkCount} output chunks, got {outputChunks.Length}."
-    let buffer = ArrayPool<byte>.Shared.Rent(fullBytes)
+    let paddedBytes = Checked.(*) chunkCount chunkBytes
+    let buffer = ArrayPool<byte>.Shared.Rent(paddedBytes)
 
     try
         for zChunk = 0 to chunkCount - 1 do
@@ -5975,14 +6166,9 @@ let private transformZComplex64InterleavedZarrRawChunks
                     invalidOp $"{operationName} raw chunk {zChunk} has {encoded.Length} bytes, expected at least {validBytes}."
                 Buffer.BlockCopy(encoded, 0, buffer, targetOffset, validBytes)
 
-        let mutable handle = Unchecked.defaultof<GCHandle>
-        try
-            handle <- GCHandle.Alloc(buffer, GCHandleType.Pinned)
-            NativeSp.fftwfComplexZInplace(handle.AddrOfPinnedObject(), width, height, depth, if inverse then 1 else 0)
-            |> NativeSp.checkStatus (if inverse then "inverse fftwf z complex raw chunks" else "fftwf z complex raw chunks")
-        finally
-            if handle.IsAllocated then
-                handle.Free()
+        transform.Run(inverse,width,height,buffer)
+        // The last encoded storage chunk may extend beyond the transformed depth.
+        buffer.AsSpan(fullBytes,paddedBytes-fullBytes).Clear()
 
         for zChunk = 0 to chunkCount - 1 do
             let zStart = zChunk * chunkZ
@@ -6022,7 +6208,6 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
     =
 
     suppressZarrNetDebugLogging ()
-    NativeSp.ensureAvailable ()
 
     let width = int width
     let height = int height
@@ -6034,6 +6219,7 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
     if width <= 0 || height <= 0 || depth <= 0 then
         invalidArg "shape" $"{operationName} expects positive width, height, and depth."
 
+    use transform = new StackFftPlans.TileTransform(depth)
     let inputLevel = openZarrResolutionLevel inputPath 0 0
     if not (String.Equals(inputLevel.DataType, "complex64", StringComparison.OrdinalIgnoreCase)) then
         invalidOp $"{operationName} expected complex64 input Zarr, got {inputLevel.DataType}."
@@ -6137,15 +6323,7 @@ let private transformZComplex64InterleavedZarrSubchunksWithSigns
                             let targetOffset = (((zStart + localZ) * validY + yy) * validX) * 2
                             Buffer.BlockCopy(chunkBuffer, sourceOffset, tile, targetOffset * sizeof<float32>, validX * 2 * sizeof<float32>)
 
-                let mutable handle = Unchecked.defaultof<GCHandle>
-                try
-                    handle <- GCHandle.Alloc(tile, GCHandleType.Pinned)
-                    for sign in signs do
-                        NativeSp.fftwfComplexZInplace(handle.AddrOfPinnedObject(), validX, validY, depth, sign)
-                        |> NativeSp.checkStatus (if sign = 0 then "fftwf z complex subchunks" else "inverse fftwf z complex subchunks")
-                finally
-                    if handle.IsAllocated then
-                        handle.Free()
+                for sign in signs do transform.Run(sign <> 0,validX,validY,tile)
 
                 for zc = 0 to zChunks - 1 do
                     let zStart = zc * chunkZ

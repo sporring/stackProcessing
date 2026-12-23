@@ -126,10 +126,10 @@ module BuiltInCatalog =
       "Writes a stack as 3D chunk files for later chunked reading. The selected format controls which image types can be connected to the input pin, using the same constraints as write. MetaImage (.mha) is usually faster than TIFF for 3D chunks because each chunk is saved as a small volume rather than a stack of image pages."
 
   let private zarrFormatDescription =
-      "Reads or writes an OME-Zarr volume through ZarrNET. The native .NET implementation supports UInt8, UInt16, Float32, Float64, Complex64, and Complex128 in StackProcessing; Studio exposes Complex64 by default to keep memory pressure low. readZarrThick serves full-width Chunk groups from a selected timepoint/channel/resolution; writeZarrThick writes a single timepoint/channel volume and exposes chunk sizes and physical voxel spacing so Studio can be used as a stack-to-Zarr converter."
+      "Reads or writes scalar OME-Zarr volumes using ChunkProcessing for supported local v3 arrays and Zarr.NET for metadata. Use a new output directory. readZarrThick serves full-width Chunk groups from a selected timepoint/channel/resolution; writeZarrThick writes a single timepoint/channel volume and exposes chunk sizes and physical voxel spacing so Studio can be used as a stack-to-Zarr converter."
 
   let private nexusFormatDescription =
-      "Reads a rank-3 NeXus/HDF5 detector stack through PureHDF using an explicit dataset path and axis mapping. This covers common MAX IV and ESRF detector-stack layouts while keeping streaming slice reads larger-than-memory friendly. Compressed detector files that use external HDF5 filters may require a later native/plugin fallback."
+      "Reads a rank-3 NeXus/HDF5 detector stack using an explicit dataset path and axis mapping. Pixel transfers require the ChunkProcessing HDF5 library. PureHDF inspects metadata. External links, virtual datasets and arbitrary filters are not supported."
 
   let private pointSetDescription =
       "Reads and writes coordinate point sets as clean CSV. The header is x,y,z,scale,response. x, y, and z are image coordinates; scale and response are optional when reading and are written as floating-point values. This format is intentionally simple so point detections can be exchanged with Python, R, spreadsheets, and visualization tools without custom parsers."
@@ -1381,7 +1381,7 @@ module BuiltInCatalog =
           DisplayName = "FFT"
           Category = "Fourier"
           Summary = "Compute a native Chunk XY FFT from a Float32 image stack."
-          Description = "Applies the current native FFTW-backed XY FFT to each Float32 Chunk slice and emits compact complex64-interleaved Float32 Chunk slices. Chunk-size parameters are retained for graph compatibility while the current XY backend ignores them."
+          Description = "Applies the current ChunkProcessing XY FFT to each Float32 Chunk slice and emits full complex64-interleaved Float32 Chunk slices. Chunk-size parameters are retained for graph compatibility while the current XY backend ignores them."
           Aliases = [ "fft"; "fourier"; "frequency"; "xy"; "chunk"; "spectrum" ]
           Inputs = [ makePort "Float32" imageFloat32 ]
           Outputs = [ makePort "Complex64" imageComplex64 ]
@@ -1395,7 +1395,7 @@ module BuiltInCatalog =
           DisplayName = "invFFT"
           Category = "Fourier"
           Summary = "Compute the inverse native Chunk XY FFT."
-          Description = "Applies the native FFTW-backed inverse XY FFT to compact complex64-interleaved Float32 Chunk slices and emits real Float32 slices. Chunk-size parameters are retained for graph compatibility while the current XY backend ignores them."
+          Description = "Applies the ChunkProcessing inverse XY FFT to full complex64-interleaved Float32 Chunk slices and emits real Float32 slices. Chunk-size parameters are retained for graph compatibility while the current XY backend ignores them."
           Aliases = [ "ifft"; "inverse"; "fourier"; "frequency"; "xy"; "chunk" ]
           Inputs = [ makePort "Complex64" imageComplex64 ]
           Outputs = [ makePort "Float32" imageFloat32 ]
@@ -2227,7 +2227,7 @@ module BuiltInCatalog =
               [ makeParameter "type" "Type" "Float64" BasicType.String
                 makeParameter "sigma" "Sigma" "1.0" (BasicType.Numeric Float64)
                 makeParameter "rho" "Rho" "1.5" (BasicType.Numeric Float64)
-                makeParameter "k" "K" "0.04" (BasicType.Numeric Float64)
+                makeParameter "k" "K" "0.005" (BasicType.Numeric Float64)
                 makeParameter "threshold" "Threshold" "0.03" (BasicType.Numeric Float64)
                 makeParameter "stride" "Stride" "8" (BasicType.Numeric UInt32) ] }
 

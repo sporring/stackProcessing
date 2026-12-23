@@ -7,21 +7,15 @@
         <ZarrNetProject Condition="'$(ZarrNetProject)' == ''">../../../Zarr.NET/Zarr.NET.csproj</ZarrNetProject>
     </PropertyGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="StackProcessing.Tests" />
+        <InternalsVisibleTo Include="StackProcessing" />
+        <InternalsVisibleTo Include="ChunkBackend" />
+    </ItemGroup>
+
     <Target Name="EnsureZarrNetProject" BeforeTargets="CoreCompile" Condition="!Exists('$(ZarrNetProject)')">
       <Error Text="Zarr.NET project not found at '$(ZarrNetProject)'. Clone https://github.com/sporring/Zarr.NET.git next to stackProcessing, or build with /p:ZarrNetProject=/absolute/path/to/Zarr.NET.csproj." />
     </Target>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-      <None Include="../../lib/lowlevel.dll" Condition="Exists('../../lib/lowlevel.dll')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-      <None Include="../../lib/liblowlevel.so" Condition="Exists('../../lib/liblowlevel.so')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-      <None Include="../../lib/liblowlevel.dylib" Condition="Exists('../../lib/liblowlevel.dylib')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="DIKU.Graph" Version="1.0.0" />
@@ -37,15 +31,21 @@
 
     <ItemGroup>
         <Compile Include="StackCore.fs" />
+        <Compile Include="KernelBackend.fs" />
         <Compile Include="StackMedian.fs" />
         <Compile Include="StackBinaryMorphology.fs" />
         <Compile Include="StackConvolve.fs" />
+        <Compile Include="StackFftPlans.fs" />
         <Compile Include="StackFFT.fs" />
         <Compile Include="StackConnectedComponents.fs" />
         <Compile Include="StackChunk.fs" />
         <Compile Include="StackOptimizer.fs" />
         <Compile Include="StackCharts.fs" />
+        <Compile Include="StackZarr.fs" />
+        <Compile Include="TiffSeries.fs" />
         <Compile Include="StackIO.fs" />
+        <Compile Include="StackHdf.fs" />
+        <Compile Include="StackKeypoints.fs" />
         <Compile Include="StackPoints.fs" />
         <Compile Include="StackRegistration.fs" />
         <Compile Include="StackRansac.fs" />

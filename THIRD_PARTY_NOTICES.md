@@ -7,9 +7,10 @@ including transitive packages, native runtimes, fonts, and codecs.
 
 ## Incorporated Material
 
-**Gorpho and pygorpho.** The `zonohedralBestCoefficients` table in
+**Gorpho and pygorpho.** The binary morphology coefficients formerly in
 [`StackBinaryMorphology.fs`](src/StackProcessing.Core/StackBinaryMorphology.fs)
-credits Gorpho and pygorpho and the SCIA 2019 work of Jensen et al. on the
+are now supplied by ChunkProcessing. They credit Gorpho and pygorpho
+and the SCIA 2019 work of Jensen et al. on the
 zonohedral approximation of spherical structuring elements. The MIT notice
 below applies to the imported material and follows it when the table is copied,
 including into ChunkProcessing. [Gorpho license](https://raw.githubusercontent.com/patmjen/gorpho/master/LICENSE.txt)
@@ -37,14 +38,14 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 ## Algorithm References and Provenance
 
-- The separable squared Euclidean distance transform in
-  [`lowlevel.cpp`](lowlevel/lowlevel.cpp) follows the lower-envelope method of
+- The retired separable squared Euclidean distance transform in
+  `lowlevel/lowlevel.cpp` at `1cec8cd0` followed the lower-envelope method of
   Felzenszwalb and Huttenlocher. The authors' downloadable C++ `dt.h` carries a
   GPL-2.0-or-later notice. The StackProcessing routine shares the structure of
   the published algorithm and reference routine, with differences in storage
   and infinity handling. The checked Git history does not establish whether the
-  routine was derived from the paper or adapted from the GPL code. Keep the
-  translation unit out of the MPL header pass pending confirmation.
+  routine was derived from the paper or adapted from the GPL code. Review that history before reusing the old code. Current banded distance
+  uses ChunkProcessing; the transform is no longer in lowlevel.
   [Paper](https://theoryofcomputing.org/articles/v008a019/) and
   [authors' code download](https://cs.brown.edu/people/pfelzens/dt/).
 - The binary morphology notes describe van Herk / Gil-Werman-style line
@@ -63,13 +64,19 @@ and [Apache-2.0 section 4](https://www.apache.org/licenses/LICENSE-2.0).
 
 | Component | Use and terms |
 | --- | --- |
-| FFTW | `lowlevel/CMakeLists.txt` links single-precision `fftw3f` into the native helper. The ITK benchmark also calls FFTW. Upstream offers GPL-2.0-or-later and separate commercial terms. The default helper links FFTW even when the caller uses only a non-FFT operation. Review the terms of the combination for distribution, including dynamically linked builds. [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html) and [FFTW FAQ](https://www.fftw.org/faq/section1.html). |
-| LibTIFF | The native helper and benchmark shim link LibTIFF. Preserve the applicable Sam Leffler and Silicon Graphics notices and permission terms, the Berkeley LZW notice where applicable, and notices for codecs shipped with the chosen build. The license includes restrictions on names in publicity. [LibTIFF license](https://gitlab.com/libtiff/libtiff/-/raw/master/LICENSE.md). |
+| ChunkProcessing Zarr (default scalar I/O) | `chunkprocessing_zarr` uses zarrs and native codecs. See the [Zarr dependency inventory](https://github.com/sporring/ChunkProcessing/blob/78da364/THIRD_PARTY_NOTICES.md#optional-zarr-workspace) and matching `zarr/Cargo.lock` and notices. |
+| ChunkProcessing HDF5 | `chunkprocessing_hdf5` uses rust-hdf5, not a system libhdf5. Include the [matching HDF5 and codec notices](https://github.com/sporring/ChunkProcessing/blob/78da364/THIRD_PARTY_NOTICES.md#optional-hdf5-workspace), including `hdf5/licenses/`. |
+| ChunkProcessing TIFF | The separate `chunkprocessing_tiff` library uses the geotiff-rust fork (tiff-core, tiff-reader and tiff-writer). See ChunkProcessing's `tiff/Cargo.lock`, `tiff/licenses/` and third-party notices when distributing this build. |
+| [fast-tiff-lib 0.29.0](https://github.com/konung-yaropolk/FastTIFF) and [tiff-reader 0.11.1](https://github.com/roteiro-gis/geotiff-rust) | Benchmark-only Rust TIFF probe. Crate manifests declare MPL-2.0 and MIT OR Apache-2.0 respectively. See the [benchmark lockfile](benchmarks/TiffPathBench/rust/Cargo.lock) for transitive dependencies. |
+| [ChunkProcessing](https://github.com/sporring/ChunkProcessing) | Required .NET binding and Rust native kernels, MPL-2.0. Include the matching source location, license and applicable notices from that revision, including its third-party inventory, when distributing these components. |
+| ChunkProcessing FFT feature | The shared library includes RealFFT 3.5.1, RustFFT 6.4.1 and their dependencies. Include the [matching FFT dependency notices](https://github.com/sporring/ChunkProcessing/blob/14dcd12/THIRD_PARTY_NOTICES.md#optional-fft-dependencies) from the build's source revision. |
+| FFTW (historical builds and optional external benchmarks) | Current `lowlevel` links only TIFF and system runtimes. Earlier builds linked `fftw3f`. The standalone C++ benchmark no longer calls FFTW directly, but an installed ITK build can still link FFTW. Check the actual libraries and applicable notices before distributing benchmark binaries. [FFTW license](https://www.fftw.org/doc/License-and-Copyright.html) and [FFTW FAQ](https://www.fftw.org/faq/section1.html). |
+| LibTIFF | The optional `lowlevel` helper and benchmark shim link LibTIFF. Default TIFF I/O uses BitMiracle.LibTiff.NET (see below). Preserve the applicable Sam Leffler and Silicon Graphics notices and permission terms, the Berkeley LZW notice where applicable, and notices for codecs shipped with the chosen build. The license includes restrictions on names in publicity. [LibTIFF license](https://gitlab.com/libtiff/libtiff/-/raw/master/LICENSE.md). |
 | Zarr.NET fork | A source project reference in StackProcessing.Core. The sibling checkout reviewed was `d7f500e2f192069c9bd958e0991c3088eb193466` and carries GPLv3. It references AWS SDK Core/S3 4.0.3.15/4.0.18.7 (Apache-2.0), K4os.Compression.LZ4 1.3.8, and ZstdSharp.Port 0.8.7 (MIT). Check licenses and bundled codec notices for the exact release graph. [Pinned fork](https://github.com/sporring/Zarr.NET/tree/d7f500e2f192069c9bd958e0991c3088eb193466). |
 | ITK and FSharpITK | The C++ benchmark links ITK (Apache-2.0 for ITK itself) and the separate .NET comparison benchmarks reference FSharpITK and SimpleITK. The reviewed FSharpITK checkout had no tracked project license, so obtain permission or omit its artifacts from redistribution. Inspect ITK third-party modules for the actual build. [ITK license](https://github.com/InsightSoftwareConsortium/ITK/blob/main/LICENSE). |
 | Toolchains and optional benchmark dependencies | Match distributed runtimes and codecs to the build. Python benchmark scripts use NumPy, SciPy, scikit-image, tifffile, Dask and Zarr-related tooling. MATLAB benchmarks require a separately licensed MATLAB installation and applicable toolboxes. These tools are dependencies of the benchmark harness, and their terms travel with any copies actually shipped. [Benchmark setup](benchmarks/README.md). |
 
-The audit's macOS build resolved FFTW 3.3.11 and LibTIFF 4.7.2. The local
+The earlier audit's macOS build resolved FFTW 3.3.11 and LibTIFF 4.7.2. The local
 LibTIFF binary links WebP, Zstandard, liblzma, libjpeg-turbo and the system
 zlib. Other platforms and package builds can have a different codec set.
 
@@ -83,6 +90,7 @@ records terms for the listed packages and does not substitute for their notices.
 
 | Package | License or conditions |
 | --- | --- |
+| ChunkProcessing, ChunkProcessing.Tiff, ChunkProcessing.Zarr and ChunkProcessing.Hdf5 0.1.0 | All four NuGet manifests declare MPL-2.0. Default builds include all four packages. See the native component inventory above and the matching package notices. |
 | FSharp.Control.AsyncSeq 4.15.0 | Apache-2.0. |
 | DIKU.Graph 1.0.0 | The package points to upstream commit `c7e3306a96aa1b57487af237852653b81dfcbc28`, whose license is CC0-1.0. [Source](https://github.com/sporring/diku-graph/tree/c7e3306a96aa1b57487af237852653b81dfcbc28). |
 | BitMiracle.LibTiff.NET 2.4.660 | BSD-style terms with separate upstream LibTIFF and Berkeley notices. Retain the full license supplied by Bit Miracle. [Package license](https://bitmiracle.github.io/libtiff.net/help/articles/license.html). |

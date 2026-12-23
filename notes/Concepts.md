@@ -12,7 +12,7 @@ The repository is organized around a few focused layers:
 - `SlimPipeline` supplies generic `Pipe`, `Stage`, `Plan`, resources, memory
   models, cost models, and graph metadata.
 - `Chunk.Core` owns `Chunk<'T>`, typed span access, ownership helpers, and
-  chunk-local algorithms in `ChunkFunctions`.
+  the direct `ChunkCore.ChunkFunctions` API.
 - `StackProcessing.Core` binds Chunk algorithms to streaming stages, IO,
   windows, parallel collection, native backends, cost terms, and graph labels.
 - `StackProcessing` re-exports the public DSL.
@@ -86,11 +86,14 @@ The byte-backed representation is deliberate:
 - Vector and complex chunks are represented as component-interleaved or
   component-extended chunk payloads instead of separate image objects.
 
-`ChunkFunctions` owns chunk-local algorithms: casts, scalar and pair math,
-comparisons, histograms, reducers, padding/cropping/permutation, finite
-difference kernels, convolution, smoothing, binary morphology, vector
-operations, complex helpers, FFT wrappers, statistics, quantiles,
-equalization, resampling helpers, and derivative-family functions.
+The [ChunkProcessing integration](../docs/CHUNKPROCESSING.md) delegates
+supported kernels to Rust over active spans. `StackChunk` composes stages,
+orders reductions and controls ownership. `ChunkCore.ChunkFunctions`
+retains direct wrappers, layout operations, FFTW plans and host algorithms
+such as sparse histogram construction. For [equalization and noise](../docs/CHUNKPROCESSING.md#ordered-replay-and-noise),
+each enumeration owns its occurrence ranks or seed and logical offset.
+Rust applies the models to active spans, with a host shortcut for small
+dense 16-bit spans.
 
 ## Pipe
 

@@ -33,15 +33,6 @@ type SerialVolumeGeometry =
 let private toDouble value =
     Convert.ToDouble(box value, CultureInfo.InvariantCulture)
 
-let private fromDouble<'T> value =
-    let t = typeof<'T>
-    if t = typeof<float32> then
-        box (float32 value) :?> 'T
-    elif t = typeof<float> then
-        box value :?> 'T
-    else
-        invalidArg "T" $"Serial floating-point transforms support Float32 and Float64 images, got {t.Name}."
-
 let private validateMatrix matrix =
     if List.length matrix <> 3 || matrix |> List.exists (fun row -> List.length row <> 3) then
         invalidArg "matrix" "Serial slice transforms must be 3x3 homogeneous matrices."
@@ -72,13 +63,6 @@ let private translationMatrix dx dy =
       [ 0.0; 1.0; dy ]
       [ 0.0; 0.0; 1.0 ] ]
 
-let private multiplyMatrix a b =
-    validateMatrix a
-    validateMatrix b
-    [ for r in 0 .. 2 ->
-        [ for c in 0 .. 2 ->
-            [ 0 .. 2 ] |> List.sumBy (fun k -> a[r][k] * b[k][c]) ] ]
-
 let private invertMatrix matrix =
     validateMatrix matrix
     let a = matrix[0][0]
@@ -104,108 +88,6 @@ let private transformPoint matrix x y =
     validateMatrix matrix
     matrix[0][0] * x + matrix[0][1] * y + matrix[0][2],
     matrix[1][0] * x + matrix[1][1] * y + matrix[1][2]
-
-let private scaleCoordinateMatrix factor =
-    [ [ factor; 0.0; 0.0 ]
-      [ 0.0; factor; 0.0 ]
-      [ 0.0; 0.0; 1.0 ] ]
-
-let private liftMatrixFromDownsampledCoordinates factor matrix =
-    multiplyMatrix (scaleCoordinateMatrix factor) (multiplyMatrix matrix (scaleCoordinateMatrix (1.0 / factor)))
-
-let private terms2D order =
-    if order < 0 then invalidArg "order" "Polynomial order must be non-negative."
-    [ for total in 0 .. order do
-        for xPower in 0 .. total do
-            let yPower = total - xPower
-            xPower, yPower ]
-
-let private norm size value =
-    if size <= 1u then 0.0
-    else 2.0 * float value / float (size - 1u) - 1.0
-
-let private basis2D terms width height x y =
-    let xn = norm width x
-    let yn = norm height y
-    terms
-    |> List.map (fun (xp, yp) -> (xn ** float xp) * (yn ** float yp))
-
-let private coordinatePowers size order =
-    Array.init (int size) (fun i ->
-        let value = norm size (uint i)
-        let powers = Array.zeroCreate<float> (order + 1)
-        powers[0] <- 1.0
-        for p in 1 .. order do
-            powers[p] <- powers[p - 1] * value
-        powers)
-
-let private basis2DValues (terms: (int * int)[]) (xPowers: float[][]) (yPowers: float[][]) x y =
-    Array.init terms.Length (fun i ->
-        let xp, yp = terms[i]
-        xPowers[x][xp] * yPowers[y][yp])
-
-let private evalPolynomial2DValues (terms: (int * int)[]) (coefficients: float[]) (xPowers: float[][]) (yPowers: float[][]) x y =
-    let mutable sum = 0.0
-    for i in 0 .. terms.Length - 1 do
-        let xp, yp = terms[i]
-        sum <- sum + coefficients[i] * xPowers[x][xp] * yPowers[y][yp]
-    sum
-
-let private solveLinearSystem (a: float[,]) (b: float[]) =
-    let n = b.Length
-    let m = Array2D.copy a
-    let rhs = Array.copy b
-
-    for i in 0 .. n - 1 do
-        m[i, i] <- m[i, i] + 1.0e-10
-
-    for k in 0 .. n - 1 do
-        let mutable pivot = k
-        let mutable pivotValue = abs m[k, k]
-        for row in k + 1 .. n - 1 do
-            let value = abs m[row, k]
-            if value > pivotValue then
-                pivot <- row
-                pivotValue <- value
-
-        if pivotValue < 1.0e-18 then
-            invalidOp "Serial polynomial bias fit is singular. Use a lower order or more pixels."
-
-        if pivot <> k then
-            for col in k .. n - 1 do
-                let tmp = m[k, col]
-                m[k, col] <- m[pivot, col]
-                m[pivot, col] <- tmp
-            let tmp = rhs[k]
-            rhs[k] <- rhs[pivot]
-            rhs[pivot] <- tmp
-
-        let diag = m[k, k]
-        for col in k .. n - 1 do
-            m[k, col] <- m[k, col] / diag
-        rhs[k] <- rhs[k] / diag
-
-        for row in 0 .. n - 1 do
-            if row <> k then
-                let factor = m[row, k]
-                for col in k .. n - 1 do
-                    m[row, col] <- m[row, col] - factor * m[k, col]
-                rhs[row] <- rhs[row] - factor * rhs[k]
-
-    rhs
-
-let private singleSliceManifest width height transform =
-    { Version = 1
-      Width = width
-      Height = height
-      Transforms = [ transform ] }
-
-let private transformForSlice manifest slice =
-    manifest.Transforms
-    |> List.tryFind (fun transform -> transform.Slice = slice)
-    |> Option.orElseWith (fun () -> manifest.Transforms |> List.tryItem slice)
-    |> Option.map _.Matrix
-    |> Option.defaultValue identityMatrix
 
 let private manifestBounds (manifest: SerialSliceManifest) =
     let width = float manifest.Width
@@ -300,34 +182,40 @@ let serialEstTransChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: s
     if searchRadius < 0 then invalidArg "searchRadius" "chunkSerialEstTrans searchRadius must be non-negative."
     if pixelFraction <= 0.0 || pixelFraction > 1.0 then invalidArg "pixelFraction" "chunkSerialEstTrans pixelFraction must be in (0, 1]."
 
-    let mutable previous: Chunk<'T> option = None
-    let mutable sliceIndex = 0
-
-    let mapper _debug (chunk: Chunk<'T>) =
-        let width, height = chunkShape2D "chunkSerialEstTrans" chunk
-        let matrix =
-            match previous with
-            | None -> identityMatrix
-            | Some fixedChunk ->
-                let dx, dy = estimateTranslationSsd searchRadius pixelFraction fixedChunk chunk
-                translationMatrix dx dy
-
-        previous |> Option.iter Chunk.decRef
-        Chunk.incRef chunk |> ignore
-        previous <- Some chunk
-
-        let manifest =
-            { Version = 1
-              Width = uint width
-              Height = uint height
-              Transforms =
-                [ { Slice = sliceIndex
-                    Matrix = matrix } ] }
-
-        sliceIndex <- sliceIndex + 1
-        chunk, manifest
-
-    Stage.map "chunkSerialEstTrans" mapper id id
+    let name = "chunkSerialEstTrans"
+    let apply debug (input:AsyncSeq<Chunk<'T>>) = asyncSeq {
+        let mutable previous = None
+        let mutable sliceIndex = 0
+        let estimate chunk =
+            try
+                if debug && DebugLevel.current() >= 3u then
+                    printfn $"[{name}] Processing item {sliceIndex}"
+                let width, height = chunkShape2D name chunk
+                let matrix =
+                    match previous with
+                    | None -> identityMatrix
+                    | Some fixedChunk ->
+                        let dx, dy = estimateTranslationSsd searchRadius pixelFraction fixedChunk chunk
+                        translationMatrix dx dy
+                { Version = 1
+                  Width = uint width
+                  Height = uint height
+                  Transforms = [ { Slice = sliceIndex; Matrix = matrix } ] }
+            with _ ->
+                Chunk.decRef chunk
+                reraise()
+        try
+            for chunk in input do
+                let manifest = estimate chunk
+                previous |> Option.iter Chunk.decRef
+                previous <- Some (Chunk.incRef chunk)
+                sliceIndex <- sliceIndex + 1
+                yield chunk, manifest
+        finally
+            previous |> Option.iter Chunk.decRef
+    }
+    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map (fun n -> 2UL * n * uint64 (Runtime.InteropServices.Marshal.SizeOf<'T>()))) id
 
 let serialEstBoundingBoxChunk<'T when 'T: equality> : Stage<Chunk<'T> * SerialSliceManifest, SerialVolumeGeometry> =
     let reducer (_debug: bool) (input: AsyncSeq<Chunk<'T> * SerialSliceManifest>) =

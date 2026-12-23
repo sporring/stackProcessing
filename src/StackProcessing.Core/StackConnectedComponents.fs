@@ -2,6 +2,7 @@
 module StackConnectedComponents
 
 open System
+open System.IO
 open System.Collections.Generic
 open System.Threading.Tasks
 open FSharp.Control
@@ -13,7 +14,6 @@ type private ConnectedComponentChunkWindow =
       ObjectCount: uint32 }
 
 let private binaryBackground = 0uy
-let private binaryForeground = 1uy
 
 let private validateConnectedComponentsSlice width height (chunk: Chunk<uint8>) =
     let chunkWidth, chunkHeight, chunkDepth = chunk.Size
@@ -93,7 +93,7 @@ let private labelConnectedComponentsSliceSauf3DArrayUf width height (unionFind: 
         Chunk.decRef outputChunk
         reraise()
 
-let private compactConnectedComponentLabelsArrayUf (unionFind: DenseUInt32UnionFind) nextLabel (labels: ResizeArray<Chunk<uint32>>) =
+let private compactLabelMap (unionFind: DenseUInt32UnionFind) nextLabel =
     if nextLabel > uint32 Int32.MaxValue then
         invalidOp $"Chunk connected components compact relabel requires provisional labels to fit in Int32; got {nextLabel - 1u}."
 
@@ -115,134 +115,82 @@ let private compactConnectedComponentLabelsArrayUf (unionFind: DenseUInt32UnionF
         labelCompacts[int label] <- compact
         label <- label + 1u
 
-    for chunk in labels do
-        let outputSpan = Chunk.span<uint32> chunk
-        let mutable i = 0
-        while i < outputSpan.Length do
-            let label = outputSpan[i]
-            if label <> 0u then
-                outputSpan[i] <- labelCompacts[int label]
-            i <- i + 1
+    labelCompacts, nextCompact - 1u
 
-    nextCompact - 1u
+let private remapLabels (mapping: uint32[]) offset (chunk: Chunk<uint32>) =
+    let labels = Chunk.span<uint32> chunk
+    let mutable i = 0
+    while i < labels.Length do
+        let label = labels[i]
+        if label <> 0u then
+            labels[i] <- mapping[int (offset + label)]
+        i <- i + 1
+
+// Slab-local IDs follow scan order. Only adjacent faces can join two slabs.
+type private SlabStitcher() =
+    let unionFind = DenseUInt32UnionFind(1024)
+    let mutable nextLabel = 1u
+
+    member _.Append(previous: Chunk<uint32> list, previousOffset, slab: ConnectedComponentChunkWindow) =
+        if slab.ObjectCount > uint32 Int32.MaxValue - nextLabel then
+            invalidOp "Chunk connected components requires global labels to fit in Int32."
+        let offset = nextLabel - 1u
+        nextLabel <- nextLabel + slab.ObjectCount
+        if not previous.IsEmpty then
+            let last = List.last previous
+            let first = slab.LabelChunks.Head
+            if last.Size <> first.Size then
+                invalidArg "chunk" "Connected components requires slices of the same size."
+            let a = Chunk.span<uint32> last
+            let b = Chunk.span<uint32> first
+            let mutable i = 0
+            while i < a.Length do
+                if a[i] <> 0u && b[i] <> 0u then
+                    unionFind.UnionWithoutCompression(previousOffset + a[i], offset + b[i])
+                i <- i + 1
+        offset
+
+    member _.Compact() = compactLabelMap unionFind nextLabel
 
 let private labelConnectedComponentChunkWindow (inputChunks: Chunk<uint8> list) =
     let labels = ResizeArray<Chunk<uint32>>()
     let unionFind = DenseUInt32UnionFind(1024)
     let mutable previousLabels : Chunk<uint32> option = None
-    let mutable width = 0
-    let mutable height = 0
-    let mutable initialized = false
+    let w, h, _ = inputChunks.Head.Size
+    if w > uint64 Int32.MaxValue || h > uint64 Int32.MaxValue then
+        invalidArg "chunk" "Chunk connected components dimensions must fit in Int32."
+    let width, height = int w, int h
     let mutable nextLabel = 1u
-
-    let releaseLabels () =
-        for chunk in labels do
-            if chunk.RefCount.Value > 0 then
-                Chunk.decRef chunk
 
     try
         for inputChunk in inputChunks do
-            let outputChunk =
-                try
-                    if not initialized then
-                        let chunkWidth, chunkHeight, chunkDepth = inputChunk.Size
-                        if chunkDepth <> 1UL then
-                            invalidArg "chunk" $"Chunk connected components expects 2D slice chunks with depth 1, got {inputChunk.Size}."
-                        if chunkWidth > uint64 Int32.MaxValue || chunkHeight > uint64 Int32.MaxValue then
-                            invalidArg "chunk" $"Chunk connected components dimensions must fit in Int32, got {inputChunk.Size}."
-                        width <- int chunkWidth
-                        height <- int chunkHeight
-                        initialized <- true
-                    else
-                        validateConnectedComponentsSlice width height inputChunk
-
-                    let outputChunk, updatedNextLabel =
-                        labelConnectedComponentsSliceSauf3DArrayUf width height unionFind nextLabel previousLabels inputChunk
-                    nextLabel <- updatedNextLabel
-                    outputChunk
-                finally
-                    Chunk.decRef inputChunk
-
+            validateConnectedComponentsSlice width height inputChunk
+            let outputChunk, updatedNextLabel =
+                labelConnectedComponentsSliceSauf3DArrayUf width height unionFind nextLabel previousLabels inputChunk
+            nextLabel <- updatedNextLabel
             labels.Add outputChunk
             previousLabels <- Some outputChunk
 
-        let objectCount = compactConnectedComponentLabelsArrayUf unionFind nextLabel labels
+        let mapping, objectCount = compactLabelMap unionFind nextLabel
+        for c in labels do remapLabels mapping 0u c
         { LabelChunks = labels |> Seq.toList
           ObjectCount = objectCount }
     with
     | _ ->
-        releaseLabels ()
+        for c in labels do Chunk.decRef c
         reraise()
 
-let private stitchConnectedComponentChunkWindows (windows: ResizeArray<ConnectedComponentChunkWindow>) =
-    let bases = Array.zeroCreate<uint32> windows.Count
-    let mutable nextBase = 1u
-    for i in 0 .. windows.Count - 1 do
-        bases[i] <- nextBase
-        let count = windows[i].ObjectCount
-        if count > UInt32.MaxValue - nextBase then
-            invalidOp "Chunk connected components exhausted UInt32 labels while stitching windows."
-        nextBase <- nextBase + count
-
-    let totalLabels = nextBase
-    if totalLabels > uint32 Int32.MaxValue then
-        invalidOp $"Chunk connected components stitch requires global labels to fit in Int32; got {totalLabels - 1u}."
-
-    let unionFind = DenseUInt32UnionFind(int totalLabels)
-    for label in 1u .. totalLabels - 1u do
-        unionFind.Add label
-
-    let inline globalLabel windowIndex localLabel =
-        if localLabel = 0u then
-            0u
-        else
-            bases[windowIndex] + localLabel - 1u
-
-    for windowIndex in 1 .. windows.Count - 1 do
-        match windows[windowIndex - 1].LabelChunks |> List.tryLast, windows[windowIndex].LabelChunks |> List.tryHead with
-        | Some previousLast, Some currentFirst ->
-            let previousSpan = Chunk.span<uint32> previousLast
-            let currentSpan = Chunk.span<uint32> currentFirst
-            if previousSpan.Length <> currentSpan.Length then
-                invalidOp "Chunk connected components cannot stitch windows with mismatched boundary slice sizes."
-            let mutable i = 0
-            while i < previousSpan.Length do
-                let previousLabel = previousSpan[i]
-                let currentLabel = currentSpan[i]
-                if previousLabel <> 0u && currentLabel <> 0u then
-                    unionFind.UnionWithoutCompression(
-                        globalLabel (windowIndex - 1) previousLabel,
-                        globalLabel windowIndex currentLabel)
-                i <- i + 1
-        | _ -> ()
-
-    let rootCompacts = Array.zeroCreate<uint32> (int totalLabels)
-    let globalCompacts = Array.zeroCreate<uint32> (int totalLabels)
-    let mutable nextCompact = 1u
-    let mutable label = 1u
-    while label < totalLabels do
-        let root = unionFind.Find label
-        let mutable compact = rootCompacts[int root]
-        if compact = 0u then
-            compact <- nextCompact
-            rootCompacts[int root] <- compact
-            if nextCompact = UInt32.MaxValue then
-                invalidOp "Chunk connected components exhausted compact UInt32 labels while stitching windows."
-            nextCompact <- nextCompact + 1u
-        globalCompacts[int label] <- compact
-        label <- label + 1u
-
-    for windowIndex in 0 .. windows.Count - 1 do
-        for chunk in windows[windowIndex].LabelChunks do
-            let labels = Chunk.span<uint32> chunk
-            let mutable i = 0
-            while i < labels.Length do
-                let localLabel = labels[i]
-                if localLabel <> 0u then
-                    labels[i] <- globalCompacts[int (globalLabel windowIndex localLabel)]
-                i <- i + 1
-
-    nextCompact - 1u
+let private stitchConnectedComponentChunkWindows (windows: ConnectedComponentChunkWindow[]) =
+    let stitcher = SlabStitcher()
+    let offsets = Array.zeroCreate<uint32> windows.Length
+    for i in 0 .. windows.Length - 1 do
+        offsets[i] <-
+            if i = 0 then stitcher.Append([], 0u, windows[i])
+            else stitcher.Append(windows[i-1].LabelChunks, offsets[i-1], windows[i])
+    let mapping, count = stitcher.Compact()
+    for i in 0 .. windows.Length - 1 do
+        for c in windows[i].LabelChunks do remapLabels mapping offsets[i] c
+    count
 
 let private splitChunkWindow workers (inputChunks: Chunk<uint8> list) =
     let count = inputChunks.Length
@@ -262,8 +210,7 @@ let private splitChunkWindow workers (inputChunks: Chunk<uint8> list) =
 
 let private releaseConnectedComponentChunkWindow (window: ConnectedComponentChunkWindow) =
     for chunk in window.LabelChunks do
-        if chunk.RefCount.Value > 0 then
-            Chunk.decRef chunk
+        Chunk.decRef chunk
 
 let private labelConnectedComponentChunkWindowParallel workers (inputChunks: Chunk<uint8> list) =
     if workers <= 1 || inputChunks.Length <= 1 then
@@ -280,8 +227,7 @@ let private labelConnectedComponentChunkWindowParallel workers (inputChunks: Chu
                     results[i] <- labelConnectedComponentChunkWindow pieces[i])
             |> ignore
 
-            let windows = ResizeArray<ConnectedComponentChunkWindow>(results)
-            let objectCount = stitchConnectedComponentChunkWindows windows
+            let objectCount = stitchConnectedComponentChunkWindows results
             let labels =
                 results
                 |> Seq.collect (fun window -> window.LabelChunks)
@@ -296,65 +242,96 @@ let private labelConnectedComponentChunkWindowParallel workers (inputChunks: Chu
                     releaseConnectedComponentChunkWindow window
             reraise()
 
-let connectedComponentsSauf3DUInt8UInt32ArrayUf () : Stage<Chunk<uint8>, Chunk<uint32>> =
-    let name = "chunkConnectedComponentsSauf3DUInt8UInt32ArrayUf"
+let private openLabelFile () =
+    let options = FileStreamOptions(Mode=FileMode.CreateNew, Access=FileAccess.ReadWrite,
+                                    Share=FileShare.None, BufferSize=65536,
+                                    Options=(FileOptions.DeleteOnClose ||| FileOptions.SequentialScan))
+    if not (OperatingSystem.IsWindows()) then
+        options.UnixCreateMode <- Nullable(UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+    new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), options)
 
+let private readLabels (file: FileStream) size mapping offset =
+    let chunk = Chunk.create<uint32> size
+    try
+        file.ReadExactly(chunk.Bytes, 0, chunk.ByteLength)
+        remapLabels mapping offset chunk
+        chunk
+    with _ ->
+        Chunk.decRef chunk
+        reraise()
+
+let private labelStage name windowSize workers : Stage<Chunk<uint8>, Chunk<uint32>> =
     let apply _debug (input: AsyncSeq<Chunk<uint8>>) =
         asyncSeq {
-            let labels = ResizeArray<Chunk<uint32>>()
-            let unionFind = DenseUInt32UnionFind(1024)
-            let mutable previousLabels : Chunk<uint32> option = None
-            let mutable width = 0
-            let mutable height = 0
-            let mutable initialized = false
-            let mutable nextLabel = 1u
+            let pending = ResizeArray<Chunk<uint8>>()
+            let stitcher = SlabStitcher()
+            let offsets = ResizeArray<uint32>()
+            let mutable retained : Chunk<uint32> list = []
+            let mutable offset = 0u
+            let mutable spool : FileStream option = None
 
-            let releaseRetainedOutputs () =
-                for chunk in labels do
-                    if chunk.RefCount.Value > 0 then
-                        Chunk.decRef chunk
+            let releasePending () =
+                for c in pending do Chunk.decRef c
+                pending.Clear()
+
+            // Workers borrow inputs. The stage also owns inputs of jobs that never started.
+            let finishSlab () =
+                let slab =
+                    try labelConnectedComponentChunkWindowParallel workers (Seq.toList pending)
+                    finally releasePending ()
+                try
+                    let nextOffset = stitcher.Append(retained, offset, slab)
+                    if not retained.IsEmpty then
+                        // A late bridge may change any earlier ID. Spool full slabs only;
+                        // a single slab needs neither a temp file nor a second remap.
+                        if spool.IsNone then spool <- Some (openLabelFile ())
+                        let file = spool.Value
+                        for c in retained do file.Write(c.Bytes, 0, c.ByteLength)
+                        offsets.Add offset
+                        for c in retained do Chunk.decRef c
+                    retained <- slab.LabelChunks
+                    offset <- nextOffset
+                with _ ->
+                    releaseConnectedComponentChunkWindow slab
+                    reraise()
 
             try
-                for inputChunk in input do
-                    let outputChunk =
-                        try
-                            if not initialized then
-                                let chunkWidth, chunkHeight, chunkDepth = inputChunk.Size
-                                if chunkDepth <> 1UL then
-                                    invalidArg "chunk" $"Chunk connected components expects 2D slice chunks with depth 1, got {inputChunk.Size}."
-                                if chunkWidth > uint64 Int32.MaxValue || chunkHeight > uint64 Int32.MaxValue then
-                                    invalidArg "chunk" $"Chunk connected components dimensions must fit in Int32, got {inputChunk.Size}."
-                                width <- int chunkWidth
-                                height <- int chunkHeight
-                                initialized <- true
-                            else
-                                validateConnectedComponentsSlice width height inputChunk
+                for c in input do
+                    pending.Add c
+                    if pending.Count = windowSize then finishSlab ()
+                if pending.Count > 0 then finishSlab ()
 
-                            let outputChunk, updatedNextLabel =
-                                labelConnectedComponentsSliceSauf3DArrayUf width height unionFind nextLabel previousLabels inputChunk
-                            nextLabel <- updatedNextLabel
-                            outputChunk
-                        finally
-                            Chunk.decRef inputChunk
+                match spool with
+                | Some file ->
+                    let mapping, _ = stitcher.Compact()
+                    let size = retained.Head.Size
+                    file.Position <- 0L
+                    for baseOffset in offsets do
+                        for _ in 1 .. windowSize do
+                            yield readLabels file size mapping baseOffset
+                    for c in retained do remapLabels mapping offset c
+                | None -> ()
 
-                    labels.Add outputChunk
-                    previousLabels <- Some outputChunk
-
-                compactConnectedComponentLabelsArrayUf unionFind nextLabel labels |> ignore
-
-                for chunk in labels do
-                    yield chunk
-            with
-            | ex ->
-                releaseRetainedOutputs ()
-                raise ex
+                while not retained.IsEmpty do
+                    let c = retained.Head
+                    retained <- retained.Tail
+                    yield c
+            finally
+                releasePending ()
+                for c in retained do Chunk.decRef c
+                spool |> Option.iter (fun file -> file.Dispose())
         }
 
-    let memoryNeed nPixels =
-        nPixels * (uint64 sizeof<uint8> + uint64 sizeof<uint32>)
-
-    Stage.fromAsyncSeq name apply (ProfileTransition.create Streaming Streaming) (StageMemoryModel.fromSinglePeak Reduce memoryNeed) id
+    // One byte input slab and two UInt32 slabs at the handoff, excluding
+    // data-dependent union-find tables and the file stream buffer.
+    let memoryNeed nPixels = nPixels * uint64 windowSize * 9UL
+    let profile = Window(uint windowSize, uint windowSize, 0u, 0u, uint windowSize)
+    Stage.fromAsyncSeqWithPipeProfile name apply profile (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Reduce memoryNeed) id
     |> Stage.withSliceCardinality (SlimPipeline.Domain SlimPipeline.SliceDomain.preserve)
+
+let connectedComponentsSauf3DUInt8UInt32ArrayUf () : Stage<Chunk<uint8>, Chunk<uint32>> =
+    labelStage "chunkConnectedComponentsSauf3DUInt8UInt32ArrayUf" 8 1
 
 let connectedComponentsSauf3DUInt8UInt32 () : Stage<Chunk<uint8>, Chunk<uint32>> =
     connectedComponentsSauf3DUInt8UInt32ArrayUf ()
@@ -367,55 +344,7 @@ let connectedComponentsSauf3DUInt8UInt32ParallelCollect windowSize workers : Sta
 
     let name = $"chunkConnectedComponentsSauf3DUInt8UInt32.slabWindow.window{windowSize}.workers{workers}"
 
-    let windowStage =
-        Stage.window
-            $"{name}.windowed"
-            (uint windowSize)
-            0u
-            (fun _ chunk -> chunk)
-            (uint windowSize)
-
-    let labelSlabStage =
-        Stage.map
-            $"{name}.labelSlab"
-            (fun _debug (window: Window<Chunk<uint8>>) ->
-                labelConnectedComponentChunkWindowParallel workers window.Items)
-            (fun nPixels -> nPixels * uint64 windowSize * (uint64 sizeof<uint8> + uint64 sizeof<uint32>))
-            id
-
-    let stitchApply _debug (input: AsyncSeq<ConnectedComponentChunkWindow>) =
-        asyncSeq {
-            let slabs = ResizeArray<ConnectedComponentChunkWindow>()
-
-            let releaseSlabs () =
-                for slab in slabs do
-                    releaseConnectedComponentChunkWindow slab
-
-            try
-                for slab in input do
-                    slabs.Add slab
-
-                stitchConnectedComponentChunkWindows slabs |> ignore
-
-                for slab in slabs do
-                    for chunk in slab.LabelChunks do
-                        yield chunk
-            with
-            | ex ->
-                releaseSlabs ()
-                raise ex
-        }
-
-    let stitchStage =
-        Stage.fromAsyncSeq
-            $"{name}.stitchSlabs"
-            stitchApply
-            (ProfileTransition.create Streaming Streaming)
-            (StageMemoryModel.fromSinglePeak Reduce id)
-            id
-
-    windowStage --> labelSlabStage --> stitchStage
-    |> Stage.withSliceCardinality (SlimPipeline.Domain SlimPipeline.SliceDomain.preserve)
+    labelStage name windowSize workers
 
 let connectedComponentsSauf3DUInt8 () : Stage<Chunk<uint8>, Chunk<uint64>> =
     connectedComponentsSauf3DUInt8UInt32 ()

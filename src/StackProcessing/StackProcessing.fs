@@ -20,7 +20,7 @@ type SpectralLayout = StackCore.SpectralLayout
 type SpectralChunk = StackCore.SpectralChunk
 type HistogramBinning = StackCore.HistogramBinning
 type Histogram<'T when 'T: comparison> = StackCore.Histogram<'T>
-type HistogramEstimate<'T when 'T: comparison> = ChunkFunctions.HistogramEstimate<'T>
+type HistogramEstimate<'T when 'T: comparison> = StackChunk.HistogramEstimate<'T>
 type ImageStats = StackCore.ImageStats
 type NumberStats<'T when 'T: comparison> = StackCore.NumberStats<'T>
 type Point2D = StackCore.Point2D
@@ -96,6 +96,10 @@ let getFilenames = StackIO.getFilenames
 let getChunkInfo = StackIO.getChunkInfo
 let getZarrInfo = StackIO.getZarrInfo
 let getNexusInfo = StackIO.getNexusInfo
+let readNexusSlab<'T when 'T:equality and 'T:unmanaged and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType> = StackHdf.readNexusSlab<'T>
+let readNexusRange<'T when 'T:equality and 'T:unmanaged and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType> = StackHdf.readNexusRange<'T>
+let readNexusRandom<'T when 'T:equality and 'T:unmanaged and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType> = StackHdf.readNexusRandom<'T>
+let writeNexus<'T when 'T:equality and 'T:unmanaged and 'T:struct and 'T:(new:unit -> 'T) and 'T :> ValueType> = StackHdf.writeNexus<'T>
 let getChunkFilename = StackIO.getChunkFilename
 let deleteIfExists = StackIO.deleteIfExists
 
@@ -124,6 +128,7 @@ let writeTiffComplex = writeComplex
 let writeTiffComplexThick = writeComplexThick
 let writeColor = StackIO.writeColorChunkSlices
 let readZarrRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackIO.readZarrChunkSlicesRange<'T>
+let readZarrRandom<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackIO.readZarrRandom<'T>
 let readZarrThick<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackIO.readZarrChunkThickRange<'T>
 let readZarrAlignedSlices<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackIO.readZarrChunkSlicesAlignedRange<'T>
 let readZarrChunks<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackIO.readZarrLocatedChunks<'T>
@@ -228,105 +233,105 @@ let replaceImageSetMemberTransform = StackManifest.replaceImageTransform
 let writeImageSetManifest = StackManifest.writeManifest
 let readImageSetManifest = StackManifest.readManifest
 
-let zero<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkZero<'T>
-let coordinateX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkCoordinateX<'T>
-let coordinateY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkCoordinateY<'T>
-let coordinateZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkCoordinateZ<'T>
-let polygonMask = ChunkFunctions.chunkPolygonMask
+let zero<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkZero<'T>
+let coordinateX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkCoordinateX<'T>
+let coordinateY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkCoordinateY<'T>
+let coordinateZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkCoordinateZ<'T>
+let polygonMask = StackChunk.chunkPolygonMask
 let euler2DTransform<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     rotation
     translation
     chunk =
-    ChunkCore.ChunkFunctions.euler2DTransformNativeChunk<'T> rotation translation chunk
+    StackChunk.euler2DTransformChunk<'T> rotation translation chunk
 let mapi<'T, 'U when 'T: equality and 'U: equality
                   and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType
                   and 'U: (new: unit -> 'U) and 'U: struct and 'U :> ValueType>
     f =
-    ChunkFunctions.mapi<'T, 'U> f
-let repeat<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkRepeat<'T>
-let repeatStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.chunkRepeatStage<'T>
-let pad<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.pad<'T>
-let cropSides<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.cropSides<'T>
-let squeeze<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.squeeze<'T>
-let concatenateAlong<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.concatenateAlong<'T>
+    StackChunk.mapi<'T, 'U> f
+let repeat<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkRepeat<'T>
+let repeatStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.chunkRepeatStage<'T>
+let pad<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.pad<'T>
+let cropSides<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.cropSides<'T>
+let squeeze<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.squeeze<'T>
+let concatenateAlong<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.concatenateAlong<'T>
 let permuteAxes<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> order =
-    ChunkFunctions.permuteAxes<'T> order
+    StackChunk.permuteAxes<'T> order
 let resize<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> outputWidth outputHeight outputDepth interpolationName =
-    ChunkFunctions.chunkResize<'T> outputWidth outputHeight outputDepth interpolationName
+    StackChunk.chunkResize<'T> outputWidth outputHeight outputDepth interpolationName
 let resample<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> factorX factorY factorZ interpolationName =
-    ChunkFunctions.chunkResample<'T> factorX factorY factorZ interpolationName
-let show<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.show<'T>
+    StackChunk.chunkResample<'T> factorX factorY factorZ interpolationName
+let show<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.show<'T>
 let signedDistanceBand bandRadius stride =
-    ChunkFunctions.signedDistanceBandNativeParallelCollect stackProcessingWorkers bandRadius stride
+    StackChunk.signedDistanceBandNativeParallelCollect stackProcessingWorkers bandRadius stride
 let connectedComponents windowSize =
-    ChunkFunctions.connectedComponentsSauf3DUInt8UInt32ParallelCollect stackProcessingWorkers windowSize
-let toVectorImage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.toVectorImage<'T>
-let vectorElement<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.vectorElement<'T>
-let vectorRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.vectorRange<'T>
-let appendVectorElement<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.appendVectorElement<'T>
-let vectorMapElements = ChunkFunctions.vectorMapElements
+    StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect stackProcessingWorkers windowSize
+let toVectorImage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.toVectorImage<'T>
+let vectorElement<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.vectorElement<'T>
+let vectorRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.vectorRange<'T>
+let appendVectorElement<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.appendVectorElement<'T>
+let vectorMapElements = StackChunk.vectorMapElements
 let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                          and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    ChunkFunctions.vectorCast<'S, 'T>
+    StackChunk.vectorCast<'S, 'T>
 let vectorCrop<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
-    ChunkFunctions.vectorCrop<'T>
+    StackChunk.vectorCrop<'T>
 let cropXY minX maxX minY maxY =
-    ChunkFunctions.cropXY minX maxX minY maxY
+    StackChunk.cropXY minX maxX minY maxY
 let crop minX maxX minY maxY minZ maxZ =
-    ChunkFunctions.crop minX maxX minY maxY minZ maxZ
+    StackChunk.crop minX maxX minY maxY minZ maxZ
 let cropBoundary boundary =
-    ChunkFunctions.cropBoundary boundary
-let colorToVector3 = ChunkFunctions.colorToVector3
-let vectorDot = ChunkFunctions.vectorDot
-let vectorMagnitude = ChunkFunctions.vectorMagnitude
-let vectorCross3D = ChunkFunctions.vectorCross3D
-let vectorAngleTo = ChunkFunctions.vectorAngleTo
-let vectorDotFloat32 = ChunkFunctions.vectorDotFloat32
-let vectorMagnitudeFloat32 = ChunkFunctions.vectorMagnitudeFloat32
-let vectorMagnitudeSquaredFloat32 = ChunkFunctions.vectorMagnitudeSquaredFloat32
-let vectorAngleToFloat32 = ChunkFunctions.vectorAngleToFloat32
-let pca = ChunkFunctions.PCA
-let covarianceMatrix = ChunkFunctions.covarianceMatrix
-let symmetricMatrixEigenbasis = ChunkFunctions.symmetricMatrixEigenbasis
-let symmetricMatrixEigenvaluesMatrix = ChunkFunctions.symmetricMatrixEigenvalues
-let projectVectorBasis = ChunkFunctions.projectVectorBasisFloat32
+    StackChunk.cropBoundary boundary
+let colorToVector3 = StackChunk.colorToVector3
+let vectorDot = StackChunk.vectorDot
+let vectorMagnitude = StackChunk.vectorMagnitude
+let vectorCross3D = StackChunk.vectorCross3D
+let vectorAngleTo = StackChunk.vectorAngleTo
+let vectorDotFloat32 = StackChunk.vectorDotFloat32
+let vectorMagnitudeFloat32 = StackChunk.vectorMagnitudeFloat32
+let vectorMagnitudeSquaredFloat32 = StackChunk.vectorMagnitudeSquaredFloat32
+let vectorAngleToFloat32 = StackChunk.vectorAngleToFloat32
+let pca = StackChunk.PCA
+let covarianceMatrix = StackChunk.covarianceMatrix
+let symmetricMatrixEigenbasis = StackChunk.symmetricMatrixEigenbasis
+let symmetricMatrixEigenvaluesMatrix = StackChunk.symmetricMatrixEigenvalues
+let projectVectorBasis = StackChunk.projectVectorBasisFloat32
 let pcaFloat32 = covarianceMatrix
 let structureTensor sigma radius rho rhoRadius =
-    ChunkFunctions.structureTensorNativeParallelCollect stackProcessingWorkers sigma radius rho rhoRadius
+    StackChunk.structureTensorNativeParallelCollect stackProcessingWorkers sigma radius rho rhoRadius
 let symmetricMatrixEigensystem () =
-    ChunkFunctions.symmetricMatrixEigensystemFloat32 stackProcessingWorkers
+    StackChunk.symmetricMatrixEigensystemFloat32 stackProcessingWorkers
 let symmetricMatrixEigenvalues () =
-    ChunkFunctions.symmetricMatrixEigenvaluesFloat32 stackProcessingWorkers
+    StackChunk.symmetricMatrixEigenvaluesFloat32 stackProcessingWorkers
 let symmetricMatrixEigenvector eigenIndex =
-    ChunkFunctions.symmetricMatrixEigenvectorFloat32 stackProcessingWorkers eigenIndex
-let selectGroupedVectorOutput = ChunkFunctions.selectGroupedVectorOutput
-let toComplex = ChunkFunctions.toComplex64
-let polarToComplex = ChunkFunctions.polarToComplex64
-let real = ChunkFunctions.complex64Real
-let imag = ChunkFunctions.complex64Imag
-let modulus = ChunkFunctions.complex64Modulus
+    StackChunk.symmetricMatrixEigenvectorFloat32 stackProcessingWorkers eigenIndex
+let selectGroupedVectorOutput = StackChunk.selectGroupedVectorOutput
+let toComplex = StackChunk.toComplex64
+let polarToComplex = StackChunk.polarToComplex64
+let real = StackChunk.complex64Real
+let imag = StackChunk.complex64Imag
+let modulus = StackChunk.complex64Modulus
 let length = modulus
-let argument = ChunkFunctions.complex64Argument
+let argument = StackChunk.complex64Argument
 let angle = argument
-let conjugate = ChunkFunctions.complex64Conjugate
-let fft = ChunkFunctions.fftXYFloat32ToComplex64Interleaved
-let fftRealXY = ChunkFunctions.fftRealXYFloat32ToHermitianPackedComplex64Interleaved
-let fft3D = ChunkFunctions.fft3DFloat32ToComplex64Interleaved
-let fft3DComplexXY = ChunkFunctions.fft3DFloat32ToComplex64Interleaved
-let fft3DRealXY = ChunkFunctions.fft3DRealXYFloat32ToComplex64Interleaved
-let fftXYThenZPlanned = ChunkFunctions.fftXYThenZFloat32ToComplex64InterleavedPlanned
-let invFft3DRealXY = ChunkFunctions.invFft3DRealXYComplex64InterleavedToFloat32
-let invFft = ChunkFunctions.invFftXYComplex64InterleavedToFloat32
-let invFftRealXY = ChunkFunctions.invFftXYHermitianPackedComplex64InterleavedToFloat32
-let fftShift3D = ChunkFunctions.fftShift3DComplex64Interleaved
+let conjugate = StackChunk.complex64Conjugate
+let fft = StackChunk.fftXYFloat32ToComplex64Interleaved
+let fftRealXY = StackChunk.fftRealXYFloat32ToHermitianPackedComplex64Interleaved
+let fft3D = StackChunk.fft3DFloat32ToComplex64Interleaved
+let fft3DComplexXY = StackChunk.fft3DFloat32ToComplex64Interleaved
+let fft3DRealXY = StackChunk.fft3DRealXYFloat32ToComplex64Interleaved
+let fftXYThenZPlanned = StackChunk.fftXYThenZFloat32ToComplex64InterleavedPlanned
+let invFft3DRealXY = StackChunk.invFft3DRealXYComplex64InterleavedToFloat32
+let invFft = StackChunk.invFftXYComplex64InterleavedToFloat32
+let invFftRealXY = StackChunk.invFftXYHermitianPackedComplex64InterleavedToFloat32
+let fftShift3D = StackChunk.fftShift3DComplex64Interleaved
 let imageHistogram<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
-    ChunkFunctions.histogramReducer<'T> ()
+    StackChunk.histogramReducer<'T> ()
 let imageHistogramDense<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
-    ChunkFunctions.histogramDenseReducer<'T> ()
+    StackChunk.histogramDenseReducer<'T> ()
 let imageHistogramLeftEdges<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> leftEdges =
-    ChunkFunctions.histogramLeftEdgesReducer<'T> leftEdges
+    StackChunk.histogramLeftEdgesReducer<'T> leftEdges
 let imageHistogramFixedBins<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> firstLeftEdge lastLeftEdge bins =
-    ChunkFunctions.histogramFixedBinsReducer<'T> firstLeftEdge lastLeftEdge bins
+    StackChunk.histogramFixedBinsReducer<'T> firstLeftEdge lastLeftEdge bins
 let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     maxSlices
     input
@@ -342,15 +347,15 @@ let histogramEstimate<'T when 'T: equality and 'T: comparison and 'T: (new: unit
         (method |> Option.defaultValue "DKWAndHoldout")
         (confidence |> Option.defaultValue 0.95)
         (targetError |> Option.defaultValue 0.02)
-let histogramEstimateMap = ChunkFunctions.histogramEstimateMap
+let histogramEstimateMap = StackChunk.histogramEstimateMap
 let histogramEqualization<'T, 'H when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (histogram: 'H) =
-    ChunkFunctions.histogramEqualization<'T> (box histogram)
+    StackChunk.histogramEqualization<'T> (box histogram)
 let quantiles quantileValues histogram =
-    ChunkFunctions.quantiles quantileValues (box histogram)
-let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () = ChunkFunctions.computeStats<'T> ()
-let objectVolume = ChunkFunctions.objectVolume
+    StackChunk.quantiles quantileValues (box histogram)
+let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () = StackChunk.computeStats<'T> ()
+let objectVolume = StackChunk.objectVolume
 let sumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> projectionKind =
-    ChunkFunctions.chunkSumProjection<'T> projectionKind
+    StackChunk.chunkSumProjection<'T> projectionKind
 
 let momentsThresholdFromHistogram (histogram: Histogram<'T>) : float =
     let ordered =
@@ -594,32 +599,32 @@ let otsuThreshold () : Stage<'H, float> =
         id
         id
 
-let finiteDiffKernel1D = ChunkFunctions.finiteDiffKernel1D
-let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: double) =
-    ChunkFunctions.threshold<'T> threshold
+let finiteDiffKernel1D = StackChunk.finiteDiffKernel1D
+let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: IConvertible) =
+    StackChunk.threshold<'T> threshold
 let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (lower: double) (upper: double) =
-    ChunkFunctions.thresholdRange<'T> lower upper
-let thresholdZarrChunksUInt8 = ChunkFunctions.thresholdLocatedNativeUInt8
+    StackChunk.thresholdRange<'T> lower upper
+let thresholdZarrChunksUInt8 = StackChunk.thresholdLocatedNativeUInt8
 let sqrt<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     if typeof<'T> = typeof<float32> then
-        unbox (box ChunkFunctions.sqrtFloat32)
+        unbox (box StackChunk.sqrtFloat32)
     elif typeof<'T> = typeof<float> then
-        unbox (box ChunkFunctions.sqrtFloat)
+        unbox (box StackChunk.sqrtFloat)
     else
         invalidArg "T" $"sqrt<'T> supports float32 and float chunks, got {typeof<'T>.Name}."
 let abs<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     if typeof<'T> = typeof<float32> then
-        unbox (box ChunkFunctions.absFloat32)
+        unbox (box StackChunk.absFloat32)
     elif typeof<'T> = typeof<float> then
-        unbox (box ChunkFunctions.absFloat)
+        unbox (box StackChunk.absFloat)
     elif typeof<'T> = typeof<int8> then
-        unbox (box (ChunkFunctions.map "chunkAbs.Int8" (fun (value: int8) -> Math.Abs value)))
+        unbox (box (StackChunk.map "chunkAbs.Int8" (fun (value: int8) -> Math.Abs value)))
     elif typeof<'T> = typeof<int16> then
-        unbox (box (ChunkFunctions.map "chunkAbs.Int16" (fun (value: int16) -> Math.Abs value)))
+        unbox (box (StackChunk.map "chunkAbs.Int16" (fun (value: int16) -> Math.Abs value)))
     elif typeof<'T> = typeof<int32> then
-        unbox (box (ChunkFunctions.map "chunkAbs.Int32" (fun (value: int32) -> Math.Abs value)))
+        unbox (box (StackChunk.map "chunkAbs.Int32" (fun (value: int32) -> Math.Abs value)))
     elif typeof<'T> = typeof<int64> then
-        unbox (box (ChunkFunctions.map "chunkAbs.Int64" (fun (value: int64) -> Math.Abs value)))
+        unbox (box (StackChunk.map "chunkAbs.Int64" (fun (value: int64) -> Math.Abs value)))
     elif typeof<'T> = typeof<uint8>
       || typeof<'T> = typeof<uint16>
       || typeof<'T> = typeof<uint32>
@@ -629,19 +634,19 @@ let abs<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> 
         invalidArg "T" $"abs<'T> supports real numeric chunks, got {typeof<'T>.Name}."
 let log<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     if typeof<'T> = typeof<float32> then
-        unbox (box ChunkFunctions.logFloat32)
+        unbox (box StackChunk.logFloat32)
     elif typeof<'T> = typeof<float> then
-        unbox (box ChunkFunctions.logFloat)
+        unbox (box StackChunk.logFloat)
     else
         invalidArg "T" $"log<'T> supports float32 and float chunks, got {typeof<'T>.Name}."
-let squareFloat32 = ChunkFunctions.squareFloat32
+let squareFloat32 = StackChunk.squareFloat32
 let clamp<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> lower upper =
-    ChunkFunctions.clamp<'T> lower upper
-let shiftScale<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.shiftScale<'T>
-let intensityStretch = ChunkFunctions.intensityStretch
+    StackChunk.clamp<'T> lower upper
+let shiftScale<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.shiftScale<'T>
+let intensityStretch = StackChunk.intensityStretch
 let cast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                      and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
-    ChunkFunctions.castChunk<'S, 'T>
+    StackChunk.castChunk<'S, 'T>
 
 let private unsupportedScalarArithmetic<'T when 'T: equality> () : Stage<Chunk<'T>, Chunk<'T>> =
     invalidArg "T" $"Scalar image arithmetic supports real numeric chunks, got {typeof<'T>.Name}."
@@ -650,81 +655,81 @@ let private scalarStage<'T when 'T: equality> (stage: obj) : Stage<Chunk<'T>, Ch
     unbox stage
 
 let private addScalarFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.addScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.addScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.addScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.addScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.addScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.addScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.addScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.addScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.addScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.addScalar value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.addScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.addScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.addScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.addScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.addScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.addScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.addScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.addScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.addScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.addScalar value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let private subScalarFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.subScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.subScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.subScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.subScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.subScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.subScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.subScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.subScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.subScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.subScalar value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.subScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.subScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.subScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.subScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.subScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.subScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.subScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.subScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.subScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.subScalar value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let private mulScalarFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.mulScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.mulScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.mulScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.mulScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.mulScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.mulScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.mulScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.mulScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.mulScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.mulScalar value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.mulScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.mulScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.mulScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.mulScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.mulScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.mulScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.mulScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.mulScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.mulScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.mulScalar value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let private divScalarFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.divScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.divScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.divScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.divScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.divScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.divScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.divScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.divScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.divScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.divScalar value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.divScalar (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.divScalar (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.divScalar (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.divScalar (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.divScalar (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.divScalar (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.divScalar (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.divScalar (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.divScalar (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.divScalar value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let private scalarSubFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.scalarSub (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.scalarSub (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.scalarSub (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.scalarSub (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.scalarSub (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.scalarSub (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.scalarSub (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.scalarSub (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.scalarSub (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.scalarSub value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.scalarSub (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.scalarSub (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.scalarSub (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.scalarSub (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.scalarSub (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.scalarSub (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.scalarSub (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.scalarSub (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.scalarSub (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.scalarSub value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let private scalarDivFromDouble<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
-    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
-    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
-    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
-    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
-    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
-    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
-    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
-    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (ChunkFunctions.scalarDiv (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
-    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (ChunkFunctions.scalarDiv value : Stage<Chunk<float>, Chunk<float>>))
+    if typeof<'T> = typeof<uint8> then scalarStage<'T> (box (StackChunk.scalarDiv (uint8 value) : Stage<Chunk<uint8>, Chunk<uint8>>))
+    elif typeof<'T> = typeof<int8> then scalarStage<'T> (box (StackChunk.scalarDiv (int8 value) : Stage<Chunk<int8>, Chunk<int8>>))
+    elif typeof<'T> = typeof<uint16> then scalarStage<'T> (box (StackChunk.scalarDiv (uint16 value) : Stage<Chunk<uint16>, Chunk<uint16>>))
+    elif typeof<'T> = typeof<int16> then scalarStage<'T> (box (StackChunk.scalarDiv (int16 value) : Stage<Chunk<int16>, Chunk<int16>>))
+    elif typeof<'T> = typeof<uint32> then scalarStage<'T> (box (StackChunk.scalarDiv (uint32 value) : Stage<Chunk<uint32>, Chunk<uint32>>))
+    elif typeof<'T> = typeof<int32> then scalarStage<'T> (box (StackChunk.scalarDiv (int32 value) : Stage<Chunk<int32>, Chunk<int32>>))
+    elif typeof<'T> = typeof<uint64> then scalarStage<'T> (box (StackChunk.scalarDiv (uint64 value) : Stage<Chunk<uint64>, Chunk<uint64>>))
+    elif typeof<'T> = typeof<int64> then scalarStage<'T> (box (StackChunk.scalarDiv (int64 value) : Stage<Chunk<int64>, Chunk<int64>>))
+    elif typeof<'T> = typeof<float32> then scalarStage<'T> (box (StackChunk.scalarDiv (float32 value) : Stage<Chunk<float32>, Chunk<float32>>))
+    elif typeof<'T> = typeof<float> then scalarStage<'T> (box (StackChunk.scalarDiv value : Stage<Chunk<float>, Chunk<float>>))
     else unsupportedScalarArithmetic<'T> ()
 
 let addScalar<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
@@ -743,133 +748,106 @@ let scalarMul<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 
     mulScalarFromDouble<'T> value
 let scalarDiv<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (value: double) : Stage<Chunk<'T>, Chunk<'T>> =
     scalarDivFromDouble<'T> value
-let inline addPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( + ) : 'T * 'T -> 'T)> = ChunkFunctions.add<'T>
-let inline subPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( - ) : 'T * 'T -> 'T)> = ChunkFunctions.subtract<'T>
-let inline mulPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( * ) : 'T * 'T -> 'T)> = ChunkFunctions.multiply<'T>
-let inline divPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( / ) : 'T * 'T -> 'T)> = ChunkFunctions.divide<'T>
-let inline maxOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.maximum<'T>
-let inline minOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.minimum<'T>
-let equal<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.equal<'T>
-let notEqual<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.notEqual<'T>
-let greater<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.greater<'T>
-let greaterEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.greaterEqual<'T>
-let less<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.less<'T>
-let lessEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = ChunkFunctions.lessEqual<'T>
-let maskAnd = ChunkFunctions.maskAnd
-let maskOr = ChunkFunctions.maskOr
-let maskXor = ChunkFunctions.maskXor
-let maskNot = ChunkFunctions.maskNot
+let inline addPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( + ) : 'T * 'T -> 'T)> = StackChunk.add<'T>
+let inline subPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( - ) : 'T * 'T -> 'T)> = StackChunk.subtract<'T>
+let inline mulPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( * ) : 'T * 'T -> 'T)> = StackChunk.multiply<'T>
+let inline divPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( / ) : 'T * 'T -> 'T)> = StackChunk.divide<'T>
+let inline maxOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.maximum<'T>
+let inline minOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.minimum<'T>
+let equal<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.equal<'T>
+let notEqual<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.notEqual<'T>
+let greater<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.greater<'T>
+let greaterEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.greaterEqual<'T>
+let less<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.less<'T>
+let lessEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.lessEqual<'T>
+let maskAnd = StackChunk.maskAnd
+let maskOr = StackChunk.maskOr
+let maskXor = StackChunk.maskXor
+let maskNot = StackChunk.maskNot
 let convolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
-    ChunkFunctions.convolveFixedKernelNativeParallel<'T> kernel stackProcessingWorkers
+    StackChunk.convolveFixedKernelNativeParallel<'T> kernel stackProcessingWorkers
 let convolveX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
-    ChunkFunctions.convolveNativeXParallelCollect<'T> kernel stackProcessingWorkers
+    StackChunk.convolveNativeXParallelCollect<'T> kernel stackProcessingWorkers
 let convolveY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
-    ChunkFunctions.convolveNativeYParallelCollect<'T> kernel stackProcessingWorkers
+    StackChunk.convolveNativeYParallelCollect<'T> kernel stackProcessingWorkers
 let convolveZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
-    ChunkFunctions.convolveNativeZParallelCollect<'T> kernel stackProcessingWorkers
+    StackChunk.convolveNativeZParallelCollect<'T> kernel stackProcessingWorkers
 let finiteDiffX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> order =
-    ChunkFunctions.finiteDiffNativeXParallelCollect<'T> order stackProcessingWorkers
+    StackChunk.finiteDiffNativeXParallelCollect<'T> order stackProcessingWorkers
 let finiteDiffY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> order =
-    ChunkFunctions.finiteDiffNativeYParallelCollect<'T> order stackProcessingWorkers
+    StackChunk.finiteDiffNativeYParallelCollect<'T> order stackProcessingWorkers
 let finiteDiffZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> order =
-    ChunkFunctions.finiteDiffNativeZParallelCollect<'T> order stackProcessingWorkers
+    StackChunk.finiteDiffNativeZParallelCollect<'T> order stackProcessingWorkers
 let separableConvolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> xKernel yKernel zKernel =
-    ChunkFunctions.separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel stackProcessingWorkers
+    StackChunk.separableConvolveNativeParallelCollect<'T> xKernel yKernel zKernel stackProcessingWorkers
 let boxFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> radiusX radiusY radiusZ =
-    ChunkFunctions.boxFilterNativeParallelCollectXYZ<'T> radiusX radiusY radiusZ stackProcessingWorkers
-let private defaultGaussianWindowSize sigma =
-    if sigma <= 0.0 then
-        invalidArg "sigma" $"Gaussian filter expects positive sigma, got {sigma}."
-    let raw = int (Math.Ceiling(2.0 * sigma + 1.0))
-    if raw % 2 = 0 then raw + 1 else raw
-
-let private radiusFromOddWindowSize name (windowSize: uint) =
-    if windowSize > uint Int32.MaxValue then
-        invalidArg name $"Gaussian filter window size is too large: {windowSize}."
-    let windowSize = int windowSize
-    if windowSize <= 0 then
-        invalidArg name $"Gaussian filter expects a positive odd window size, got {windowSize}."
-    if windowSize % 2 = 0 then
-        invalidArg name $"Gaussian filter expects an odd window size, got {windowSize}."
-    windowSize / 2
-
-let private gaussianWindowSizeOrDefault sigma windowSize =
-    windowSize |> Option.defaultWith (fun () -> uint (defaultGaussianWindowSize sigma))
-
-let gaussianFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.gaussianFilterNativeParallelCollect<'T> sigma radius stackProcessingWorkers
+    StackChunk.boxFilterNativeParallelCollectXYZ<'T> radiusX radiusY radiusZ stackProcessingWorkers
 let gaussianFilterXYZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.gaussianFilterNativeParallelCollectXYZ<'T> sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    StackConvolve.gaussianFilterWindowedXYZ<'T> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ stackProcessingWorkers
+let gaussianFilter<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> sigma windowSize =
+    gaussianFilterXYZ<'T> sigma windowSize sigma windowSize sigma windowSize
 let gradientVector sigma windowSize =
-    let radius = radiusFromOddWindowSize "windowSize" windowSize
-    ChunkFunctions.gradientVectorNativeParallelCollect stackProcessingWorkers sigma radius
+    gaussianFilter<float32> sigma (Some windowSize)
+    --> StackChunk.gradientVectorFromSmoothed ()
 let gradientVectorXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = radiusFromOddWindowSize "windowSizeX" windowSizeX
-    let radiusY = radiusFromOddWindowSize "windowSizeY" windowSizeY
-    let radiusZ = radiusFromOddWindowSize "windowSizeZ" windowSizeZ
-    ChunkFunctions.gradientVectorNativeParallelCollectXYZ
-        stackProcessingWorkers
-        sigmaX radiusX
-        sigmaY radiusY
-        sigmaZ radiusZ
+    gaussianFilterXYZ<float32> sigmaX (Some windowSizeX) sigmaY (Some windowSizeY) sigmaZ (Some windowSizeZ)
+    --> StackChunk.gradientVectorFromSmoothed ()
 let gradientMagnitudeSquared sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollect sigma radius stackProcessingWorkers
+    gaussianFilter<float32> sigma windowSize
+    --> StackChunk.gradientVectorFromSmoothed ()
+    --> vectorMagnitudeSquaredFloat32
 let gradientMagnitudeSquaredXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.gradientMagnitudeSquaredNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    gaussianFilterXYZ<float32> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ
+    --> StackChunk.gradientVectorFromSmoothed ()
+    --> vectorMagnitudeSquaredFloat32
 let hessianUpper sigma radius =
-    ChunkFunctions.hessianUpperNativeParallelCollect sigma radius stackProcessingWorkers
+    StackChunk.hessianUpperNativeParallelCollect sigma radius stackProcessingWorkers
 let hessianUpperXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ =
-    ChunkFunctions.hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    StackChunk.hessianUpperNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
 let laplacian sigma windowSize =
-    let radius = windowSize |> gaussianWindowSizeOrDefault sigma |> radiusFromOddWindowSize "windowSize"
-    ChunkFunctions.laplacianNativeParallelCollect sigma radius stackProcessingWorkers
+    gaussianFilter<float32> sigma windowSize
+    --> StackChunk.laplacianFromSmoothed stackProcessingWorkers
 let laplacianXYZ sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ =
-    let radiusX = windowSizeX |> gaussianWindowSizeOrDefault sigmaX |> radiusFromOddWindowSize "windowSizeX"
-    let radiusY = windowSizeY |> gaussianWindowSizeOrDefault sigmaY |> radiusFromOddWindowSize "windowSizeY"
-    let radiusZ = windowSizeZ |> gaussianWindowSizeOrDefault sigmaZ |> radiusFromOddWindowSize "windowSizeZ"
-    ChunkFunctions.laplacianNativeParallelCollectXYZ sigmaX radiusX sigmaY radiusY sigmaZ radiusZ stackProcessingWorkers
+    gaussianFilterXYZ<float32> sigmaX windowSizeX sigmaY windowSizeY sigmaZ windowSizeZ
+    --> StackChunk.laplacianFromSmoothed stackProcessingWorkers
 let sobelMagnitude () =
-    ChunkFunctions.sobelMagnitudeNativeParallelCollect stackProcessingWorkers
+    StackChunk.sobelMagnitudeNativeParallelCollect stackProcessingWorkers
 let sobelX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
-    ChunkFunctions.sobelXNativeParallelCollect<'T> stackProcessingWorkers
+    StackChunk.sobelXNativeParallelCollect<'T> stackProcessingWorkers
 let sobelY<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
-    ChunkFunctions.sobelYNativeParallelCollect<'T> stackProcessingWorkers
+    StackChunk.sobelYNativeParallelCollect<'T> stackProcessingWorkers
 let sobelZ<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
-    ChunkFunctions.sobelZNativeParallelCollect<'T> stackProcessingWorkers
-let medianUInt8 radius =
-    ChunkFunctions.medianNativeNthElementUInt8ParallelCollect radius stackProcessingWorkers
-let medianUInt16 radius =
-    ChunkFunctions.medianNativeNthElementUInt16ParallelCollect radius stackProcessingWorkers
-let medianInt32 radius =
-    ChunkFunctions.medianNativeNthElementInt32ParallelCollect radius stackProcessingWorkers
-let medianFloat32 radius =
-    ChunkFunctions.medianNativeNthElementFloat32ParallelCollect radius stackProcessingWorkers
+    StackChunk.sobelZNativeParallelCollect<'T> stackProcessingWorkers
+let median<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> radius =
+    StackMedian.median<'T> radius stackProcessingWorkers
+let minimumFilter3D<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    StackMedian.extrema<'T> true stackProcessingWorkers
+let maximumFilter3D<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () =
+    StackMedian.extrema<'T> false stackProcessingWorkers
 let addNormalNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> mean std =
-    ChunkFunctions.addNormalNoise<'T> mean std
+    StackChunk.addNormalNoise<'T> mean std
 let addSaltAndPepperNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> probability pepper salt =
-    ChunkFunctions.addSaltAndPepperNoise<'T> probability pepper salt
+    StackChunk.addSaltAndPepperNoise<'T> probability pepper salt
 let addPoissonNoise<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> lambda =
-    ChunkFunctions.addPoissonNoise<'T> lambda
-let binaryDilate = ChunkFunctions.binaryDilateZonohedral
-let binaryErode = ChunkFunctions.binaryErodeZonohedral
-let binaryOpening = ChunkFunctions.binaryOpeningZonohedral
-let binaryClosing = ChunkFunctions.binaryClosingZonohedral
-let binaryWhiteTopHat = ChunkFunctions.binaryWhiteTopHatZonohedral
-let binaryWhiteTopHatWindowed = ChunkFunctions.binaryWhiteTopHatZonohedralParallel
-let binaryBlackTopHat = ChunkFunctions.binaryBlackTopHatZonohedral
-let binaryBlackTopHatWindowed = ChunkFunctions.binaryBlackTopHatZonohedralParallel
-let binaryGradient = ChunkFunctions.binaryGradientZonohedral
-let binaryGradientWindowed = ChunkFunctions.binaryGradientZonohedralParallel
-let binaryContour = ChunkFunctions.binaryContourZonohedral
-let binaryContourWindowed = ChunkFunctions.binaryContourZonohedralParallel
+    StackChunk.addPoissonNoise<'T> lambda
+let addNormalNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed mean stddev =
+    StackChunk.addNormalNoiseWithSeed<'T> seed mean stddev
+let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed lambda =
+    StackChunk.addPoissonNoiseWithSeed<'T> seed lambda
+let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
+    StackChunk.addSaltAndPepperNoiseWithSeed<'T> seed probability pepper salt
+let binaryDilate = StackChunk.binaryDilateZonohedral
+let binaryErode = StackChunk.binaryErodeZonohedral
+let binaryOpening = StackChunk.binaryOpeningZonohedral
+let binaryClosing = StackChunk.binaryClosingZonohedral
+let binaryWhiteTopHat = StackChunk.binaryWhiteTopHatZonohedral
+let binaryWhiteTopHatWindowed = StackChunk.binaryWhiteTopHatZonohedralParallel
+let binaryBlackTopHat = StackChunk.binaryBlackTopHatZonohedral
+let binaryBlackTopHatWindowed = StackChunk.binaryBlackTopHatZonohedralParallel
+let binaryGradient = StackChunk.binaryGradientZonohedral
+let binaryGradientWindowed = StackChunk.binaryGradientZonohedralParallel
+let binaryContour = StackChunk.binaryContourZonohedral
+let binaryContourWindowed = StackChunk.binaryContourZonohedralParallel
 
 type ObjectConnectivity = StackObjects.ObjectConnectivity
 type ObjectBounds = StackObjects.ObjectBounds

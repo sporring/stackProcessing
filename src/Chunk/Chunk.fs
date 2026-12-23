@@ -163,155 +163,6 @@ type Histogram<'T when 'T: comparison> =
     { Counts: Map<'T, uint64>
       Binning: HistogramBinning option }
 
-module NativeSp =
-    [<Literal>]
-    let LibraryPath = "lowlevel"
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_inplace")>]
-    extern int fftwfComplexXYInplace(
-        nativeint interleaved,
-        int width,
-        int height,
-        int inverse)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_inv_fftwf_complex_xy_inplace")>]
-    extern int invFftwfComplexXYInplace(
-        nativeint interleaved,
-        int width,
-        int height)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_xy_to_complex")>]
-    extern int fftwfRealXYToComplex(
-        nativeint real,
-        nativeint interleaved,
-        int width,
-        int height)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_xy_plan_create")>]
-    extern nativeint fftwfRealXYPlanCreate(
-        nativeint real,
-        nativeint interleaved,
-        int width,
-        int height)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_xy_plan_execute")>]
-    extern int fftwfRealXYPlanExecute(
-        nativeint plan,
-        nativeint real,
-        nativeint interleaved)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_xy_plan_destroy")>]
-    extern void fftwfRealXYPlanDestroy(
-        nativeint plan)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_to_real_plan_create")>]
-    extern nativeint fftwfComplexXYToRealPlanCreate(
-        nativeint interleaved,
-        nativeint real,
-        int width,
-        int height)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_to_real_plan_execute")>]
-    extern int fftwfComplexXYToRealPlanExecute(
-        nativeint plan,
-        nativeint interleaved,
-        nativeint real)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_to_real_plan_destroy")>]
-    extern void fftwfComplexXYToRealPlanDestroy(
-        nativeint plan)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_plan_create")>]
-    extern nativeint fftwfComplexXYPlanCreate(
-        nativeint interleaved,
-        int width,
-        int height,
-        int inverse)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_plan_execute")>]
-    extern int fftwfComplexXYPlanExecute(
-        nativeint plan,
-        nativeint interleaved)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_xy_plan_destroy")>]
-    extern void fftwfComplexXYPlanDestroy(
-        nativeint plan)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_z_inplace")>]
-    extern int fftwfComplexZInplace(
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth,
-        int inverse)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_inv_fftwf_complex_z_inplace")>]
-    extern int invFftwfComplexZInplace(
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_z_to_complex")>]
-    extern int fftwfRealZToComplex(
-        nativeint real,
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_z_plan_create")>]
-    extern nativeint fftwfComplexZPlanCreate(
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth,
-        int inverse)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_z_plan_execute")>]
-    extern int fftwfComplexZPlanExecute(
-        nativeint plan,
-        nativeint interleaved)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_z_plan_destroy")>]
-    extern void fftwfComplexZPlanDestroy(
-        nativeint plan)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_complex_3d_inplace")>]
-    extern int fftwfComplex3DInplace(
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth,
-        int inverse)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_inv_fftwf_complex_3d_inplace")>]
-    extern int invFftwfComplex3DInplace(
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth)
-
-    [<DllImport(LibraryPath, EntryPoint = "sp_fftwf_real_3d_to_complex")>]
-    extern int fftwfReal3DToComplex(
-        nativeint real,
-        nativeint interleaved,
-        int width,
-        int height,
-        int depth)
-
-    let ensureAvailable () =
-        let mutable handle = nativeint 0
-        let searchPath = Nullable(DllImportSearchPath.AssemblyDirectory)
-        if NativeLibrary.TryLoad(LibraryPath, typeof<ChunkLayout>.Assembly, searchPath, &handle) then
-            NativeLibrary.Free(handle)
-        else
-            invalidOp "Native StackProcessing helper 'lowlevel' was not found. Build it with lowlevel/build.sh or lowlevel/build.ps1 so the platform library is placed in the solution lib directory and copied to the application output."
-
-    let checkStatus operation status =
-        if status <> 0 then
-            invalidOp $"{operation} failed in native helper with status {status}."
-
 module Histogram =
     let ofMap counts =
         { Counts = counts
@@ -548,20 +399,12 @@ let foldi (folder: 'State -> int -> 'T -> 'State) (state: 'State) (chunk: Chunk<
         i <- i + 1
     acc
 
-let private checkedIntDimension name value =
-    if value > uint64 Int32.MaxValue then
-        invalidArg name $"Chunk dimension must fit in Int32 for managed indexing, got {value}."
-    int value
-
 let private checkedComponents components =
     if components = 0u then
         invalidArg "components" "Vector chunks require at least one component."
     if uint64 components > uint64 Int32.MaxValue then
         invalidArg "components" $"Vector chunk component count must fit in Int32, got {components}."
     int components
-
-let private spatialCount (width: int) (height: int) (depth: int) =
-    width * height * depth
 
 let private vectorStorageSize (width, height, depth) components =
     let c = uint64 components
@@ -606,31 +449,6 @@ let vectorComponent<'T when 'T: equality> (componentId: uint) (vector: VectorChu
 let ofChunk<'T when 'T: equality> (chunk: Chunk<'T>) : VectorChunk<'T> =
     { SpatialSize = chunk.Size
       Components = [| incRef chunk |] }
-
-let private ofChunkWithComponents<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> components (chunk: Chunk<'T>) : VectorChunk<'T> =
-    let componentCount = checkedComponents components
-    let width, height, depth = chunk.Size
-    if width % uint64 componentCount <> 0UL then
-        invalidArg "chunk" $"ofChunk expected width {width} to be divisible by component count {components}."
-    let spatialSize = width / uint64 componentCount, height, depth
-    let output = createVectorChunk<'T> spatialSize components
-    try
-        let inputPixels = span<'T> chunk
-        let spatialWidth, spatialHeight, spatialDepth = spatialSize
-        let count =
-            spatialCount
-                (checkedIntDimension "width" spatialWidth)
-                (checkedIntDimension "height" spatialHeight)
-                (checkedIntDimension "depth" spatialDepth)
-        for c in 0 .. componentCount - 1 do
-            let outputPixels = span<'T> output.Components[c]
-            for i in 0 .. count - 1 do
-                outputPixels[i] <- inputPixels[vectorFlatIndex i componentCount c]
-        output
-    with
-    | _ ->
-        decRefVector output
-        reraise()
 
 let toChunk<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (vector: VectorChunk<'T>) =
     validateVectorStorage "vector" vector

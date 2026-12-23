@@ -8,7 +8,8 @@ errors or shelved capabilities.
 
 - `Chunk.create`, `Chunk.incRef`, `Chunk.decRef`, typed spans, `map`, `mapi`,
   `iter`, `iteri`, `fold`, and `foldi`.
-- `ChunkFunctions` owns image-processing algorithms. `Chunk` stays structural:
+- `StackChunk` stages use ChunkProcessing and `ChunkCore.ChunkFunctions`.
+  `Chunk` stays structural:
   ownership, spans, indexing helpers, shape, and boundary conversions.
 - Preferred storage types are `uint8`, `uint16`, `float32`, and
   complex64-interleaved `float32` where the algorithm supports them.

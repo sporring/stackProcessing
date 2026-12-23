@@ -1,6 +1,10 @@
 *.dll
 .DS_Store
 *.dylib
+/lib/libchunkprocessing_ffi.so
+/lib/libchunkprocessing_tiff.so
+/lib/libchunkprocessing_zarr.so
+/lib/libchunkprocessing_hdf5.so
 *.fs~
 *.out
 **/bin

@@ -22,18 +22,6 @@
     </Target>
 -->
 
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
-      <None Include="../../lib/lowlevel.dll" Condition="Exists('../../lib/lowlevel.dll')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-    
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-      <None Include="../../lib/liblowlevel.so" Condition="Exists('../../lib/liblowlevel.so')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-
-    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX'))">
-      <None Include="../../lib/liblowlevel.dylib" Condition="Exists('../../lib/liblowlevel.dylib')" CopyToOutputDirectory="PreserveNewest" />
-    </ItemGroup>
-    
     <ItemGroup>
         <ProjectReference Include="../Chunk/Chunk.Core.fsproj" />
         <ProjectReference Include="../SlimPipeline/SlimPipeline.fsproj" />

@@ -64,13 +64,22 @@ switch char(args.operation)
         out = uint8(imdilate(volume >= 128, se));
     case "connectedComponents"
         components = bwconncomp(volume >= 128, 6);
-        out = uint8(mod(labelmatrix(components), 256));
+        if components.NumObjects > double(intmax("uint32"))
+            error("Component count exceeds UInt32 label capacity");
+        end
+        out = labelmatrix(components);
     otherwise
         error("unsupported operation %s", args.operation);
 end
 
+writeLabels = strcmp(args.operation, "connectedComponents");
 for i = 1:size(out, 3)
-    writeTiffSlice(out(:, :, i), fullfile(args.output, files(i).name));
+    slice = out(:, :, i);
+    if writeLabels
+        % labelmatrix selects the smallest type. Widen only one slice at a time.
+        slice = uint32(slice);
+    end
+    writeTiffSlice(slice, fullfile(args.output, files(i).name));
 end
 writeInternalSeconds(toc(internalTimer));
 end

@@ -15,6 +15,7 @@ CHUNK_SIZES="${CHUNK_SIZES:-64,128,256}"
 SHAPE="${SHAPE:-1024x1024x1024}"
 PIXEL_TYPE="${PIXEL_TYPE:-UInt8}"
 WORKERS="${WORKERS:-3}"
+export STACKPROCESSING_TIFF="${STACKPROCESSING_TIFF:-chunkprocessing}"
 DATE_STAMP="${DATE_STAMP:-$(date +%Y%m%d)}"
 
 RAW="benchmarks/results/raw.zarr-chunk-fast.csv"

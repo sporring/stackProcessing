@@ -7,13 +7,16 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="../../lib/lowlevel.dll" Condition="$([MSBuild]::IsOSPlatform('Windows')) and Exists('../../lib/lowlevel.dll')" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../lib/liblowlevel.so" Condition="$([MSBuild]::IsOSPlatform('Linux')) and Exists('../../lib/liblowlevel.so')" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../lib/liblowlevel.dylib" Condition="$([MSBuild]::IsOSPlatform('OSX')) and Exists('../../lib/liblowlevel.dylib')" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <InternalsVisibleTo Include="StackProcessing.Core" />
+    <InternalsVisibleTo Include="StackProcessing.Tests" />
     <Compile Include="Chunk.fs" />
+    <Compile Include="NativeKernels.fs" />
+    <Compile Include="ChunkLayoutOps.fs" />
+    <Compile Include="ChunkFft.fs" />
+    <Compile Include="ChunkScalarOps.fs" />
+    <Compile Include="ChunkHistogram.fs" />
+    <Compile Include="ChunkReplay.fs" />
+    <Compile Include="ChunkFilters.fs" />
     <Compile Include="ChunkFunctions.fs" />
   </ItemGroup>
 

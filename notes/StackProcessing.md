@@ -1,7 +1,7 @@
 # StackProcessing
 
 `StackProcessing` is the Chunk-based image-stream DSL. It binds `Chunk<'T>` and
-`ChunkFunctions` to `SlimPipeline` stages, plans, cost models, graph metadata,
+`StackChunk` to `SlimPipeline` stages, plans, cost models, graph metadata,
 IO, Studio lowering, Probe, and samples.
 
 The user-facing module is [src/StackProcessing/StackProcessing.fs](/Users/jrh630/repositories/stackProcessing/src/StackProcessing/StackProcessing.fs:1).
@@ -123,10 +123,11 @@ marching cubes, affine resampling, and object workflows.
 
 ## Chunk Algorithms
 
-`ChunkFunctions` owns algorithmic image-processing code. The StackProcessing
-Core modules arrange those functions into streaming stages:
+ChunkProcessing supplies [numerical kernels](../docs/CHUNKPROCESSING.md#what-is-wired-up)
+through borrowed spans. `ChunkCore.ChunkFunctions` remains the direct chunk
+API. StackProcessing.Core owns the streaming stages:
 
-- `StackChunk`: small Chunk stage helpers and public aliases.
+- `StackChunk` (formerly global `ChunkFunctions`): chunk stages and reducers.
 - `StackConvolve`: fixed-kernel, single-axis, and separable convolution stages.
 - `StackMedian`: median filters and native nth-element median stages.
 - `StackBinaryMorphology`: zonohedral binary morphology, binary contour,

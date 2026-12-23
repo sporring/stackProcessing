@@ -15,7 +15,7 @@
         { "key": "type", "value": "Float32", "useInput": false },
         { "key": "sigma", "value": "3.0", "useInput": false },
         { "key": "rho", "value": "1.5", "useInput": false },
-        { "key": "k", "value": "0.04", "useInput": false },
+        { "key": "k", "value": "0.005", "useInput": false },
         { "key": "threshold", "value": "0.1", "useInput": false },
         { "key": "stride", "value": "16", "useInput": false } ] },
     { "id": "write", "functionId": "WritePointSet", "x": 580.0, "y": 120.0,
