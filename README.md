@@ -52,23 +52,24 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK. The build restores [ChunkProcessing 0.1.0](docs/CHUNKPROCESSING_NUGET.md)
-and its TIFF, Zarr and HDF5 packages from NuGet. No Rust toolchain, Python
-installation, ChunkProcessing checkout or native build is needed.
+Install the .NET 10 SDK and Rust with Cargo. The default build uses
+[ChunkProcessing from source](docs/CHUNKPROCESSING_NUGET.md#source-development).
+Use a checkout containing the six-connected slab labelling bindings and
+matching native exports. The published 0.1.0 numerical package is too old.
 Zarr.NET is still a separate project dependency for metadata and other profiles.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
+git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 cd stackProcessing
+dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true -p:WithHdf5=true
 dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
 For another Zarr.NET location set `ZarrNetProject` to the absolute path of
-`Zarr.NET.csproj`. For [ChunkProcessing development from source](docs/CHUNKPROCESSING_NUGET.md#source-development),
-set `ChunkProcessingMode=Source` and prepare the local bindings before building.
-Both modes use the same numerical backend.
+`Zarr.NET.csproj`. Repeat the preparation step after updating ChunkProcessing.
 
 TIFF defaults to BitMiracle.LibTiff.NET, with no system LibTIFF dependency.
 For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),
@@ -162,8 +163,7 @@ The important user-level idea is that the workflow is built first and executed o
 
 Thresholds and image comparisons produce a [binary mask](docs/PACKED_BINARY.md).
 Use `toBinary` for existing 0/1 bytes and `fromBinary` before a byte consumer
-such as `write`. With the development bindings, consecutive binary stages
-stay bit-packed. The published 0.1.0 build still uses bytes.
+such as `write`. Consecutive binary stages stay bit-packed.
 
 ```fsharp
 let volume =

@@ -18,7 +18,6 @@ type Window<'T> = SlimPipeline.Window<'T>
 type ChunkLayout = ChunkPrimitive.ChunkLayout
 type ChunkIndex = ChunkPrimitive.ChunkIndex
 type Chunk<'T when 'T: equality> = ChunkPrimitive.Chunk<'T>
-#if CHUNKPROCESSING_PACKED
 /// Logical pixel dimensions are distinct from the pooled storage's row pitch.
 type PackedMask internal (width:uint64, words:Chunk<uint64>) =
     member internal _.Words = words
@@ -27,13 +26,11 @@ type PackedMask internal (width:uint64, words:Chunk<uint64>) =
     member _.SourceDepth = words.SourceDepth
     member _.ByteLength = words.ByteLength
     interface IDisposable with member _.Dispose() = ChunkPrimitive.decRef words
-#endif
 type LocatedChunk<'T when 'T: equality> = ChunkPrimitive.LocatedChunk<'T>
 type EncodedLocatedChunk = ChunkPrimitive.EncodedLocatedChunk
 type VectorChunk<'T when 'T: equality> = ChunkPrimitive.VectorChunk<'T>
 type SpectralLayout = ChunkPrimitive.SpectralLayout
 type SpectralChunk = ChunkPrimitive.SpectralChunk
-type DenseUInt32UnionFind = ChunkPrimitive.DenseUInt32UnionFind
 type ChunkStats = ChunkPrimitive.ChunkStats
 
 type HistogramBinning =
@@ -402,14 +399,12 @@ let private vectorChunkResourceOpsBoxed<'S> : ResourceOps<'S> =
 let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     let valueType = typeof<'S>
 
-#if CHUNKPROCESSING_PACKED
     if valueType = typeof<PackedMask> then
         let words (x:'S) = (unbox<PackedMask> (box x)).Words
         Some { Retain = fun x -> Chunk.incRef (words x) |> ignore
                Release = words >> Chunk.decRef
                MemoryOf = fun x -> Some (uint64 (words x).ByteLength) }
     else
-#endif
     if valueType.IsGenericType then
         let genericType = valueType.GetGenericTypeDefinition()
 

@@ -1,11 +1,10 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
   <PropertyGroup>
-    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">NuGet</ChunkProcessingMode>
+    <!-- Published 0.1.0 lacks six-connected slab labels. -->
+    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">Source</ChunkProcessingMode>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == '' And '$(ChunkProcessingMode)' == 'NuGet'">NuGet</ChunkProcessingStorageMode>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == ''">Files</ChunkProcessingStorageMode>
-    <!-- Published 0.1.0 predates the packed mask API. -->
-    <DefineConstants Condition="'$(ChunkProcessingMode)' == 'Source'">$(DefineConstants);CHUNKPROCESSING_PACKED</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(ChunkProcessingStorageMode)' == 'NuGet'">
     <WithTiff Condition="'$(WithTiff)' == ''">true</WithTiff>

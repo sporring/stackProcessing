@@ -1,6 +1,6 @@
 # Binary streams
 
-In source mode, `Binary` is a distinct pooled mask, not a grayscale image.
+`Binary` is a distinct pooled mask, not a grayscale image.
 Thresholds, range tests and comparisons produce it. Morphology, logic and
 foreground volume consume it. No automatic interpretation of grayscale.
 The logical dimensions, index and source depth survive conversion and each
@@ -54,10 +54,8 @@ Use `writeThick` for thick results rather than the slice writer. An owning mask 
 directly from a drain must be disposed once; normal stages transfer or
 release it, including fork, skip, trim and ignore.
 
-Public NuGet 0.1.0 lacks these packed kernels. In that build `Binary` aliases
-`Chunk<byte>` and the conversion stages are identities, not validators.
-Supply canonical masks in either mode. The XY stages and `maskDifference`
-require the new bindings. No runtime backend selection is involved.
+Supply canonical masks. The packed bindings are required; there is no
+byte alias or runtime backend selection.
 
 The planner currently receives a pixel count rather than row dimensions.
 It conservatively budgets one word per pixel for packed payloads, the

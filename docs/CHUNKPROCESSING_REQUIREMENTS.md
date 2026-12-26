@@ -880,10 +880,10 @@ publish partly transformed outputs or retry after a native execution error.
   ConjugateInto(interleaved, dst) on active Float32 spans, two floats per
   complex value. Test signed-zero phase and ordering. These component
   operations are independent of the packed FFT request above.
-- Components: request LabelSlabInto(maskPlanes, connectivity, labels, parents),
-  FacePairsInto(previous, next, connectivity, pairs) and
-  RelabelInto(labels, lookup, dst) with checked capacity queries for local
-  labels, pairs and scratch. Support 6 and 26 neighbors. Test split/merge
+- Six-connected UInt32 slab labels: integrated `LabelParentLength`,
+  `TryLabelPlaneInto`, `MergeLabelFaces`, `CompactLabels` and `RemapLabels`.
+  StackProcessing retains scheduling, pooled workspace and spool replay.
+  The separate 26-neighbour frontier remains out of scope. Test split/merge
   across diagonal seams, public numbering, long-lived components and bounded
   memory as depth grows. Do not replace the streaming frontier with a
   whole-volume parent array.

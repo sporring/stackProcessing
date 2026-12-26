@@ -626,7 +626,6 @@ let signedDistanceBandNativeParallelCollect workers bandRadius stride : Stage<Ch
         memoryNeed
         id
 
-let connectedComponentsSauf3DUInt8UInt32ArrayUf () = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ArrayUf ()
 let connectedComponentsSauf3DUInt8UInt32 () = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32 ()
 let connectedComponentsSauf3DUInt8UInt32ParallelCollect workers windowSize = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ParallelCollect windowSize workers
 let connectedComponentsSauf3DUInt8 () = StackConnectedComponents.connectedComponentsSauf3DUInt8 ()

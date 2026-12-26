@@ -6,7 +6,7 @@
     <_ChunkProcessingConsumer Condition="'$(_ChunkProcessingDirect)' == 'true' Or '$(MSBuildProjectName)' == 'StackProcessing.Tests' Or '$(MSBuildProjectName)' == 'ZarrPathBench' Or '$(MSBuildProjectName)' == 'ChunkBackend'">true</_ChunkProcessingConsumer>
   </PropertyGroup>
   <ItemGroup Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
-    <PackageReference Include="ChunkProcessing" Version="[0.1.0]" />
+    <PackageReference Include="ChunkProcessing" Version="[$(ChunkProcessingVersion)]" />
   </ItemGroup>
   <PropertyGroup Condition="'$(_ChunkProcessingConsumer)' == 'true'">
     <ChunkProcessingNativeName Condition="$([MSBuild]::IsOSPlatform('Windows'))">chunkprocessing_ffi.dll</ChunkProcessingNativeName>
@@ -39,6 +39,11 @@
     <None Include="$(ChunkProcessingZarr)" Condition="Exists('$(ChunkProcessingZarr)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(ChunkProcessingHdf5)" Condition="Exists('$(ChunkProcessingHdf5)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="RequireSlabLabels" BeforeTargets="CollectPackageReferences;ResolveAssemblyReferences"
+          Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
+    <Error Condition="'$(ChunkProcessingVersion)' == '' Or '$(ChunkProcessingVersion)' == '0.1.0'"
+           Text="ChunkProcessing 0.1.0 lacks six-connected slab labels. Use Source mode or supply ChunkProcessingVersion for a compatible numerical package." />
+  </Target>
   <Target Name="CheckChunkProcessingRestore" AfterTargets="ResolvePackageAssets"
           Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(DesignTimeBuild)' != 'true'">
     <!-- Compare complements over the same ordered list, independent of restore order. -->

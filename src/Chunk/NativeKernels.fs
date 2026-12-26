@@ -477,21 +477,13 @@ let planeBytes (c:Chunk<'T>) =
        Checked.(*) bytes d <> uint64 c.ByteLength then
         Interlocked.Increment(&errors) |> ignore
         invalidArg "chunk" "Chunk dimensions and active byte length disagree."
-#if !CHUNKPROCESSING_PACKED
-    if d<>1UL then invalidArg "chunk" "Multi-plane input requires the offset-enabled ChunkProcessing binding."
-#endif
     int bytes
 
 let borrowAt z (c:Chunk<'T>) planeBytes (local:uint64) =
     let offset = Checked.(*) local (uint64 planeBytes)
     if planeBytes <= 0 || c.ByteLength < planeBytes || offset > uint64 (c.ByteLength-planeBytes) then
         invalidArg "local" "Plane outside the active chunk."
-#if CHUNKPROCESSING_PACKED
     Plane(z,c.Bytes,int offset,planeBytes)
-#else
-    if offset <> 0UL then invalidArg "local" "Plane offsets unavailable."
-    Plane(z,c.Bytes,planeBytes)
-#endif
 
 let planeSpan (dst:Chunk<'T>) (local:int) =
     let _,_,d = dst.Size

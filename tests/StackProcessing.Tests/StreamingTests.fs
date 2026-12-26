@@ -69,7 +69,6 @@ let private interrupted name makeStage releaseOutput =
 
 let suite =
     testList "Streaming ownership" [
-#if CHUNKPROCESSING_PACKED
         testCase "ordinary DSL keeps a threshold and morphology chain packed" <| fun _ ->
             Chunk.resetStats ()
             let make _ =
@@ -321,7 +320,6 @@ let suite =
             Expect.throws (fun () ->
                 source 1 (fun _ -> a,b) |> apply StackProcessing.maskOr |> drain |> ignore) "Logical shape mismatch"
             checkPool ()
-#endif
         testCase "forkChunk releases unconsumed owners immediately after taking one pair" <| fun _ ->
             let identity name = Stage.map name (fun _ (c:Chunk<byte>) -> c) id id
             let pipe = (forkChunk (identity "left", identity "right")).Build()
@@ -608,6 +606,47 @@ let suite =
                 Expect.isNonEmpty expected "Exercise actual peaks"
                 for stride in [1u;7u] do
                     Expect.equal (run stride) expected "Same coordinates, order and scores"
+
+        testCase "slab estimate includes parent rentals only for active workers" <| fun _ ->
+            let estimate workers =
+                let stage = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ParallelCollect 2 workers
+                stage.MemoryNeed (Single 4096UL)
+            // 2048 starts plus background rounds to 4096 UInt32 slots per worker.
+            Expect.equal (estimate 2) (Single (9UL*4096UL*2UL + 4UL*(1024UL + 2UL*4096UL))) "Slabs, global table and workers"
+            Expect.equal (estimate 5) (estimate 2) "At most one worker per plane"
+
+        testCase "slab labels grow through checkerboards and keep empty pieces separate" <| fun _ ->
+            let width = 4096
+            let input z =
+                let c = Chunk.create<byte> (uint64 width, 1UL, 1UL)
+                for x in 0 .. width-1 do
+                    c.Bytes[x] <- if z >= 6 && z < 12 || (x+z)%2 <> 0 then 0uy else 255uy
+                c
+            for size, workers in [16,1; 6,2; 3,5] do
+                Chunk.resetStats ()
+                let stage = StackConnectedComponents.connectedComponentsSauf3DUInt8UInt32ParallelCollect size workers
+                let before = KernelBackend.snapshot()
+                let mutable next = 0u
+                let mutable z = 0
+                source 13 input |> apply stage
+                |> AsyncSeq.iter (fun c ->
+                    try
+                        let labels = Chunk.span c
+                        for x in 0 .. width-1 do
+                            let expected =
+                                if (z < 6 || z >= 12) && x%2 = z%2 then
+                                    next <- next + 1u
+                                    next
+                                else 0u
+                            if labels[x] <> expected then failtest $"Incorrect ID at ({x},0,{z})"
+                        z <- z + 1
+                    finally Chunk.decRef c)
+                |> Async.RunSynchronously
+                Expect.equal z 13 "Final partial slab"
+                let after = KernelBackend.snapshot()
+                Expect.isGreaterThanOrEqual (after.Calls-before.Calls) 27L "Native scan, compaction and remapping"
+                Expect.equal after.Errors before.Errors "Capacity growth is not a native error"
+                checkPool ()
 
         testCase "slab labels replay late bridges without retaining the label volume" <| fun _ ->
             Chunk.resetStats ()

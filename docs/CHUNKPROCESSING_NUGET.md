@@ -1,25 +1,18 @@
 # ChunkProcessing packages and source development
 
-**Development numerical baseline:** the [CPU audit](../benchmarks/ChunkBackend/CpuAudit/README.md)
-targets ChunkProcessing `bbe6819`. Source mode now additionally requires
-the [packed mask, offset and XY bindings](PACKED_BINARY.md) from
-`ceaf0e2` and matching native exports. The same binary pipeline syntax uses
-packed masks in source mode and byte masks with 0.1.0. Until the numerical update is released,
-use source mode for validation. The 0.1.0 numerical package predates the Int32
-convolution and wide stretch precision changes and cannot satisfy those tests.
-Update the package pin and recheck all runtime assets when the release is available.
+**Default: [source development](#source-development).** Use matched managed
+and native builds with six-connected slab labelling (including
+`Native.TryLabelPlaneInto`), packed masks and plane offsets. The first
+integration used the ChunkProcessing working tree based on `68465b7`,
+including then-uncommitted changes. That commit alone is not sufficient.
+Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
+or set `ZarrNetProject` to its absolute project path.
 
-StackProcessing restores four public NuGet packages pinned to `[0.1.0]`:
-`ChunkProcessing` (numerics, FFT and managed storage APIs),
-`ChunkProcessing.Zarr`, `ChunkProcessing.Tiff` and `ChunkProcessing.Hdf5`.
-Use the .NET 10 SDK with nuget.org enabled. No Python wheel, Cargo, local
-feed or ChunkProcessing checkout is needed. Keep [Zarr.NET](../README.md#install-and-run-studio)
-alongside StackProcessing or set `ZarrNetProject` to its absolute project path.
-
-```bash
-dotnet build StackProcessing.sln -c Release
-dotnet test StackProcessing.sln -c Release --no-build
-```
+The public 0.1.0 numerical package is not supported. The 0.1.0 acceptance
+results below are historical. To test a future compatible package, set
+`ChunkProcessingMode=NuGet` and `ChunkProcessingVersion` to its exact
+version. The separate storage package pins are unchanged. Recheck all
+runtime assets before returning to NuGet by default.
 
 If you tested candidates under the same version, use a fresh `NUGET_PACKAGES`
 directory and remove temporary feed settings first. NuGet can reuse an existing
@@ -30,8 +23,8 @@ builds started by Studio.
 
 | ChunkProcessingMode | ChunkProcessingStorageMode | Inputs |
 |---|---|---|
-| NuGet (default) | NuGet (automatic) | Public numerical and storage packages |
-| Source | Files (automatic) | Prepared local wrapper and native libraries |
+| NuGet | NuGet (automatic) | Explicit numerical version and storage packages |
+| Source (default) | Files (automatic) | Prepared local wrapper and native libraries |
 | NuGet | Files (explicit) | Numerical package and separately prepared storage |
 
 ## Source development
@@ -50,8 +43,6 @@ On PowerShell use `$env:ChunkProcessingMode = 'Source'`. Alternatively pass
 `-p:ChunkProcessingMode=Source` to each command. Preparation stages the
 wrapper and libraries in `lib/`. Set `ChunkProcessingRoot` on the preparation
 command for another checkout. Repeat after changing the kernels or bindings.
-Preparation alone does not switch the solution to Source mode.
-Return to public packages by unsetting the mode and restoring again.
 
 Source mode also accepts absolute paths in `ChunkProcessingAssembly` and
 `ChunkProcessingNative`. Files mode stages available storage libraries from

@@ -36,7 +36,6 @@ let private binaryPasses erode radius workers =
     let name = if erode then "Erode" else "Dilate"
     Native.BinaryPlan(op,radius) |> bytePasses name workers
 
-#if CHUNKPROCESSING_PACKED
 let private xy op radius =
     if radius > 32u then invalidArg "radius" "Binary morphology supports radii 0 through 32."
     KernelBackend.require "XY morphology" true
@@ -46,7 +45,6 @@ let binaryErodeXY radius = xy BinaryFilter.Erode radius
 let binaryDilateXY radius = xy BinaryFilter.Dilate radius
 let binaryOpeningXY radius = xy BinaryFilter.Open radius
 let binaryClosingXY radius = xy BinaryFilter.Close radius
-#endif
 
 let private binaryStage erode radius workers : Stage<Chunk<byte>,Chunk<byte>> =
     if radius > 32u then invalidArg "radius" "Binary morphology supports radii 0 through 32."
@@ -121,7 +119,6 @@ let binaryContourZonohedralParallel (_fullyConnected: bool) windowSize : Stage<C
     forkChunk (Stage.map $"chunkBinaryContourZonohedral.parallel{windowSize}.input" (fun _ chunk -> chunk) id id, binaryErodeZonohedralParallel 1u windowSize)
     --> binaryDifferenceStage $"chunkBinaryContourZonohedral.parallel{windowSize}"
 
-#if CHUNKPROCESSING_PACKED
 module Packed =
     open ChunkProcessing
     open ChunkCore.NativeKernels
@@ -271,4 +268,3 @@ module Packed =
             return total
         }
         Stage.reduce "packed.objectVolume" reduce Streaming packedBytes (fun _ -> 1UL)
-#endif

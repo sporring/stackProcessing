@@ -18,16 +18,16 @@ The current Chunk path lives in
 
 Important pieces:
 
-- `labelConnectedComponentsSliceSauf3DArrayUf`
-  labels one 2D `uint8` slice into a `uint32` label slice.
-- It scans every foreground voxel and considers west, north, and previous-slice
-  same-position candidates.
-- `DenseUInt32UnionFind` stores provisional equivalences.
-- `compactConnectedComponentLabelsArrayUf` compacts provisional labels at the
-  end of the retained stack/window.
-- `connectedComponentsSauf3DUInt8UInt32ParallelCollect`
-  windows slices into slabs, labels slabs in parallel, and later stitches
-  touching labels across slab boundaries.
+- `connectedComponentsSauf3DUInt8UInt32ParallelCollect` takes one slab at a
+  time and splits it into consecutive worker pieces.
+- ChunkProcessing's `TryLabelPlaneInto` labels a borrowed byte plane into
+  a pooled UInt32 plane, using west, north and previous-plane neighbours.
+- `LabelParents` rents one table per worker. `CompactLabels` turns its
+  active prefix into the map used by `RemapLabels`. Separate tables join
+  pieces and slabs via `MergeLabelFaces` in original order.
+- The planner estimates the image slabs and initial table rentals. Growth
+  with provisional IDs and the sum of local counts is data-dependent.
+  Earlier slabs are spooled to disk until all bridges have been seen.
 
 This is already a good streaming-friendly baseline, but it still performs
 voxel-level tests, voxel-level label writes, and full-boundary stitching.
@@ -204,20 +204,11 @@ current voxel path this may still require scanning `width * height`, but it can
 avoid reloading whole label chunks if the frontier is already captured during
 labeling. For block paths the frontier is naturally smaller.
 
-### Option E: Native/C++ Hot Loop
+### Option E: Native hot loop (implemented in Rust)
 
-Connected components is branch-heavy and union-find-heavy. If managed F# loops
-remain expensive after block experiments, a native Chunk kernel may make sense.
-
-Candidate native boundary:
-
-- input: one slab of `uint8` slices,
-- output: `uint32` label slices plus compact frontier metadata,
-- implementation: C++ block/SAUF/BUF variant,
-- StackProcessing keeps ownership of Chunk buffers and staging.
-
-This should come after the managed prototypes have clarified the best
-algorithmic shape.
+See the [end-to-end comparison](../benchmarks/results/labels-68465b7/README.md).
+Future numerical experiments belong in ChunkProcessing. StackProcessing
+controls worker partitions, ownership, scheduling and ordered replay.
 
 ## Benchmark Plan
 

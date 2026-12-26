@@ -7601,11 +7601,7 @@ let private runTiffSeries opts =
         match optional "mask-layout" "byte" opts with
         | "byte" -> false
         | "packed" when pixelType = UInt8 && (operation = "dilate" || operation = "dilate-zonohedral") ->
-#if CHUNKPROCESSING_PACKED
             true
-#else
-            failwith "Packed dilation requires a source build with the packed bindings."
-#endif
         | _ -> invalidArg "mask-layout" "Expected byte, or packed for UInt8 dilation."
     if workers < 1 then invalidArg "workers" "Expected a positive worker count."
     let token = Threading.CancellationToken.None
@@ -7637,7 +7633,6 @@ let private runTiffSeries opts =
         >=> StackChunk.threshold<uint8> level
         >=> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers window
         |> publish
-#if CHUNKPROCESSING_PACKED
     | "dilate", UInt8 when packed ->
         src |> read<uint8> input ".tiff"
         >=> thresholdRange level infinity >=> binaryDilate radius >=> fromBinary |> publish
@@ -7645,7 +7640,6 @@ let private runTiffSeries opts =
         src |> read<uint8> input ".tiff"
         >=> threshold level >=> StackBinaryMorphology.Packed.dilateParallel radius workers
         >=> fromBinary |> publish
-#endif
     | "dilate", UInt8 ->
         src |> read<uint8> input ".tiff" >=> StackChunk.thresholdRange level infinity >=> StackChunk.binaryDilateZonohedral radius |> publish
     | "dilate-range-control", UInt8 ->

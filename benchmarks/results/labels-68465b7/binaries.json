@@ -1,0 +1,10 @@
+{
+  "StackProcessing.Benchmarks.dll": "3e4ed7257578cb1441e2554d18603a04885053d0b9110b1e392caa28a6a794ad",
+  "StackProcessing.Core.dll": "9ceefa906c0ca8748be9c813f551ebb768a13009e11ffe9245175b996e124dec",
+  "Chunk.Core.dll": "adcbf2fe1afcb11d6752ed22dca4ab06482508b8473f28e8b6bd347f7689fa3b",
+  "StackProcessing.dll": "d390e4efe0e1fd1415bb217b109ef92cdd836a0a485414ba1633700e71efe5a3",
+  "ChunkProcessing.dll": "c92b7c65e390b2a9d6b1ee76ddd85256e1ec148857c2d738925cd79ac6b96dd4",
+  "libchunkprocessing_ffi.dylib": "4c24119e00e8569631b2a8dd3598e6eb4896967abec15a4a4966e07c2040c351",
+  "libchunkprocessing_tiff.dylib": "a52bf1f34c95c69a1ec064be5b3b2211764fefa719102fb6230a866a54429172",
+  "libchunkprocessing_zarr.dylib": "80fc850d3da4930afb96fc27fe71545be7a5d474233f2113f09c5e7aa39c38ef"
+}

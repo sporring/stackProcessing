@@ -50,17 +50,10 @@ let sinkList = StackCore.sinkList
 let drain = StackCore.drain
 let identity<'T> : Stage<'T, 'T> = StackCore.identityStage "identity"
 
-#if CHUNKPROCESSING_PACKED
 module Packed = StackBinaryMorphology.Packed
 type Binary = StackCore.PackedMask
 let toBinary = Packed.pack
 let fromBinary = Packed.unpack
-#else
-// The released 0.1.0 package only supports byte masks.
-type Binary = Chunk<byte>
-let toBinary = identity<Chunk<byte>>
-let fromBinary = identity<Chunk<byte>>
-#endif
 let windowSkipTakeM outputStart outputCount = StackCore.windowSkipTakeM outputStart outputCount
 let skip count = StackCore.skip count
 let take count = StackCore.take count
@@ -365,11 +358,7 @@ let histogramEqualization<'T, 'H when 'T: equality and 'T: comparison and 'T: (n
 let quantiles quantileValues histogram =
     StackChunk.quantiles quantileValues (box histogram)
 let computeStats<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> () = StackChunk.computeStats<'T> ()
-#if CHUNKPROCESSING_PACKED
 let objectVolume = Packed.objectVolume
-#else
-let objectVolume = StackChunk.objectVolume
-#endif
 let sumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> projectionKind =
     StackChunk.chunkSumProjection<'T> projectionKind
 
@@ -617,23 +606,15 @@ let otsuThreshold () : Stage<'H, float> =
 
 let finiteDiffKernel1D = StackChunk.finiteDiffKernel1D
 let threshold<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (threshold: IConvertible) =
-#if CHUNKPROCESSING_PACKED
     if typeof<'T> = typeof<uint16> then
         unbox<Stage<Chunk<'T>,Binary>> (box (Packed.threshold threshold))
     else StackChunk.threshold<'T> threshold --> toBinary
-#else
-    StackChunk.threshold<'T> threshold
-#endif
 let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (lower: double) (upper: double) =
-#if CHUNKPROCESSING_PACKED
     // Match thresholdRange's Float32 bounds, including lower bounds above max.
     let last = float32 UInt16.MaxValue
     if typeof<'T> = typeof<uint16> && float32 lower <= last && last <= float32 upper then
         threshold<'T> (double (float32 lower))
     else StackChunk.thresholdRange<'T> lower upper --> toBinary
-#else
-    StackChunk.thresholdRange<'T> lower upper
-#endif
 let thresholdZarrChunksUInt8 = StackChunk.thresholdLocatedNativeUInt8
 let sqrt<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'T>, Chunk<'T>> =
     if typeof<'T> = typeof<float32> then
@@ -784,7 +765,6 @@ let inline mulPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
 let inline divPair<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType and 'T: (static member ( / ) : 'T * 'T -> 'T)> = StackChunk.divide<'T>
 let inline maxOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.maximum<'T>
 let inline minOfPair<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.minimum<'T>
-#if CHUNKPROCESSING_PACKED
 let private binaryComparison (direct: Stage<Chunk<uint16>*Chunk<uint16>,Binary>)
                              (bytes: unit -> Stage<Chunk<'T>*Chunk<'T>,Chunk<byte>>) =
     if typeof<'T> = typeof<uint16> then unbox (box direct)
@@ -807,18 +787,6 @@ let maskOr = Packed.maskOr
 let maskXor = Packed.maskXor
 let maskNot = Packed.maskNot
 let maskDifference = Packed.difference
-#else
-let equal<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.equal<'T>
-let notEqual<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.notEqual<'T>
-let greater<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.greater<'T>
-let greaterEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.greaterEqual<'T>
-let less<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.less<'T>
-let lessEqual<'T when 'T: equality and 'T: comparison and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.lessEqual<'T>
-let maskAnd = StackChunk.maskAnd
-let maskOr = StackChunk.maskOr
-let maskXor = StackChunk.maskXor
-let maskNot = StackChunk.maskNot
-#endif
 let convolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
     StackChunk.convolveFixedKernelNativeParallel<'T> kernel stackProcessingWorkers
 let convolveX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
@@ -891,7 +859,6 @@ let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and '
     StackChunk.addPoissonNoiseWithSeed<'T> seed lambda
 let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
     StackChunk.addSaltAndPepperNoiseWithSeed<'T> seed probability pepper salt
-#if CHUNKPROCESSING_PACKED
 let binaryDilateXY = Packed.dilateXY
 let binaryErodeXY = Packed.erodeXY
 let binaryOpeningXY = Packed.openingXY
@@ -908,20 +875,6 @@ let binaryGradient = Packed.gradient
 let binaryGradientWindowed = Packed.gradientParallel
 let binaryContour (_fullyConnected:bool) = Packed.contour ()
 let binaryContourWindowed (_fullyConnected:bool) workers = Packed.contourParallel workers
-#else
-let binaryDilate = StackChunk.binaryDilateZonohedral
-let binaryErode = StackChunk.binaryErodeZonohedral
-let binaryOpening = StackChunk.binaryOpeningZonohedral
-let binaryClosing = StackChunk.binaryClosingZonohedral
-let binaryWhiteTopHat = StackChunk.binaryWhiteTopHatZonohedral
-let binaryWhiteTopHatWindowed = StackChunk.binaryWhiteTopHatZonohedralParallel
-let binaryBlackTopHat = StackChunk.binaryBlackTopHatZonohedral
-let binaryBlackTopHatWindowed = StackChunk.binaryBlackTopHatZonohedralParallel
-let binaryGradient = StackChunk.binaryGradientZonohedral
-let binaryGradientWindowed = StackChunk.binaryGradientZonohedralParallel
-let binaryContour = StackChunk.binaryContourZonohedral
-let binaryContourWindowed = StackChunk.binaryContourZonohedralParallel
-#endif
 
 type ObjectConnectivity = StackObjects.ObjectConnectivity
 type ObjectBounds = StackObjects.ObjectBounds
