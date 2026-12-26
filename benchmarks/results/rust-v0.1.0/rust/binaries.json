@@ -1,0 +1,23 @@
+{
+  "StackProcessing.Benchmarks.dll": "3c7ee9a54eea5dd6d06ac999b928b8f59cf92169eea52fc58eecb72e0a38fc02",
+  "StackProcessing.Core.dll": "879ec2877105d1f3646d363f9e87f44f17328632deb37f951a44c4a510f80f13",
+  "Chunk.Core.dll": "aa625787ba122c9303274a648479d6626f9e90488c493613ae82f830f4851fe7",
+  "StackProcessing.dll": "67b94d97b3b1574d342f0a28286d29dc21ea8eae25eb2d957623266ca9379c50",
+  "ChunkProcessing.dll": "36ec17f2c563328b96f491602935c8a32aece67e24f6c47b1fa0e2118b84147f",
+  "runtimes/linux-x64/native/libchunkprocessing_ffi.so": "b31e8df0384dce192fb232d8e9b3aacc8cefea9ce80b9b2a89b02d0742366699",
+  "runtimes/linux-x64/native/libchunkprocessing_hdf5.so": "45706c67f71a48775c96ef228e8c207bfab68b6acf8f55f909fc77c139fe4ec4",
+  "runtimes/linux-x64/native/libchunkprocessing_tiff.so": "6de6980fe82c31a50aa356c990ffc8468224fcc74c7074765d87abedc6231484",
+  "runtimes/linux-x64/native/libchunkprocessing_zarr.so": "ff3ecaea0723f78bf87d59eec5900139451849605fdc229cb82a6e25765a23ef",
+  "runtimes/osx-arm64/native/libchunkprocessing_ffi.dylib": "1838e9c92095f8e035679e1617cc77e7a38f9a0cb8d356ff0ea191dd92f24957",
+  "runtimes/osx-arm64/native/libchunkprocessing_hdf5.dylib": "19d853e85635d448ca3bdfae5ddfe2a4f6da734e6a5485d7f7f506681d3a8536",
+  "runtimes/osx-arm64/native/libchunkprocessing_tiff.dylib": "cc32bba3e4226be37eb73e99b94e296baf07ae92e1a63c147321d2c98bc2c0ff",
+  "runtimes/osx-arm64/native/libchunkprocessing_zarr.dylib": "5b7ff6b9d1ae4527513dccdc872eb63fe804fca2ce5028b388575bf08424ae94",
+  "runtimes/osx-x64/native/libchunkprocessing_ffi.dylib": "4bdba45a5840c24971523a9728dfe4ec5c0ddca649880b67c20209ec3c8ac2ad",
+  "runtimes/osx-x64/native/libchunkprocessing_hdf5.dylib": "000a73eadff80d65378aca94c784a06ab382548701af1341991aa062babbecb9",
+  "runtimes/osx-x64/native/libchunkprocessing_tiff.dylib": "324026b976ad075eea90af16339bd17be9651ee39c79b690d4f3baf516551fcc",
+  "runtimes/osx-x64/native/libchunkprocessing_zarr.dylib": "1d1d606a705e0c5f266c0fbf0b0ecff9d335743132ec03b1b3a73f369b91d4ed",
+  "runtimes/win-x64/native/chunkprocessing_ffi.dll": "7557f2dd58b981cdb11fcecb6ce12ae2dea7cae375db2aa9ba27bc9a0e24760e",
+  "runtimes/win-x64/native/chunkprocessing_hdf5.dll": "d7d27805e333c6826028c4f519cec844e2f222a9db4984abf2ce0b5adc7334b3",
+  "runtimes/win-x64/native/chunkprocessing_tiff.dll": "84ae3da39ef6dc2452edaf2eaf4e8a5f5ae355b18ae2dcc81ceab7d11da38fcb",
+  "runtimes/win-x64/native/chunkprocessing_zarr.dll": "540752e42f1895ea690f6d2de4d5fa287bf96f17dc3d1bc95e06f5eb2df28e68"
+}

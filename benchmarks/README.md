@@ -121,17 +121,37 @@ bash benchmarks/run_all.sh --repeat 3
 source .venv-benchmarks/bin/activate
 ```
 
-For the LMIP note PDFs, use the report wrapper. It rebuilds the native and
-managed benchmark binaries, reruns the main TIFF matrix, reruns the
-StackProcessing-only Chunk worker sweeps, regenerates summaries and figures,
-and copies the generated PDFs into `notes/LMIP_Optimiser_and_Studio/figures`:
+For the LMIP report, refresh **one participant** at a time. From the
+repository root use the benchmark Python environment (including tifffile,
+NumPy, Zarr and matplotlib). For packed masks use a matching
+[source build](../docs/CHUNKPROCESSING_NUGET.md#source-development)
+of the numerical and storage libraries, then:
 
 ```bash
-bash benchmarks/run_lmip_pdf_benchmarks.sh
+dotnet build benchmarks/StackProcessing.Benchmarks -c Release -p:ChunkProcessingMode=Source
+python benchmarks/tools/run_report.py --tool rust --out tmp/report --dry-run
+python benchmarks/tools/run_report.py --tool rust --out tmp/report --prepare
+python benchmarks/tools/render_report.py --tool rust --out tmp/report
 ```
 
-Use `--dry-run` to inspect the full command sequence without starting the long
-measurements.
+Here `rust` means the complete StackProcessing pipeline with ChunkProcessing,
+not the resident Rust microbenchmarks. Other choices are `itk`, `python`,
+`matlab` (TIFF), and `dask` (OME-Zarr). Only the participant selected by
+`--tool` runs. Supply `--stackprocessing-dll` for an isolated Release build.
+Preparation generates missing inputs only and requires the .NET host for
+TIFF ramps. Reuse prepared inputs for subsequent runs. Use a fresh output
+directory for another build, machine or input set. An interrupted run resumes
+by repeating the same command. Use `--suite tiff --operation dilate --side
+256 --repeat 1` in a **different** directory for a trial.
+
+The runner checkpoints verified launches under `OUT/TOOL`. Rendering requires
+a complete grid, preserves the other participants in `benchmarks/results`
+(override with `--baseline`), and stages CSVs, unrounded per-case rankings
+and PDFs under `OUT/merged/TOOL`. Review before copying the corresponding
+raw and summary CSVs to `benchmarks/results` and active PDFs to
+`../stackProcessingReport/figures`. Update numerical text and tables in
+`body.tex` from the staged results and run `latexmk -pdf main.tex` in the
+report checkout. Neither command modifies the report checkout.
 
 The focused Zarr chunk-size comparison is split from the main wrapper. Run the
 fast-filesystem version locally:
@@ -538,26 +558,14 @@ python3 benchmarks/tools/plot_zarr_chunk_comparison.py \
   --metrics internal,peak
 ```
 
-The report-facing wrapper reruns the StackProcessing Chunk worker sweeps after
-the main TIFF matrix. It also regenerates summaries and copies the main report
-PDFs into `notes/LMIP_Optimiser_and_Studio/figures`. Prefer the wrapper over
-manual CSV replacement or dated refresh recipes for the non-Zarr figures:
-
-```bash
-bash benchmarks/run_lmip_pdf_benchmarks.sh
-```
-
-Useful options:
-
-```bash
-bash benchmarks/run_lmip_pdf_benchmarks.sh --dry-run
-bash benchmarks/run_lmip_pdf_benchmarks.sh --repeat 1 --parallel-repeat 2 --convolve-repeat 1
-```
-
-The wrapper removes and recreates the active report result files before the run.
-Per-case output directories and FFT/Zarr temporaries are pre-cleaned outside
-the wall-clock timer used by `tools/measure.py`, so `wallSeconds` includes
-process/runtime warmup plus the benchmark work, not directory deletion.
+The older `run_lmip_pdf_benchmarks.sh` targets the former in-tree report
+and replaces active result files. Use `tools/run_report.py` instead.
+Each Rust refresh measures 297 TIFF launches, 252 worker-sweep launches,
+nine full-range median launches and 63 OME-Zarr launches. Another 54 byte
+controls alternate order with packed dilation. These controls do not enter
+the rankings. Hashing decoded pixels and deleting temporary output happen
+outside the timer. Repeated hashes check consistency, not independent
+algorithm correctness. Histogram reductions have no image output.
 
 ## Notes on Fairness
 

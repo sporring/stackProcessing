@@ -3701,13 +3701,31 @@ let private prepareScalarSeries outputDir suffix =
             raise (IOException($"ChunkProcessing TIFF requires a new output series in '{outputDir}'."))
     else cleanImageSeriesFiles outputDir suffix
 
-let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: CancellationToken option) options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+// A published series knows its final depth. A streaming stage may only learn
+// that it needs a fourth digit when it receives slice 1000.
+let private seriesPath outputDir (suffix: string) (count: uint64) =
+    let mutable digits = max 3 ((max 1UL count - 1UL).ToString().Length)
+    let mutable format = "D" + string digits
+    let path number = Path.Combine(outputDir, "image_" + number + suffix)
+    let number (fmt: string) (index: int64) = index.ToString(fmt, System.Globalization.CultureInfo.InvariantCulture)
+    fun (index: int64) ->
+        let current = number format index
+        if current.Length > digits then
+            let wider = "D" + string current.Length
+            for previous in 0L .. index - 1L do
+                File.Move(path (number format previous), path (number wider previous))
+            digits <- current.Length
+            format <- wider
+        path current
+
+let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: CancellationToken option) expectedSlices options split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     if not nativeTiff && not split3DChunks && options <> defaultTiffWriteOptions then
         invalidArg "options" "Compressed TIFF writeThickFiles output is not supported for multipage chunk files yet. Use split writeThick or default TIFF options."
 
     Directory.CreateDirectory(outputDir) |> ignore
     let prepared = lazy (prepareScalarSeries outputDir suffix)
+    let fileAt = seriesPath outputDir suffix expectedSlices
     let indexLock = obj()
     let mutable nextSliceIndex = 0L
     let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
@@ -3736,7 +3754,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: Cancel
                     | Some token -> token.ThrowIfCancellationRequested()
                     | None -> ()
                     let sliceIndex = firstSliceIndex + int64 localZ
-                    let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" sliceIndex suffix)
+                    let fileName = fileAt sliceIndex
                     let sliceOffset = localZ * sliceBytes
                     if debug then
                         if depth = 1UL then
@@ -3745,7 +3763,7 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: Cancel
                             printfn $"[writeChunkThick] Saved chunk {idx} local z {localZ} as slice {sliceIndex} to {fileName} as {typeof<'T>.Name}"
                     writeSliceFromOffset fileName chunk width height sliceOffset
             else
-                let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+                let fileName = fileAt idx
                 if debug then
                     printfn $"[writeChunkThick] Saved chunk {idx} with depth {depth} to {fileName} as {typeof<'T>.Name}"
                 writeChunkTiffFile<'T> options fileName chunk
@@ -3766,12 +3784,13 @@ let private writeChunkThickCoreWithOptions<'T when 'T: equality> (series: Cancel
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
 
 let private writeChunkThickCore<'T when 'T: equality> split3DChunks (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> None defaultTiffWriteOptions split3DChunks outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None 0UL defaultTiffWriteOptions split3DChunks outputDir suffix
 
-let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToken option) options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
+let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToken option) expectedSlices options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     ensureDirectTiffChunkWrite<'T> suffix
     Directory.CreateDirectory(outputDir) |> ignore
     let prepared = lazy (prepareScalarSeries outputDir suffix)
+    let fileAt = seriesPath outputDir suffix expectedSlices
     let writeSliceFromOffset = scalarTiffWriterForOptions<'T> series.IsSome options
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<'T>) =
@@ -3784,7 +3803,7 @@ let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToke
             if depth <> 1UL then
                 invalidArg "chunk" $"write expects slice chunks with depth 1. Use writeThick for depth {depth} chunks."
 
-            let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+            let fileName = fileAt idx
             if debug then
                 printfn $"[writeChunkSlices] Saved chunk slice {idx} to {fileName} as {typeof<'T>.Name}"
             writeSliceFromOffset fileName chunk width height 0
@@ -3805,7 +3824,7 @@ let private writeChunkSlicesCore<'T when 'T: equality> (series: CancellationToke
     |> withCostModel (StageCostModel.create memoryModel timeCostModel)
 
 let writeChunkSlicesWithOptions<'T when 'T: equality> options outputDir suffix =
-    writeChunkSlicesCore<'T> None options outputDir suffix
+    writeChunkSlicesCore<'T> None 0UL options outputDir suffix
 
 let private publishSeries outputDir token expectedSlices writeStage (plan: Plan<unit, Chunk<'T>>) =
     if not nativeTiff then invalidOp "Series publication requires STACKPROCESSING_TIFF=chunkprocessing."
@@ -3819,12 +3838,12 @@ let private publishSeries outputDir token expectedSlices writeStage (plan: Plan<
 
 /// Terminal operation for a known-length stack in a new directory under a trusted parent.
 let publishTiffSeries outputDir token (plan: Plan<unit, Chunk<'T>>) =
-    publishSeries outputDir token plan.length (writeChunkSlicesCore (Some token) defaultTiffWriteOptions) plan
+    publishSeries outputDir token plan.length (writeChunkSlicesCore (Some token) plan.length defaultTiffWriteOptions) plan
 
 /// Split thick chunks directly into the private series. Depth counts slices, not chunks.
 let publishThickTiffSeries outputDir token (depth: uint) plan =
     publishSeries outputDir token (uint64 depth)
-        (writeChunkThickCoreWithOptions (Some token) defaultTiffWriteOptions true) plan
+        (writeChunkThickCoreWithOptions (Some token) (uint64 depth) defaultTiffWriteOptions true) plan
 
 let writeChunkSlices<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkSlicesWithOptions<'T> defaultTiffWriteOptions outputDir suffix
@@ -3846,6 +3865,7 @@ let writeComplex64ChunkSlices (outputDir: string) (suffix: string) : Stage<Chunk
         invalidArg "suffix" $"writeComplex64 currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<float32>) =
         cleaned.Force()
@@ -3854,7 +3874,7 @@ let writeComplex64ChunkSlices (outputDir: string) (suffix: string) : Stage<Chunk
             if depth <> 1UL then
                 invalidArg "chunk" $"writeComplex64 expects slice chunks with depth 1. Use writeComplex64Thick for depth {depth} chunks."
 
-            let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+            let fileName = fileAt idx
             if debug then
                 printfn $"[writeComplex64] Saved complex64 chunk slice {idx} to {fileName}"
             writeComplex64TiffSliceFromOffset fileName chunk logicalWidth height 0
@@ -3879,6 +3899,7 @@ let writeComplex128ChunkSlices (outputDir: string) (suffix: string) : Stage<Chun
         invalidArg "suffix" $"writeComplex128 currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<float>) =
         cleaned.Force()
@@ -3887,7 +3908,7 @@ let writeComplex128ChunkSlices (outputDir: string) (suffix: string) : Stage<Chun
             if depth <> 1UL then
                 invalidArg "chunk" $"writeComplex128 expects slice chunks with depth 1. Use writeComplex128Thick for depth {depth} chunks."
 
-            let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+            let fileName = fileAt idx
             if debug then
                 printfn $"[writeComplex128] Saved complex128 chunk slice {idx} to {fileName}"
             writeComplex128TiffSliceFromOffset fileName chunk logicalWidth height 0
@@ -3911,19 +3932,21 @@ let writeChunkThick<'T when 'T: equality> (outputDir: string) (suffix: string) :
     writeChunkThickCore<'T> true outputDir suffix
 
 let writeChunkThickWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> None options true outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None 0UL options true outputDir suffix
 
 let writeChunkThickFiles<'T when 'T: equality> (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
     writeChunkThickCore<'T> false outputDir suffix
 
 let writeChunkThickFilesWithOptions<'T when 'T: equality> options (outputDir: string) (suffix: string) : Stage<Chunk<'T>, unit> =
-    writeChunkThickCoreWithOptions<'T> None options false outputDir suffix
+    writeChunkThickCoreWithOptions<'T> None 0UL options false outputDir suffix
 
 let writeComplex64ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk<float32>, unit> =
     if not (isTiffStackSuffix suffix) then
         invalidArg "suffix" $"writeComplex64Thick currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
+    let mutable nextSlice = 0L
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<float32>) =
         cleaned.Force()
@@ -3934,8 +3957,9 @@ let writeComplex64ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk<
 
             let sliceBytes = int logicalWidth * int height * 2 * sizeof<float32>
             for localZ in 0 .. int depth - 1 do
-                let sliceIndex = idx + int64 localZ
-                let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" sliceIndex suffix)
+                let sliceIndex = nextSlice
+                nextSlice <- nextSlice + 1L
+                let fileName = fileAt sliceIndex
                 let sliceOffset = localZ * sliceBytes
                 if debug then
                     printfn $"[writeComplex64Thick] Saved complex64 chunk {idx} local z {localZ} as slice {sliceIndex} to {fileName}"
@@ -3961,6 +3985,8 @@ let writeComplex128ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk
         invalidArg "suffix" $"writeComplex128Thick currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
+    let mutable nextSlice = 0L
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<float>) =
         cleaned.Force()
@@ -3971,8 +3997,9 @@ let writeComplex128ChunkThick (outputDir: string) (suffix: string) : Stage<Chunk
 
             let sliceBytes = int logicalWidth * int height * 2 * sizeof<float>
             for localZ in 0 .. int depth - 1 do
-                let sliceIndex = idx + int64 localZ
-                let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" sliceIndex suffix)
+                let sliceIndex = nextSlice
+                nextSlice <- nextSlice + 1L
+                let fileName = fileAt sliceIndex
                 let sliceOffset = localZ * sliceBytes
                 if debug then
                     printfn $"[writeComplex128Thick] Saved complex128 chunk {idx} local z {localZ} as slice {sliceIndex} to {fileName}"
@@ -3998,10 +4025,11 @@ let private writeVectorColorChunkSlices (outputDir: string) (suffix: string) : S
         invalidArg "suffix" $"writeColorChunkSlices currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
 
     let mapper (debug: bool) (idx: int64) (vector: VectorChunk<uint8>) =
         cleaned.Force()
-        let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+        let fileName = fileAt idx
         try
             if debug then
                 printfn $"[writeColorChunkSlices] Saved RGB chunk slice {idx} to {fileName}"
@@ -4027,10 +4055,11 @@ let private writePackedColorChunkSlices (outputDir: string) (suffix: string) : S
         invalidArg "suffix" $"writeColorChunkSlices currently supports TIFF stack output only; got suffix '{suffix}'."
     Directory.CreateDirectory(outputDir) |> ignore
     let cleaned = lazy (cleanImageSeriesFiles outputDir suffix)
+    let fileAt = seriesPath outputDir suffix 0UL
 
     let mapper (debug: bool) (idx: int64) (chunk: Chunk<uint8>) =
         cleaned.Force()
-        let fileName = Path.Combine(outputDir, sprintf "image_%03d%s" idx suffix)
+        let fileName = fileAt idx
         try
             if debug then
                 printfn $"[writeColorChunkSlices] Saved packed RGB chunk slice {idx} to {fileName}"

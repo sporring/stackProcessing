@@ -67,7 +67,7 @@ Generate:
 
 Run:
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run --operation copy|threshold|median|median-native-nth|dilate|connectedComponents --pixel-type UInt8|UInt16|Int32|Float32 --input DIR --output DIR [--radius N] [--threshold X] [--window N] [--available-memory BYTES]
-  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold|convolve|median|dilate|dilate-zonohedral|connectedComponents|zarrToTiff --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X] [--workers N] [--radius N] [--kernel-size N] [--window N] [--shape WxHxD]
+  dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-tiff-series --operation copy|threshold|convolve|median|dilate|dilate-zonohedral|connectedComponents|zarrToTiff --pixel-type UInt8|UInt16|Float32 --input DIR --output NEW_DIR [--threshold X] [--workers N] [--radius N] [--kernel-size N] [--window N] [--shape WxHxD] [--mask-layout byte|packed]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr --operation copy|copyThickThin|zarrToTiff|tiffToZarr|threshold|convolve|dilate --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR_OR_TIFF_DIR --output ZARR_OR_TIFF_DIR [--radius N] [--kernel-size N] [--threshold X] [--workers N] [--chunk-size N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-convolve-breakdown --variant read|readWrite|readConvolve|convolve --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR [--kernel-size N] [--workers N] [--available-memory BYTES]
   dotnet run --project benchmarks/StackProcessing.Benchmarks -- run-zarr-direct-copy --pixel-type UInt8|UInt16|Float32 --shape WxHxD --input ZARR --output ZARR
@@ -7596,6 +7596,17 @@ let private runTiffSeries opts =
     let radius = optional "radius" "1" opts |> UInt32.Parse
     let kernelSize = optional "kernel-size" "3" opts |> UInt32.Parse
     let window = optional "window" "16" opts |> Int32.Parse
+    // Historical commands used byte masks. Never label a byte run as packed.
+    let packed =
+        match optional "mask-layout" "byte" opts with
+        | "byte" -> false
+        | "packed" when pixelType = UInt8 && (operation = "dilate" || operation = "dilate-zonohedral") ->
+#if CHUNKPROCESSING_PACKED
+            true
+#else
+            failwith "Packed dilation requires a source build with the packed bindings."
+#endif
+        | _ -> invalidArg "mask-layout" "Expected byte, or packed for UInt8 dilation."
     if workers < 1 then invalidArg "workers" "Expected a positive worker count."
     let token = Threading.CancellationToken.None
     let stopwatch = Stopwatch.StartNew()
@@ -7626,6 +7637,15 @@ let private runTiffSeries opts =
         >=> StackChunk.threshold<uint8> level
         >=> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers window
         |> publish
+#if CHUNKPROCESSING_PACKED
+    | "dilate", UInt8 when packed ->
+        src |> read<uint8> input ".tiff"
+        >=> thresholdRange level infinity >=> binaryDilate radius >=> fromBinary |> publish
+    | "dilate-zonohedral", UInt8 when packed ->
+        src |> read<uint8> input ".tiff"
+        >=> threshold level >=> StackBinaryMorphology.Packed.dilateParallel radius workers
+        >=> fromBinary |> publish
+#endif
     | "dilate", UInt8 ->
         src |> read<uint8> input ".tiff" >=> StackChunk.thresholdRange level infinity >=> StackChunk.binaryDilateZonohedral radius |> publish
     | "dilate-range-control", UInt8 ->

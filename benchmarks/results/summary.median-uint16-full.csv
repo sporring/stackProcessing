@@ -1,0 +1,4 @@
+backend,operation,pixelType,shape,parameter,n,successes,medianWallSeconds,meanWallSeconds,medianInternalSeconds,meanInternalSeconds,medianWrapperOverheadSeconds,meanWrapperOverheadSeconds,medianPeakRssMiB,meanPeakRssMiB
+stackprocessing,median,UInt16,1024x1024x256,radius=1,3,3,2.590116875,3.360675736,2.545054700,3.311990333,0.048848700,0.048685403,85.250,85.974
+stackprocessing,median,UInt16,1024x1024x256,radius=2,3,3,9.852887583,9.867971708,9.809124000,9.825423667,0.042180125,0.042548042,89.750,89.349
+stackprocessing,median,UInt16,1024x1024x256,radius=3,3,3,13.061367875,13.103570444,13.019690800,13.059405233,0.043987500,0.044165211,92.391,92.000

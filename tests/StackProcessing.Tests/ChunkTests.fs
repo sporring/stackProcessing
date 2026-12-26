@@ -2315,6 +2315,33 @@ let chunkSuite =
             finally
                 outputs |> List.iter Chunk.decRef
 
+        testCase "TIFF filenames sort by slice across the 1000-file boundary" <| fun _ ->
+            let root = tempDirectory "tiff-series-width"
+            let check dir count width =
+                let names = Directory.GetFiles(dir, "*.tiff") |> Array.map Path.GetFileName
+                System.Array.Sort<string>(names, StringComparer.Ordinal)
+                Expect.equal names.Length count "One file per slice"
+                for i in 0 .. count - 1 do
+                    let digits = i.ToString("D" + string width)
+                    Expect.equal names[i] $"image_{digits}.tiff" "Ordinal and numerical order should agree"
+            try
+                for count, width in [1000, 3; 1024, 4] do
+                    let dir = Path.Combine(root, string count)
+                    let plan = source (1024UL * 1024UL) |> StackChunk.chunkZero<uint8> 1u 1u (uint count)
+                    plan >=> StackIO.writeChunkSlices dir ".tiff" |> sink
+                    check dir count width
+                let complexDir = Path.Combine(root, "complex")
+                let chunks = [for depth in [3UL; 2UL] -> Chunk.create<float32> (4UL, 2UL, depth)]
+                runStageList (StackIO.writeComplex64ChunkThick complexDir ".tiff") chunks |> ignore
+                check complexDir 5 3
+                if Environment.GetEnvironmentVariable("STACKPROCESSING_TIFF") = "chunkprocessing" then
+                    let dir = Path.Combine(root, "published")
+                    source (1024UL * 1024UL) |> StackChunk.chunkZero<uint8> 1u 1u 1024u
+                    |> StackIO.publishTiffSeries dir System.Threading.CancellationToken.None
+                    check dir 1024 4
+            finally
+                deleteDirectory root
+
         testCase "vector TIFF roundtrip dispatches RGB join and split" <| fun _ ->
             let dir = tempDirectory "vector-color-output"
             let pixels = Array.init 3 (fun k -> Array.init 51 (fun i -> byte (i+70*k)))
