@@ -17,7 +17,7 @@ let main args =
         src
         |> read<uint8> input ".tiff"
         >=> threshold 1.0
-        >=>> (marchingCubes 127.5 --> objectSurfaceArea 1.0 1.0 1.0, objectVolume 1.0 1.0 1.0)
+        >=>> (fromBinary --> marchingCubes 0.5 --> objectSurfaceArea 1.0 1.0 1.0, objectVolume 1.0 1.0 1.0)
         |> drain
 
     printfn "Foreground volume: %.3f" volume

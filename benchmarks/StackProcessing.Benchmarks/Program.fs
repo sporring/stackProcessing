@@ -1376,8 +1376,8 @@ let private runBinaryDilateTyped<'T when 'T: equality and 'T: (new: unit -> 'T) 
     let src = benchmarkSource availableMemory
     src
     |> read<'T> input ".tiff"
-    >=> thresholdRange<'T> 128.0 infinity
-    >=> binaryDilate radius
+    >=> StackChunk.thresholdRange<'T> 128.0 infinity
+    >=> StackChunk.binaryDilateZonohedral radius
     >=> write output ".tiff"
     |> sink
     0
@@ -1832,7 +1832,7 @@ let private runZarrTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: 
             |> sink
         else
             readInputThick ()
-            >=> thresholdRange<'T> thresholdValue infinity
+            >=> StackChunk.thresholdRange<'T> thresholdValue infinity
             >=> writeZarrThickWithCompression<uint8> ZarrCompression.None output "benchmark" depth chunkX chunkY chunkDepth 1.0 1.0 1.0 0
             |> sink
     | "median" ->
@@ -1855,8 +1855,8 @@ let private runZarrTyped<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: 
         |> sink
     | "dilate" ->
         readInputSlices ()
-        >=> thresholdRange<'T> 128.0 infinity
-        >=> binaryDilate radius
+        >=> StackChunk.thresholdRange<'T> 128.0 infinity
+        >=> StackChunk.binaryDilateZonohedral radius
         >=> writeZarrWithCompression<uint8> ZarrCompression.None output "benchmark" depth chunkX chunkY chunkDepth 1.0 1.0 1.0 0
         |> sink
     | _ -> failwith $"unsupported Zarr operation '{operation}'"
@@ -7627,10 +7627,10 @@ let private runTiffSeries opts =
         >=> StackChunk.connectedComponentsSauf3DUInt8UInt32ParallelCollect workers window
         |> publish
     | "dilate", UInt8 ->
-        src |> read<uint8> input ".tiff" >=> thresholdRange level infinity >=> binaryDilate radius |> publish
+        src |> read<uint8> input ".tiff" >=> StackChunk.thresholdRange level infinity >=> StackChunk.binaryDilateZonohedral radius |> publish
     | "dilate-range-control", UInt8 ->
         // CPU audit control: explicitly include the former Float32 intermediate.
-        src |> read<uint8> input ".tiff" >=> cast<uint8,float32> >=> thresholdRange level infinity >=> binaryDilate radius |> publish
+        src |> read<uint8> input ".tiff" >=> cast<uint8,float32> >=> StackChunk.thresholdRange level infinity >=> StackChunk.binaryDilateZonohedral radius |> publish
     | "dilate-zonohedral", UInt8 ->
         let dilation =
             if workers = 1 then StackChunk.binaryDilateZonohedral radius

@@ -23,6 +23,7 @@ let main args =
     src
     |> read<uint8> input ".tiff"
     >=> threshold thresholdValue
+    >=> fromBinary
     >=> intensityStretch 0.0 1.0 0.0 255.0
     >=> write output ".tiff"
     |> sink

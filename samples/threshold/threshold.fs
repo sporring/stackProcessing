@@ -20,6 +20,7 @@ let main arg =
     |> zero<float32> width height depth
     >=> addNormalNoise 128.0 50.0
     >=> threshold 128.0
+    >=> fromBinary
     >=> mulScalar 255.0
     //>=> ignoreImages ()
     >=> write output ".tiff"

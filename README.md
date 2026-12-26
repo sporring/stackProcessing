@@ -160,6 +160,22 @@ source availableMemory
 
 The important user-level idea is that the workflow is built first and executed only at `sink`. StackProcessing can then check memory estimates and stream the data through the workflow.
 
+Thresholds and image comparisons produce a [binary mask](docs/PACKED_BINARY.md).
+Use `toBinary` for existing 0/1 bytes and `fromBinary` before a byte consumer
+such as `write`. With the development bindings, consecutive binary stages
+stay bit-packed. The published 0.1.0 build still uses bytes.
+
+```fsharp
+let volume =
+    source availableMemory
+    |> read<uint16> input ".tiff"
+    >=> threshold 31001.0
+    >=> binaryOpening 3u
+    >=> binaryClosing 5u
+    >=> objectVolume 1.0 1.0 1.0
+    |> drain
+```
+
 ### Compile Studio Graphs From The Terminal
 
 Studio JSON graphs can also be compiled to F# DSL files without opening the GUI:

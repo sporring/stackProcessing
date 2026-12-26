@@ -71,19 +71,16 @@ let joinRgb (vector:VectorChunk<byte>) : Chunk<byte> =
     compute (3UL*w,h,d) (fun dst ->
         Native.JoinRgbInto(readBytes channels[0], readBytes channels[1], readBytes channels[2], Chunk.span dst))
 
-let binaryLine (pass:BinaryPass) depth z (planes:Plane[]) count (w,h) (_:Chunk<byte>) : Chunk<byte> =
-    compute (w,h,1UL) (fun dst ->
-        pass.ApplyInto(depth,h,w,z,ReadOnlySpan<Plane>(planes,0,count),Chunk.span dst))
+
+let logicCode = function
+    | And -> Logic.And
+    | Or -> Logic.Or
+    | Xor -> Logic.Xor
+    | Difference -> Logic.Difference
 
 let logic op (a:Chunk<byte>) (b:Chunk<byte>) : Chunk<byte> =
     compute a.Size (fun dst ->
-        let code =
-            match op with
-            | And -> Logic.And
-            | Or -> Logic.Or
-            | Xor -> Logic.Xor
-            | Difference -> Logic.Difference
-        Native.LogicInto(code, readBytes a, readBytes b, Chunk.span dst))
+        Native.LogicInto(logicCode op, readBytes a, readBytes b, Chunk.span dst))
 
 let maskNot (src:Chunk<byte>) : Chunk<byte> =
     compute src.Size (fun dst ->
@@ -121,13 +118,14 @@ let pair op (a:Chunk<float32>) (b:Chunk<float32>) : Chunk<float32> =
     compute a.Size (fun dst ->
         Native.ArithmeticInto(arithmetic op,readFloats a,readFloats b,Chunk.span dst))
 
+let relationCode = function
+    | Equal -> Relation.Equal | NotEqual -> Relation.NotEqual
+    | Less -> Relation.Less | LessEqual -> Relation.LessEqual
+    | Greater -> Relation.Greater | GreaterEqual -> Relation.GreaterEqual
+
 let comparePair op (a:Chunk<'T>) (b:Chunk<'T>) : Chunk<byte> =
     compute a.Size (fun dst ->
-        let code =
-            match op with
-            | Equal -> Relation.Equal | NotEqual -> Relation.NotEqual
-            | Less -> Relation.Less | LessEqual -> Relation.LessEqual
-            | Greater -> Relation.Greater | GreaterEqual -> Relation.GreaterEqual
+        let code = relationCode op
         if typeof<'T> = typeof<byte> then
             Native.CompareInto(code,samples<byte> a.Bytes a.ByteLength,samples<byte> b.Bytes b.ByteLength,Chunk.span dst)
         elif typeof<'T> = typeof<uint16> then

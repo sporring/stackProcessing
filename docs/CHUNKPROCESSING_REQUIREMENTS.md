@@ -34,7 +34,12 @@ These are requests for synchronous numerical bindings, not for pipeline changes.
 For all requests validate before writing, borrow only for the call, leave
 scheduling to StackProcessing and include allocation and native dispatch checks.
 
-## Next: plane views and genuine XY operators
+## Plane views and XY operators: delivered
+
+ChunkProcessing ceaf0e2 delivered both in source. StackProcessing now
+uses the [plane contract](PACKED_BINARY.md#plane-contract-chunkprocessing-ceaf0e2)
+for fixed and axis convolution, median, extrema and binary morphology.
+The following is the original acceptance brief, not an open request.
 
 1. Extend the .NET input descriptor to
    `Plane(ulong Z, byte[] Storage, int ByteOffset, int ByteLength)`.
@@ -66,6 +71,18 @@ vectorizable validation reduction with the short-circuit scan. Keep strict
 Test invalid bytes at the start, middle and end. No extra image or
 unchecked grayscale admission.
 
+## Direct packed producers: requested
+
+Extend the existing .NET UInt16 `ThresholdPackedInto` and `ComparePackedInto`
+signatures to the other supported scalar inputs, starting with UInt8 and
+Float32. Add `RangePackedInto(ReadOnlySpan<float> src, float lower, float upper,
+ulong width, Span<ulong> words)` matching the inclusive Float32 range kernel.
+This removes the temporary full byte mask used for admission, particularly
+on the path from byte images to morphology. Keep typed thresholds (including
+exact Int64/UInt64), borrowed inputs, caller-owned words and bounded scratch.
+Compare unpacked results with the byte kernels at ties, NaNs, integer limits,
+and odd widths over multiple rows and planes. Check guards and allocations.
+
 ## Packed morphology: delivered in source
 
 The [StackProcessing trial](../benchmarks/ChunkBackend/Packed/README.md)
@@ -93,7 +110,7 @@ One synchronous single-worker call per plane per pass; no heap or retained
 pins, no internal queue. StackProcessing decides when to pack, owns all
 buffers and schedules forks. Require exact edges, singleton dimensions,
 63/64/65 and 1023/1024/1025 widths, poisoned buffers, inactive guards,
-threshold ties and zero allocations. Keep the existing public byte path.
+threshold ties and zero allocations. Keep byte kernels for byte consumers.
 
 ## Earlier handover
 

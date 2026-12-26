@@ -2311,8 +2311,34 @@ module PipelineCodeGenerator =
                             let configured = savedParamValue "type" sourceNode
                             if String.IsNullOrWhiteSpace configured then None else Some(pixelTypeNameFromSuffix configured)))
 
-        let composeStages (left: string) (right: string) =
-            $"{left}{newLine}>=> {right}"
+        // Saved graphs describe masks as UInt8. Convert on the edge, not at
+        // every node: two consumers of the same output can need different layouts.
+        let binaryOperator = function
+            | "Erode" | "Dilate" | "Opening" | "Closing"
+            | "ErodeZonohedral" | "DilateZonohedral" | "OpeningZonohedral" | "ClosingZonohedral"
+            | "WhiteTopHat" | "BlackTopHat" | "MorphologicalGradient"
+            | "MaskLogic" | "MaskNot" | "BinaryContour" -> true
+            | _ -> false
+
+        let conversion (upstream: SavedNode) (target: SavedNode) =
+            let produces = binaryOperator upstream.FunctionId || upstream.FunctionId = "Threshold" || upstream.FunctionId = "ImageComparison"
+            let consumes = binaryOperator target.FunctionId || target.FunctionId = "ObjectVolume"
+            match produces, consumes with
+            | true, false when target.FunctionId <> "Ignore" -> Some "fromBinary"
+            // Existing UInt8 file graphs may use 0/255 rather than canonical 0/1.
+            | false, true when upstream.FunctionId = "Read" && binaryOperator target.FunctionId -> Some "threshold 1.0"
+            | false, true -> Some "toBinary"
+            | _ -> None
+
+        let adaptInput upstream target expression =
+            match conversion upstream target with
+            | Some stage -> $"{expression}{newLine}>=> {stage}"
+            | None -> expression
+
+        let adaptStage (edge: SavedEdge) target call =
+            match Map.tryFind edge.FromNode nodesById |> Option.bind (fun upstream -> conversion upstream target) with
+            | Some stage -> $"{stage} --> {call}"
+            | None -> call
 
         let formatStageTuple (left: string) (right: string) =
             if left.Contains(newLine, StringComparison.Ordinal) || right.Contains(newLine, StringComparison.Ordinal) then
@@ -2335,7 +2361,7 @@ module PipelineCodeGenerator =
                             if upstream.FunctionId = "EstimateHistogram" && edge.FromPort = 0 then
                                 $"{upstreamExpression}{newLine}>=> histogramEstimateMap"
                             else
-                                upstreamExpression
+                                adaptInput upstream node upstreamExpression
                         | None -> $"// Cannot generate F#: missing upstream node {edge.FromNode}"
                     | None -> $"// Cannot generate F#: missing input {port} for {node.FunctionId}"
 
@@ -2349,12 +2375,12 @@ module PipelineCodeGenerator =
 
                         match incomingDataEdge node.Id 0, stageCall node with
                         | Some incoming, Some call when sameOutputEdge incoming commonInputEdge ->
-                            Some call
+                            Some (adaptStage incoming node call)
                         | Some incoming, Some call ->
                             nodesById
                             |> Map.tryFind incoming.FromNode
                             |> Option.bind (branchStageExpression commonInputEdge visited)
-                            |> Option.map (fun upstream -> composeStages upstream call)
+                            |> Option.map (fun upstream -> $"{upstream} --> {adaptStage incoming node call}")
                         | _ ->
                             None
 
@@ -2364,7 +2390,7 @@ module PipelineCodeGenerator =
                         nodesById
                         |> Map.tryFind leftEdge.FromNode
                         |> Option.bind (fun sharedNode ->
-                            let shared = pipelineExpression visited sharedNode
+                            let shared = pipelineExpression visited sharedNode |> adaptInput sharedNode node
                             let fanOut =
                                 formatStageTuple
                                     "identity"
@@ -2374,13 +2400,25 @@ module PipelineCodeGenerator =
                     | Some leftEdge, Some rightEdge ->
                         match nodesById |> Map.tryFind leftEdge.FromNode, nodesById |> Map.tryFind rightEdge.FromNode with
                         | Some leftNode, Some rightNode ->
-                            match commonUpstreamInputEdge leftNode, commonUpstreamInputEdge rightNode with
-                            | Some leftInput, Some rightInput when sameOutputEdge leftInput rightInput ->
+                            let common =
+                                match commonUpstreamInputEdge leftNode, commonUpstreamInputEdge rightNode with
+                                | _, Some r when sameOutputEdge leftEdge r -> Some leftEdge
+                                | Some l, _ when sameOutputEdge rightEdge l -> Some rightEdge
+                                | Some l, Some r when sameOutputEdge l r -> Some l
+                                | _ -> None
+                            match common with
+                            | Some leftInput ->
                                 match nodesById |> Map.tryFind leftInput.FromNode with
                                 | Some sharedNode ->
                                     match branchStageExpression leftInput Set.empty leftNode, branchStageExpression leftInput Set.empty rightNode with
                                     | Some leftStage, Some rightStage ->
                                         let shared = pipelineExpression visited sharedNode
+                                        let finish branch call =
+                                            match conversion branch node with
+                                            | Some stage -> $"{call} --> {stage}"
+                                            | None -> call
+                                        let leftStage = finish leftNode leftStage
+                                        let rightStage = finish rightNode rightStage
                                         pairStageFunctionName node
                                         |> Option.map (fun pairFunction -> $"{shared}{newLine}{formatStageTuple leftStage rightStage}{newLine}{pairCompositionOperator node} {pairFunction}")
                                     | _ -> None
@@ -2497,7 +2535,7 @@ module PipelineCodeGenerator =
                 |> Array.choose (fun node ->
                     match incomingDataEdge node.Id 0, stageCall node with
                     | Some edge, Some call when isSinkTerminal node ->
-                        Some((edge.FromNode, edge.FromKind, edge.FromPort), (node, edge, call))
+                        Some((edge.FromNode, edge.FromKind, edge.FromPort), (node, edge, adaptStage edge node call))
                     | _ ->
                         None)
                 |> Array.groupBy fst

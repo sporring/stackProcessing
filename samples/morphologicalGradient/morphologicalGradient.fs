@@ -18,6 +18,7 @@ let main args =
     |> read<uint8> input ".tiff"
     >=> threshold 1.0
     >=> binaryGradient 3u
+    >=> fromBinary
     >=> write output ".tiff"
     |> sink
 

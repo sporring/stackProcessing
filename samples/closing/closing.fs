@@ -16,7 +16,9 @@ let main args =
     // Read the image an perform mathematical morphology closing on it, then write the result to disk.
     src
     |> read<uint8> input ".tiff"
+    >=> threshold 1.0
     >=> binaryClosing 3u
+    >=> fromBinary
     >=> intensityStretch 0.0 1.0 0.0 255.0
     >=> write output ".tiff"
     |> sink

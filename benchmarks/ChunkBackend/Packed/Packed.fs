@@ -11,7 +11,7 @@ open SlimPipeline
 open StackCore
 module C = StackCore.Chunk
 module M = StackBinaryMorphology
-module P = StackProcessing.Packed
+module P = StackBinaryMorphology.Packed
 
 // An identity branch needs no second producer. Match by stream position,
 // holding each original only until its partner arrives or the sink stops.

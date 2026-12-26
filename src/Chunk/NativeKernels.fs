@@ -468,11 +468,37 @@ let inline private withWorkspace count run =
         try run buffer size
         finally pool.Return buffer
 
-let inline private withFilterPlanes region (items:Chunk<'T>[]) run =
-    withBorrowedPlanes region items (fun inputs ->
-        withWorkspace items.Length (run inputs))
+// A borrowed plane is a view, not an owning Chunk. Validate against
+// active storage (not the capacity of an oversized ArrayPool rental).
+let planeBytes (c:Chunk<'T>) =
+    let w,h,d = c.Size
+    let bytes = Checked.(*) (Checked.(*) w h) (uint64 (Runtime.CompilerServices.Unsafe.SizeOf<'T>()))
+    if bytes=0UL || d=0UL || c.ByteLength<0 || c.ByteLength>c.Bytes.Length ||
+       Checked.(*) bytes d <> uint64 c.ByteLength then
+        Interlocked.Increment(&errors) |> ignore
+        invalidArg "chunk" "Chunk dimensions and active byte length disagree."
+#if !CHUNKPROCESSING_PACKED
+    if d<>1UL then invalidArg "chunk" "Multi-plane input requires the offset-enabled ChunkProcessing binding."
+#endif
+    int bytes
 
-let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Chunk<'T>[]) (dst:Chunk<'T>) =
+let borrowAt z (c:Chunk<'T>) planeBytes (local:uint64) =
+    let offset = Checked.(*) local (uint64 planeBytes)
+    if planeBytes <= 0 || c.ByteLength < planeBytes || offset > uint64 (c.ByteLength-planeBytes) then
+        invalidArg "local" "Plane outside the active chunk."
+#if CHUNKPROCESSING_PACKED
+    Plane(z,c.Bytes,int offset,planeBytes)
+#else
+    if offset <> 0UL then invalidArg "local" "Plane offsets unavailable."
+    Plane(z,c.Bytes,planeBytes)
+#endif
+
+let planeSpan (dst:Chunk<'T>) (local:int) =
+    let _,_,d = dst.Size
+    let length = dst.ByteLength / int d
+    dst.Bytes.AsSpan(Checked.(*) local length,length)
+
+let private filterPlane filter (weights:float32[]) (region:PlaneRegion) (inputs:ArraySegment<Plane>) (dst:Chunk<'T>) local =
     let w,h,_ = dst.Size
     let axis,n =
         match filter with
@@ -481,12 +507,12 @@ let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Ch
         | Pass AlongY -> Axis.Y,weights.Length
         | Pass AlongZ -> Axis.Z,weights.Length
     let struct (first,count) = Native.AxisInputRange(region.Depth,region.Z,axis,n)
-    checkRange region items.Length first count
-    withFilterPlanes region items (fun inputs buffer length ->
+    checkRange region inputs.Count first count
+    withWorkspace inputs.Count (fun buffer length ->
         let workspace = buffer.AsSpan(0,length)
         let src = ReadOnlySpan<Plane>.op_Implicit inputs
         let taps = ReadOnlySpan<float32>(weights)
-        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
+        let active = planeSpan dst local
         let depth,z = region.Depth,region.Z
         match filter with
         | Fixed (kx,ky,kz) ->
@@ -519,6 +545,13 @@ let private filterInto filter (weights:float32[]) (region:PlaneRegion) (items:Ch
                 Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,float32>(active),workspace)
             else invalidArg "dst" "Unsupported axis type.")
 
+
+let fixedPlane kx ky kz weights = filterPlane (Fixed(kx,ky,kz)) weights
+let axisPlane direction taps = filterPlane (Pass direction) taps
+
+let private filterInto filter weights region (items:Chunk<'T>[]) (dst:Chunk<'T>) =
+    withBorrowedPlanes region items (fun inputs -> filterPlane filter weights region inputs dst 0)
+
 let convolveInto kx ky kz weights items dst =
     filterInto (Fixed(kx,ky,kz)) weights {Depth=uint64 kz;Z=uint64 (kz/2);First=0UL} items dst
 
@@ -534,23 +567,21 @@ let planGaussianAxis (sigma:float) (width:uint option) : float32[] option =
     let pass = Native.PlanGaussianAxis(sigma, Option.toNullable width)
     if pass.IsIdentity then None else Some (pass.Taps.ToArray())
 
-let extrema minimum (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
-    compute items[0].Size (fun dst ->
-        withBorrowedPlanes region items <| fun inputs ->
-        let w,h,_ = dst.Size
-        let src = ReadOnlySpan<Plane>.op_Implicit inputs
-        let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if not minimum && typeof<'T> = typeof<uint16> then
-            Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,MemoryMarshal.Cast<byte,uint16>(active))
-        elif typeof<'T> = typeof<int64> then
-            let output = MemoryMarshal.Cast<byte,int64>(active)
-            if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
-            else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
-        elif typeof<'T> = typeof<uint64> then
-            let output = MemoryMarshal.Cast<byte,uint64>(active)
-            if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
-            else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
-        else invalidArg "items" "Unsupported extrema type.")
+let extremaPlane minimum (region:PlaneRegion) (inputs:ArraySegment<Plane>) (dst:Chunk<'T>) local =
+    let w,h,_ = dst.Size
+    let src = ReadOnlySpan<Plane>.op_Implicit inputs
+    let active = planeSpan dst local
+    if not minimum && typeof<'T> = typeof<uint16> then
+        Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,MemoryMarshal.Cast<byte,uint16>(active))
+    elif typeof<'T> = typeof<int64> then
+        let output = MemoryMarshal.Cast<byte,int64>(active)
+        if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
+        else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
+    elif typeof<'T> = typeof<uint64> then
+        let output = MemoryMarshal.Cast<byte,uint64>(active)
+        if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
+        else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)
+    else invalidArg "items" "Unsupported extrema type."
 
 let private medianScratchLength<'T> shape r minimum =
     if typeof<'T> = typeof<byte> then Native.MedianPreferredScratchLength<byte>(shape,r)
@@ -569,43 +600,42 @@ let medianScratchCapacity<'T> (radius:int) =
         // Shared ArrayPool buckets start at 16 elements, not 16 bytes.
         min cap (Numerics.BitOperations.RoundUpToPowerOf2(max 16UL (uint64 n)))
 
-let median (radius:int) (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
-    compute items[0].Size (fun dst ->
-        let w,h,_ = dst.Size
-        let shape = Shape3(region.Depth,h,w)
-        let z,r = region.Z,uint radius
-        let struct (first,count,minimum) = Native.MedianRequirementsFor(shape,z,r)
-        checkRange region items.Length first count
-        // The active span opts into the kernel. Never expose the rental tail.
-        let n = medianScratchLength<'T> shape r minimum
-        withFilterPlanes region items (fun inputs buffer length ->
-            let pool = Buffers.ArrayPool<'T>.Shared
-            if n > Array.MaxLength then invalidArg "radius" "Median scratch exceeds managed array bounds."
-            let scratch = pool.Rent n
-            try
-                let work = buffer.AsSpan(0,length)
-                let src = ReadOnlySpan<Plane>.op_Implicit inputs
-                let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-                if typeof<'T> = typeof<byte> then
-                    Native.MedianPlaneInto(shape,z,src,r,active,
-                        (unbox<byte[]> (box scratch)).AsSpan(0,n),work)
-                elif typeof<'T> = typeof<uint16> then
-                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint16>(active),
-                        (unbox<uint16[]> (box scratch)).AsSpan(0,n),work)
-                elif typeof<'T> = typeof<int32> then
-                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int32>(active),
-                        (unbox<int32[]> (box scratch)).AsSpan(0,n),work)
-                elif typeof<'T> = typeof<float32> then
-                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,float32>(active),
-                        (unbox<float32[]> (box scratch)).AsSpan(0,n),work)
-                elif typeof<'T> = typeof<int64> then
-                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int64>(active),
-                        (unbox<int64[]> (box scratch)).AsSpan(0,n),work)
-                elif typeof<'T> = typeof<uint64> then
-                    Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint64>(active),
-                        (unbox<uint64[]> (box scratch)).AsSpan(0,n),work)
-                else invalidArg "dst" "Unsupported median type."
-            finally pool.Return scratch))
+let medianPlane (radius:int) (region:PlaneRegion) (inputs:ArraySegment<Plane>) (dst:Chunk<'T>) local =
+    let w,h,_ = dst.Size
+    let shape = Shape3(region.Depth,h,w)
+    let z,r = region.Z,uint radius
+    let struct (first,count,minimum) = Native.MedianRequirementsFor(shape,z,r)
+    checkRange region inputs.Count first count
+    // The active span opts into the kernel. Never expose the rental tail.
+    let n = medianScratchLength<'T> shape r minimum
+    withWorkspace inputs.Count (fun buffer length ->
+        let pool = Buffers.ArrayPool<'T>.Shared
+        if n > Array.MaxLength then invalidArg "radius" "Median scratch exceeds managed array bounds."
+        let scratch = pool.Rent n
+        try
+            let work = buffer.AsSpan(0,length)
+            let src = ReadOnlySpan<Plane>.op_Implicit inputs
+            let active = planeSpan dst local
+            if typeof<'T> = typeof<byte> then
+                Native.MedianPlaneInto(shape,z,src,r,active,
+                    (unbox<byte[]> (box scratch)).AsSpan(0,n),work)
+            elif typeof<'T> = typeof<uint16> then
+                Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint16>(active),
+                    (unbox<uint16[]> (box scratch)).AsSpan(0,n),work)
+            elif typeof<'T> = typeof<int32> then
+                Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int32>(active),
+                    (unbox<int32[]> (box scratch)).AsSpan(0,n),work)
+            elif typeof<'T> = typeof<float32> then
+                Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,float32>(active),
+                    (unbox<float32[]> (box scratch)).AsSpan(0,n),work)
+            elif typeof<'T> = typeof<int64> then
+                Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,int64>(active),
+                    (unbox<int64[]> (box scratch)).AsSpan(0,n),work)
+            elif typeof<'T> = typeof<uint64> then
+                Native.MedianPlaneInto(shape,z,src,r,MemoryMarshal.Cast<byte,uint64>(active),
+                    (unbox<uint64[]> (box scratch)).AsSpan(0,n),work)
+            else invalidArg "dst" "Unsupported median type."
+        finally pool.Return scratch)
 
 let private geometryShape (src:Chunk<'T>) =
     let w,h,d = src.Size

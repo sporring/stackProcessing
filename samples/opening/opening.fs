@@ -16,7 +16,9 @@ let main args =
     // Binary opening removes small foreground details from a UInt8 mask.
     src
     |> read<uint8> input ".tiff"
+    >=> threshold 1.0
     >=> binaryOpening 2u
+    >=> fromBinary
     >=> intensityStretch 0.0 1.0 0.0 255.0
     >=> write output ".tiff"
     |> sink

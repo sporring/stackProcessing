@@ -176,6 +176,8 @@ let private sqrt<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct a
 let private sqrtWindowed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> (_windowSize: uint) =
     sqrt<'T>
 
+let private foreground = StackProcessing.threshold<byte> 1.0
+
 let private erode radius =
     StackProcessing.binaryErode radius
 
@@ -2987,6 +2989,7 @@ let main args =
                                      >=> threshold<uint8> 128.0 infinity
                                      >=> opening 3u
                                      >=> closing 3u
+                                     >=> fromBinary
                                      >=> write (outputDir size "bio-threshold-morphology-uint8-write") ".tiff")
 
                        yield runSinkProbe
@@ -3035,6 +3038,7 @@ let main args =
                                      >=> intensityStretch 0.0 255.0 0.0 255.0
                                      >=> cast<_, uint8>
                                      >=> threshold<uint8> 128.0 infinity
+                                     >=> fromBinary
                                      >=> write (outputDir size "bio-background-mask-float-write") ".tiff")
 
                        yield runSinkProbe
@@ -3075,6 +3079,7 @@ let main args =
                                          |> zero<float32> size.Width size.Height size.Depth
                                          >=> addNormalNoise 128.0 50.0
                                          >=> threshold<float32> 128.0 infinity
+                                         >=> fromBinary
                                          >=> imageMulScalar 255.0
                                          >=> write (outputDir size "threshold-float32-write") ".tiff")
 
@@ -3145,7 +3150,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> binaryContour false (Some 7)
+                                         >=> fromBinary
                                          >=> write (outputDir size "binary-contour-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3157,7 +3164,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> erode 3u
+                                         >=> fromBinary
                                          >=> write (outputDir size "erode-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3169,7 +3178,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> dilate 3u
+                                         >=> fromBinary
                                          >=> write (outputDir size "dilate-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3181,7 +3192,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> opening 3u
+                                         >=> fromBinary
                                          >=> write (outputDir size "opening-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3193,7 +3206,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> closing 3u
+                                         >=> fromBinary
                                          >=> write (outputDir size "closing-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3205,7 +3220,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> blackTopHat<uint8> 3u (Some 7)
+                                         >=> fromBinary
                                          >=> write (outputDir size "black-top-hat-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3217,7 +3234,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> whiteTopHat<uint8> 3u (Some 7)
+                                         >=> fromBinary
                                          >=> write (outputDir size "white-top-hat-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3229,7 +3248,9 @@ let main args =
                                      (fun () ->
                                          source availableMemory
                                          |> read<uint8> inputDir ".tiff"
+                                         >=> foreground
                                          >=> morphologicalGradient<uint8> 3u (Some 7)
+                                         >=> fromBinary
                                          >=> write (outputDir size "morphological-gradient-uint8-write") ".tiff")
 
                            yield runSinkProbe
@@ -3257,14 +3278,14 @@ let main args =
                            let writeStackFeatureWithAxes =
                                "Write:format=Image stack:suffix=.tiff:depth=1:chunkX=64:chunkY=64:chunkZ=8:maxConcurrentWrites=0:frameAxis=0:yAxis=1:xAxis=2"
                            let mixedPairs =
-                               [ "erode-dilate", "Erode:radius=3", erode 3u, "Dilate:radius=3", dilate 3u
-                                 "dilate-erode", "Dilate:radius=3", dilate 3u, "Erode:radius=3", erode 3u
-                                 "opening-closing", "Opening:radius=3", opening 3u, "Closing:radius=3", closing 3u
-                                 "closing-opening", "Closing:radius=3", closing 3u, "Opening:radius=3", opening 3u
-                                 "black-white-top-hat", "BlackTopHat:type=UInt8:radius=3:windowSize=7", blackTopHat<uint8> 3u (Some 7), "WhiteTopHat:type=UInt8:radius=3:windowSize=7", whiteTopHat<uint8> 3u (Some 7)
-                                 "white-black-top-hat", "WhiteTopHat:type=UInt8:radius=3:windowSize=7", whiteTopHat<uint8> 3u (Some 7), "BlackTopHat:type=UInt8:radius=3:windowSize=7", blackTopHat<uint8> 3u (Some 7)
-                                 "morph-gradient-contour", "MorphologicalGradient:type=UInt8:radius=3:windowSize=7", morphologicalGradient<uint8> 3u (Some 7), "BinaryContour:fullyConnected=false:windowSize=7", binaryContour false (Some 7)
-                                 "fill-holes-contour", "FillSmallHoles:maximumVolume=128:connectivity=TwentySix", fillSmallHoles 128UL ObjectConnectivity.TwentySix None None, "BinaryContour:fullyConnected=false:windowSize=7", binaryContour false (Some 7) ]
+                               [ "erode-dilate", "Erode:radius=3", (foreground --> erode 3u), "Dilate:radius=3", dilate 3u
+                                 "dilate-erode", "Dilate:radius=3", (foreground --> dilate 3u), "Erode:radius=3", erode 3u
+                                 "opening-closing", "Opening:radius=3", (foreground --> opening 3u), "Closing:radius=3", closing 3u
+                                 "closing-opening", "Closing:radius=3", (foreground --> closing 3u), "Opening:radius=3", opening 3u
+                                 "black-white-top-hat", "BlackTopHat:type=UInt8:radius=3:windowSize=7", (foreground --> blackTopHat<uint8> 3u (Some 7)), "WhiteTopHat:type=UInt8:radius=3:windowSize=7", whiteTopHat<uint8> 3u (Some 7)
+                                 "white-black-top-hat", "WhiteTopHat:type=UInt8:radius=3:windowSize=7", (foreground --> whiteTopHat<uint8> 3u (Some 7)), "BlackTopHat:type=UInt8:radius=3:windowSize=7", blackTopHat<uint8> 3u (Some 7)
+                                 "morph-gradient-contour", "MorphologicalGradient:type=UInt8:radius=3:windowSize=7", (foreground --> morphologicalGradient<uint8> 3u (Some 7)), "BinaryContour:fullyConnected=false:windowSize=7", binaryContour false (Some 7)
+                                 "fill-holes-contour", "FillSmallHoles:maximumVolume=128:connectivity=TwentySix", (fillSmallHoles 128UL ObjectConnectivity.TwentySix None None --> foreground), "BinaryContour:fullyConnected=false:windowSize=7", binaryContour false (Some 7) ]
 
                            for name, featureA, stageA, featureB, stageB in mixedPairs do
                                yield runSinkProbe
@@ -3286,6 +3307,7 @@ let main args =
                                              |> read<uint8> inputDir ".tiff"
                                              >=> stageA
                                              >=> stageB
+                                             >=> fromBinary
                                              >=> write (outputDir size $"mixed-{name}-uint8-write") ".tiff")
 
                            yield runSinkProbe

@@ -138,7 +138,7 @@ let private kernels (args: string[]) =
     match op with
     | _ when scope="oracle" -> oracle dir op w h d k
     | "median16" -> measure<uint16,uint16> dir scope w h d 1 (fun () -> median (k/2))
-    | "threshold" -> measure<uint16,byte> dir scope w h d 1 (fun () -> threshold 32767.2)
+    | "threshold" -> measure<uint16,byte> dir scope w h d 1 (fun () -> StackChunk.threshold 32767.2)
     | "gaussian" -> measure<float32,float32> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
     | "gaussian16" -> measure<uint16,uint16> dir scope w h d 3 (fun () -> gaussianFilter 1. (Some (uint k)))
     | "convolve" | "convolve16" ->

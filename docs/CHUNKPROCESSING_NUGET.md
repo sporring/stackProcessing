@@ -2,9 +2,9 @@
 
 **Development numerical baseline:** the [CPU audit](../benchmarks/ChunkBackend/CpuAudit/README.md)
 targets ChunkProcessing `bbe6819`. Source mode now additionally requires
-the [packed mask bindings](PACKED_BINARY.md), including Binary.cs and the
-matching native exports. The published package build retains the byte
-DSL without the new Packed module. Until the numerical update is released,
+the [packed mask, offset and XY bindings](PACKED_BINARY.md) from
+`ceaf0e2` and matching native exports. The same binary pipeline syntax uses
+packed masks in source mode and byte masks with 0.1.0. Until the numerical update is released,
 use source mode for validation. The 0.1.0 numerical package predates the Int32
 convolution and wide stretch precision changes and cannot satisfy those tests.
 Update the package pin and recheck all runtime assets when the release is available.

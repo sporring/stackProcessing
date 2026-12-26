@@ -196,7 +196,7 @@ let private blocks (args:string[]) =
                             hash.AppendData(c.Bytes,2*bx*(z*by+y),rowBytes)
                 consumed <- consumed + 1
             finally Chunk.decRef c
-        if op = "threshold" then plan >=> threshold 128.0 >=> Stage.ignore consume |> StackCore.sinkOp
+        if op = "threshold" then plan >=> StackChunk.threshold 128.0 >=> Stage.ignore consume |> StackCore.sinkOp
         else plan >=> Stage.ignore consume |> StackCore.sinkOp
         if consumed <> count || reads <> (if op = "write" then 0 else count) ||
            writes <> (if op = "read" then 0 else count) then failwith "Incomplete run"

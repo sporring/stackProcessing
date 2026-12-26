@@ -17,6 +17,7 @@ let main args =
     |> read<uint8> input ".tiff"
     >=> threshold 1.0
     >=> binaryWhiteTopHat 3u
+    >=> fromBinary
     >=> write output ".tiff"
     |> sink
 

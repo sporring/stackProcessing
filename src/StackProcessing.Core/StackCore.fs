@@ -425,6 +425,146 @@ let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
 // Coordinates belong to this stream, not to the source file's possibly sparse Index.
 type internal PlaneRegion = ChunkCore.NativeKernels.PlaneRegion
 
+// Work in logical Z, but retain and publish whole owners. A worker only
+// borrows the active intervals needed for one invocation, never a slab copy.
+let internal filterOwners name before after workers profile memoryNeed
+    (storage:'S -> Chunk<'T>) (shape:'S -> uint64*uint64*uint64)
+    (allocate:'S -> 'S) range
+    (write:uint64 -> PlaneRegion -> ArraySegment<ChunkProcessing.Plane> -> Chunk<'T> -> int -> unit) =
+    if workers < 1 then invalidArg "workers" "Expected positive worker count."
+    let release = storage >> Chunk.decRef
+    let apply debug (input:AsyncSeq<'S>) = asyncSeq {
+        let pending = ResizeArray<struct(uint64*uint64*'S)>()
+        let mutable cursor = 0
+        let mutable received = 0UL
+        let mutable width = 0UL
+        let mutable height = 0UL
+        let mutable length = 0
+        let results = Array.zeroCreate<'S> workers
+        let mutable allocated = 0
+        let mutable handedOff = 0
+        let tables = Array.init workers (fun _ -> Array.empty<ChunkProcessing.Plane>)
+
+        let processBatch count planes =
+            let struct (start,_,_) = pending[cursor]
+            let active = min workers planes
+            let run worker =
+                let mutable owner = cursor
+                let mutable firstInput = 0
+                let mutable table = tables[worker]
+                let mutable used = 0
+                try
+                    for i in worker .. active .. planes-1 do
+                        let z = start + uint64 i
+                        while (let struct (_,stop,_) = pending[owner] in stop <= z) do owner <- owner+1
+                        let struct (origin,_,_) = pending[owner]
+                        let struct (first,n) = range received z
+                        while (let struct (_,stop,_) = pending[firstInput] in stop <= first) do firstInput <- firstInput+1
+                        if table.Length < n then
+                            let capacity = min (uint64 before + 1UL + uint64 after) received
+                            table <- Array.zeroCreate (int capacity)
+                            tables[worker] <- table
+                        used <- max used n
+                        let mutable source = firstInput
+                        for j = 0 to n-1 do
+                            let plane = first + uint64 j
+                            let struct (_,stop,_) = pending[source]
+                            if stop <= plane then source <- source+1
+                            let struct (baseZ,_,item) = pending[source]
+                            table[j] <- ChunkCore.NativeKernels.borrowAt plane (storage item) length (plane-baseZ)
+                        let dst = storage results[owner-cursor]
+                        let region : PlaneRegion = {Depth=received; Z=z; First=first}
+                        ChunkCore.NativeKernels.invoke (fun () ->
+                            write width region (ArraySegment(table,0,n)) dst (int (z-origin)))
+                finally Array.Clear(table,0,used)
+            handedOff <- 0
+            for i = 0 to count-1 do
+                let struct (_,_,item) = pending[cursor+i]
+                results[i] <- allocate item
+                allocated <- allocated+1
+            if active = 1 then run 0
+            else System.Threading.Tasks.Parallel.For(0,active,Action<int> run) |> ignore
+            cursor <- cursor + count
+
+        let admit item =
+            try
+                let w,h,d = shape item
+                let bytes = ChunkCore.NativeKernels.planeBytes (storage item)
+                if received=0UL then
+                    width <- w
+                    height <- h
+                    length <- bytes
+                if w<>width || h<>height || bytes<>length || d=0UL then
+                    invalidArg "chunk" $"{name} requires matching XY planes."
+                let stop = Checked.(+) received d
+                pending.Add(struct(received,stop,item))
+                received <- stop
+            with _ ->
+                release item
+                reraise()
+
+        // Keep the batch scans synchronous. Running these loops as asyncSeq
+        // steps allocates a continuation for every queue and halo operation.
+        let emit eof = seq {
+            let mutable ready = true
+            while ready && cursor < pending.Count do
+                let struct (start,_,_) = pending[cursor]
+                let mutable count = 0
+                let mutable stop = start
+                while cursor+count < pending.Count && stop-start < uint64 workers do
+                    let struct (_,finish,_) = pending[cursor+count]
+                    stop <- finish
+                    count <- count+1
+                ready <- eof || (stop-start >= uint64 workers && received-stop >= uint64 after)
+                if ready then
+                    if debug && DebugLevel.current() >= 3u then
+                        printfn $"[{name}] Processing {stop-start} planes from {count} owners"
+                    processBatch count (Checked.int (stop-start))
+                    let keep = if eof && stop=received then stop else stop - min stop (uint64 before)
+                    let mutable drop = 0
+                    while drop < cursor && (let struct (_,finish,_) = pending[drop] in finish <= keep) do
+                        let struct (_,_,item) = pending[drop]
+                        release item
+                        drop <- drop+1
+                    pending.RemoveRange(0,drop)
+                    cursor <- cursor-drop
+                    for i = 0 to count-1 do
+                        let item = results[i]
+                        results[i] <- Unchecked.defaultof<'S>
+                        handedOff <- i+1
+                        yield item
+                    allocated <- 0
+        }
+
+        try
+            for item in input do
+                admit item
+                let struct (start,_,_) = pending[cursor]
+                if received-start >= uint64 workers + uint64 after then
+                    for output in emit false do yield output
+            for output in emit true do yield output
+        finally
+            for i = handedOff to allocated-1 do release results[i]
+            for struct (_,_,item) in pending do release item
+    }
+    Stage.fromAsyncSeqWithPipeProfile name apply profile (ProfileTransition.create Streaming Streaming)
+        (StageMemoryModel.fromSinglePeak Map memoryNeed) id
+
+let internal filterChunks name radius workers indexed write memoryNeed =
+    if radius < 0 then invalidArg "radius" "Expected non-negative radius."
+    let range depth z =
+        let first = z - min z (uint64 radius)
+        let stop = z + min (depth-z) (uint64 radius+1UL)
+        struct(first,Checked.int (stop-first))
+    let allocate (c:Chunk<'T>) =
+        let dst = Chunk.create<'T> c.Size
+        if indexed then Chunk.withSameIndex c dst else dst
+    // At most workers owners for the batch, then radius more for the right halo.
+    let profile = Window(uint workers + uint radius,1u,0u,0u,uint workers)
+    filterOwners name radius radius workers profile memoryNeed id (fun c -> c.Size)
+        allocate range (fun _ -> write)
+
+
 // Workers borrow from one queue. No worker releases an input; after the join
 // the queue drops precisely the prefix that the next batch cannot reference.
 let internal parallelCollectPlanes name (radius:int) (workers:int)

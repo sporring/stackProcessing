@@ -18,7 +18,9 @@ let main args =
     // Erode a binary image with a sphere of radius 2. Stretch intensities for easy viewing.
     src
     |> read<uint8> input ".tiff"
+    >=> threshold 1.0
     >=> binaryErode 2u
+    >=> fromBinary
     >=> intensityStretch 0.0 1.0 0.0 255.0
     >=> write output ".tiff"
     |> sink

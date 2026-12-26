@@ -2223,6 +2223,26 @@ let generatorSuite =
             Expect.stringContains code ">=> binaryErode 2u" "Zonohedral binary erosion should lower with radius."
             Expect.stringContains code ">=> binaryOpening 2u" "Zonohedral binary opening should lower with radius."
             Expect.stringContains code ">=> binaryClosing 2u" "Zonohedral binary closing should lower with radius."
+            Expect.equal (code.Split(">=> threshold 1.0").Length - 1) 1 "Read 0/1 or 0/255 as a mask once"
+            Expect.isFalse (code.Contains("fromBinary")) "Keep intermediate masks binary"
+
+        testCase "binary forks stay binary until a byte sink" <| fun _ ->
+            let read = node "read" "Read" [p "type" "UInt16" false; p "input" "in" false; p "suffix" ".tiff" false]
+            let mask = node "mask" "Threshold" [p "type" "UInt16" false; p "threshold" "3" false]
+            let inv = node "inv" "MaskNot" []
+            let join = node "join" "MaskLogic" [p "operation" "or" false]
+            let write = node "write" "Write" [p "output" "out" false; p "suffix" ".tiff" false]
+            let link a b port = edge a "dataOutput" 0 b "dataInput" port
+            let code =
+                graph [read;mask;inv;join;write]
+                    [link "read" "mask" 0; link "mask" "inv" 0; link "mask" "join" 0
+                     link "inv" "join" 1; link "join" "write" 0]
+                |> PipelineCodeGenerator.generateSavedGraph
+            Expect.equal (code.Split(">=> threshold").Length - 1) 1 "Share the packed threshold"
+            Expect.stringContains code ">=>> (identity, maskNot)" "Share the packed owner"
+            Expect.stringContains code ">>=> maskOr" "Binary pair consumer"
+            Expect.isFalse (code.Contains("toBinary")) "No repacking"
+            Expect.equal (code.Split(">=> fromBinary").Length - 1) 1 "Unpack only for write"
 
         testCase "connected components lower to direct Chunk label slices" <| fun _ ->
             let read =

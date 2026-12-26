@@ -829,10 +829,10 @@ let suite =
                             Expect.sequenceEqual ((Chunk.span c).ToArray()) (Array.init 257 expected) "Result"
                         finally Chunk.decRef c
                     let start = (Chunk.stats()).Created
-                    for stage,op in [maskAnd,(&&&); maskOr,(|||); maskXor,(^^^)] do
+                    for stage,op in [StackChunk.maskAnd,(&&&); StackChunk.maskOr,(|||); StackChunk.maskXor,(^^^)] do
                         AsyncSeq.singleton (Chunk.incRef a,Chunk.incRef b)
                         |> apply stage |> AsyncSeq.iter (check (fun i -> op x[i] y[i])) |> Async.RunSynchronously
-                    AsyncSeq.singleton (Chunk.incRef a) |> apply maskNot
+                    AsyncSeq.singleton (Chunk.incRef a) |> apply StackChunk.maskNot
                     |> AsyncSeq.iter (check (fun i -> if x[i]=0uy then 1uy else 0uy)) |> Async.RunSynchronously
                     Expect.equal ((Chunk.stats()).Created-start) 4L "Only result chunks"
                     Expect.sequenceEqual a.Bytes x "Left input and guard"
@@ -920,7 +920,7 @@ let suite =
                 let before = (KernelBackend.snapshot()).Calls
                 let c = Chunk.create<byte> (5UL,3UL,1UL)
                 (Chunk.span c).Fill 1uy
-                AsyncSeq.singleton c |> apply (binaryContour false)
+                AsyncSeq.singleton c |> apply (StackChunk.binaryContourZonohedral false)
                 |> AsyncSeq.iter (fun dst ->
                     try Expect.isTrue ((Chunk.span dst).ToArray() |> Array.forall ((=) 1uy)) "Zero exterior"
                     finally Chunk.decRef dst)
@@ -989,7 +989,7 @@ let suite =
                         src.Bytes.AsSpan().Fill 177uy
                         xs.AsSpan().CopyTo(Chunk.span src)
                         let saved = Array.copy src.Bytes
-                        let stage = threshold<uint16> level
+                        let stage = StackChunk.threshold<uint16> level
                         Chunk.incRef src |> AsyncSeq.singleton |> apply stage
                         |> AsyncSeq.iter (fun dst ->
                             try
@@ -1009,7 +1009,7 @@ let suite =
             balanced (fun () ->
                 let before = (KernelBackend.snapshot()).Calls
                 let check level (values:'T[]) expected =
-                    let stage = threshold<'T> level
+                    let stage = StackChunk.threshold<'T> level
                     let src = Chunk.create<'T> (3UL,1UL,2UL)
                               |> Chunk.withIndex (0,1,2) |> Chunk.withSourceDepth 8u
                     try
@@ -1048,7 +1048,7 @@ let suite =
                 checkCalls before 15L)
 
         testCase "wide stage contracts reject unsupported calls and budget both buffers" <| fun _ ->
-            let stage = threshold<uint64> UInt64.MaxValue
+            let stage = StackChunk.threshold<uint64> UInt64.MaxValue
             Expect.equal (stage.MemoryNeed (SlimPipeline.Single 7UL)) (SlimPipeline.Single 63UL) "Seven inputs and masks"
             Expect.throwsT<ArgumentException> (fun () -> threshold<uint64> "123" |> ignore) "No string coercion"
             Expect.throwsT<ArgumentException> (fun () -> threshold<int64> true |> ignore) "No boolean coercion"
@@ -1060,9 +1060,9 @@ let suite =
                 let before = (KernelBackend.snapshot()).Calls
                 let check (a:'T) b c =
                     for stage,expected in
-                        [equal<'T>, [|0uy;0uy;1uy|]; notEqual<'T>, [|1uy;1uy;0uy|]
-                         less<'T>, [|1uy;0uy;0uy|]; lessEqual<'T>, [|1uy;0uy;1uy|]
-                         greater<'T>, [|0uy;1uy;0uy|]; greaterEqual<'T>, [|0uy;1uy;1uy|]] do
+                        [StackChunk.equal<'T>, [|0uy;0uy;1uy|]; StackChunk.notEqual<'T>, [|1uy;1uy;0uy|]
+                         StackChunk.less<'T>, [|1uy;0uy;0uy|]; StackChunk.lessEqual<'T>, [|1uy;0uy;1uy|]
+                         StackChunk.greater<'T>, [|0uy;1uy;0uy|]; StackChunk.greaterEqual<'T>, [|0uy;1uy;1uy|]] do
                         let dst = AsyncSeq.singleton (plane [|a;b;c|],plane [|b;a;c|]) |> one stage
                         try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected stage.Name
                         finally Chunk.decRef dst
@@ -1477,7 +1477,7 @@ let suite =
             balanced (fun () ->
                 let check (values:'T[]) lo hi calls expected =
                     let before = (KernelBackend.snapshot()).Calls
-                    let dst = plane values |> AsyncSeq.singleton |> one (thresholdRange lo hi)
+                    let dst = plane values |> AsyncSeq.singleton |> one (StackChunk.thresholdRange lo hi)
                     try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Inclusive range"
                     finally Chunk.decRef dst
                     checkCalls before calls
@@ -1499,14 +1499,14 @@ let suite =
                         finally Chunk.decRef dst) |> Async.RunSynchronously
                 let bytes = [|0uy;1uy;2uy;3uy;4uy;255uy|]
                 let x = Array.map float32 bytes
-                run (threshold 1.1) bytes [|0uy;0uy;1uy;1uy;1uy;1uy|]
+                run (StackChunk.threshold 1.1) bytes [|0uy;0uy;1uy;1uy;1uy;1uy|]
                 run (cast<byte,float32>) bytes x
                 run (cast<float32,uint16>) [|-1.f;0.5f;1.5f;2.5f;70000.f;Single.NaN|] [|0us;0us;2us;2us;65535us;0us|]
                 run (scalarSub 2.) x (Array.map (fun v -> 2.f-v) x)
                 run (divScalar 2.) x (Array.map (fun v -> v/2.f) x)
                 run squareFloat32 x (Array.map (fun v -> v*v) x)
                 run (shiftScale -1. 2.) x (Array.map (fun v -> (v-1.f)*2.f) x)
-                run (thresholdRange 1. 3.) x [|0uy;1uy;1uy;1uy;0uy;0uy|]
+                run (StackChunk.thresholdRange 1. 3.) x [|0uy;1uy;1uy;1uy;0uy;0uy|]
                 checkCalls before 8L)
 
         testCase "extended clamp: native dispatch and stable bits across uneven splits" <| fun _ ->
@@ -1572,9 +1572,9 @@ let suite =
                         finally Chunk.decRef dst) |> Async.RunSynchronously
                 run subPair [|3.f;-2.f|] [|1.f;3.f|] [|2.f;-5.f|]
                 run minOfPair [|Single.NaN;4.f|] [|1.f;2.f|] [|1.f;2.f|]
-                run greaterEqual [|1us;3us|] [|1us;4us|] [|1uy;0uy|]
-                run less [|1uy;3uy|] [|1uy;4uy|] [|0uy;1uy|]
-                run notEqual [|Single.NaN;3.f|] [|Single.NaN;3.f|] [|1uy;0uy|]
+                run StackChunk.greaterEqual [|1us;3us|] [|1us;4us|] [|1uy;0uy|]
+                run StackChunk.less [|1uy;3uy|] [|1uy;4uy|] [|0uy;1uy|]
+                run StackChunk.notEqual [|Single.NaN;3.f|] [|Single.NaN;3.f|] [|1uy;0uy|]
                 checkCalls before 5L)
 
         testCase "fused derivatives preserve mixed terms, boundaries and component metadata" <| fun _ ->
@@ -1742,6 +1742,7 @@ let suite =
                       (fun () -> signedDistanceBand 2u 3u |> ignore) ]
                 let selections =
                     [ (fun () -> threshold<int16> -1.5 |> ignore)
+                      (fun () -> threshold<uint16> 1.5 |> ignore)
                       (fun () -> threshold<uint64> UInt64.MaxValue |> ignore)
                       (fun () -> median<int64> 1 |> ignore)
                       (fun () -> minimumFilter3D<uint64> () |> ignore)
@@ -1764,7 +1765,7 @@ let suite =
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
                 for select in mandatory @ selections do
-                    Expect.throwsT<PlatformNotSupportedException> select "Fail closed"
+                    Expect.throwsT<PlatformNotSupportedException> select $"Fail closed: {select.GetType().Name}"
                 Expect.equal ((KernelBackend.snapshot()).Unavailable-before.Unavailable)
                     (int64 (mandatory.Length + selections.Length)) "ABI unavailable"
 

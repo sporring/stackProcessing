@@ -70,6 +70,171 @@ let private interrupted name makeStage releaseOutput =
 let suite =
     testList "Streaming ownership" [
 #if CHUNKPROCESSING_PACKED
+        testCase "ordinary DSL keeps a threshold and morphology chain packed" <| fun _ ->
+            Chunk.resetStats ()
+            let make _ =
+                let c = Chunk.create<uint16> (65UL,25UL,1UL)
+                (Chunk.span c).Fill 31001us
+                c
+            let threshold : Stage<Chunk<uint16>,StackProcessing.Binary> = StackProcessing.threshold 31000.5
+            let result =
+                source 25 make
+                |> apply (threshold --> StackProcessing.binaryOpening 3u --> StackProcessing.binaryClosing 5u
+                          --> StackProcessing.objectVolume 1. 1. 1.)
+                |> drain |> List.exactlyOne
+            let passes =
+                [ChunkProcessing.BinaryFilter.Open,3u; ChunkProcessing.BinaryFilter.Close,5u]
+                |> List.sumBy (fun (op,r) -> (ChunkProcessing.Native.BinaryPlan(op,r)).Length)
+            Expect.equal (Chunk.stats()).Created (25L * int64 (2+passes)) "Input, packed threshold and one owner per pass"
+            checkPool ()
+            let expected =
+                source 25 make
+                |> apply (StackChunk.threshold 31000.5 --> StackChunk.binaryOpeningZonohedral 3u
+                          --> StackChunk.binaryClosingZonohedral 5u --> StackChunk.objectVolume 1. 1. 1.)
+                |> drain |> List.exactlyOne
+            Expect.isGreaterThan expected 0. "Nonempty fixture"
+            Expect.equal result expected "Same volume as byte operations"
+            checkPool ()
+
+        testCase "binary DSL preserves exact wide threshold and explicit byte boundaries" <| fun _ ->
+            Chunk.resetStats ()
+            let c = Chunk.create<uint64> (3UL,1UL,1UL)
+            [|0UL;UInt64.MaxValue-1UL;UInt64.MaxValue|].AsSpan().CopyTo(Chunk.span c)
+            let stage = StackProcessing.threshold UInt64.MaxValue --> StackProcessing.maskNot --> StackProcessing.fromBinary
+            let output = AsyncSeq.singleton c |> apply stage |> drain |> List.exactlyOne
+            try Expect.equal ((Chunk.span output).ToArray()) [|1uy;1uy;0uy|] "No loss through Float64"
+            finally release output
+            checkPool ()
+
+        testCase "packed ranges and byte pair comparisons match inclusive byte results" <| fun _ ->
+            let check input stage expected =
+                Chunk.resetStats ()
+                let dst = source 1 input |> apply (stage --> StackProcessing.fromBinary) |> drain |> List.exactlyOne
+                try Expect.equal ((Chunk.span dst).ToArray()) expected "Canonical result"
+                finally release dst
+                checkPool ()
+            let row (values:'T[]) =
+                let c = Chunk.create<'T> (uint64 values.Length,1UL,1UL)
+                values.AsSpan().CopyTo(Chunk.span c)
+                c
+            let make _ = row [|0us;65534us;65535us|]
+            check make (StackProcessing.thresholdRange 65534.5 infinity) [|0uy;0uy;1uy|]
+            Expect.equal (Chunk.stats()).Created 3L "Direct UInt16 range, then explicit unpack"
+            check make (StackProcessing.thresholdRange 65536. infinity) [|0uy;0uy;0uy|]
+            check make (StackProcessing.thresholdRange 1. 65534.) [|0uy;1uy;0uy|]
+            check (fun _ -> row [|1uy;0uy;2uy|],row [|1uy;1uy;1uy|]) StackProcessing.less [|0uy;1uy;0uy|]
+
+        testCase "mixed owners give identical planes and preserve chunk boundaries" <| fun _ ->
+            let run (depths:int list) stage =
+                Chunk.resetStats ()
+                let mutable z = 0
+                let make d =
+                    let c = Chunk.create<byte> (65UL,5UL,uint64 d) |> Chunk.withIndex (0,0,z+17) |> Chunk.withSourceDepth 9u
+                    c.Bytes.AsSpan().Fill 199uy
+                    for i = 0 to c.ByteLength-1 do
+                        let k = i+z*325
+                        c.Bytes[i] <- if (k*79 % 131) < 3 then 1uy else 0uy
+                    z <- z+d
+                    c
+                let outputs =
+                    depths |> AsyncSeq.ofSeq |> AsyncSeq.map make |> apply stage
+                    |> AsyncSeq.map (fun (c:Chunk<byte>) ->
+                        try
+                            let _,_,d = c.Size
+                            int d,(Chunk.span c).ToArray()
+                        finally Chunk.decRef c)
+                    |> drain
+                checkPool ()
+                Expect.equal (List.map fst outputs) depths "One result per owner"
+                Array.concat (List.map snd outputs)
+            let k = Array3D.init 1 1 5 (fun _ _ z -> float32 (1 <<< z))
+            for passes,stage in [ 1, StackConvolve.convolveFixedKernelNativeUInt8Parallel k 3
+                                  1, StackConvolve.convolveNativeZParallelCollect<byte> [|1.f;2.f;4.f|] 3
+                                  1, StackMedian.median<byte> 1 3
+                                  7, StackBinaryMorphology.binaryDilateZonohedralParallel 3u 3
+                                  9, (StackProcessing.toBinary --> StackBinaryMorphology.Packed.dilateParallel 3u 3 --> StackProcessing.fromBinary) ] do
+                let expected = run (List.replicate 9 1) stage
+                for depths in [[9];[3;1;4;1];[1;1;1;4;2]] do
+                    let actual = run depths stage
+                    Expect.equal actual expected "Clipped halo crosses owners"
+                    Expect.equal (Chunk.stats()).Created (int64 ((1+passes)*depths.Length)) "One rental per owner per pass"
+
+        testCase "mixed owner filter and identity can synchronize without reading a second stream" <| fun _ ->
+            Chunk.resetStats ()
+            let mutable reads = 0
+            let depths = [|1;1;2;1;1;4;1|]
+            let make i =
+                reads <- reads + 1
+                let c = Chunk.create<uint16> (3UL,3UL,uint64 depths[i])
+                (Chunk.span c).Fill(uint16 i)
+                c
+            let stage = forkChunk (Stage.map "original" (fun _ x -> x) id id, StackMedian.median<uint16> 2 3)
+            let mutable seen = 0
+            source depths.Length make |> apply stage
+            |> AsyncSeq.iter (fun (a,b) ->
+                try
+                    Expect.equal b.Size a.Size "Paired original owner"
+                    seen <- seen+1
+                finally
+                    Chunk.decRef a
+                    Chunk.decRef b)
+            |> fun work -> Async.RunSynchronously(work,timeout=5000)
+            Expect.equal (reads,seen) (depths.Length,depths.Length) "Single read and matching output"
+            checkPool ()
+
+        testCase "wide extrema use active offsets across owner boundaries" <| fun _ ->
+            Chunk.resetStats ()
+            let mutable first = 0UL
+            let make depth =
+                let c = Chunk.create<uint64> (1UL,1UL,depth)
+                c.Bytes.AsSpan().Fill 199uy
+                for i = 0 to int depth-1 do
+                    (Chunk.span c)[i] <- UInt64.MaxValue - first - uint64 i
+                first <- first+depth
+                c
+            let actual =
+                [3UL;1UL;2UL] |> AsyncSeq.ofSeq |> AsyncSeq.map make
+                |> apply (StackMedian.extrema<uint64> true 2)
+                |> AsyncSeq.map (fun c ->
+                    try (Chunk.span c).ToArray()
+                    finally Chunk.decRef c)
+                |> drain |> Array.concat
+            Expect.equal actual (Array.init 6 (fun z -> UInt64.MaxValue - uint64 (min 5 (z+1)))) "Exact UInt64 minimum"
+            checkPool ()
+
+        testCase "XY morphology is explicit for both byte and packed owners" <| fun _ ->
+            let run depth stage =
+                let c = Chunk.create<byte> (3UL,3UL,uint64 depth)
+                (Chunk.span c).Fill 1uy
+                let result = AsyncSeq.singleton c |> apply stage |> drain |> List.exactlyOne
+                try (Chunk.span result).ToArray()
+                finally Chunk.decRef result
+            Chunk.resetStats ()
+            let xy = [|0uy;0uy;0uy;1uy;1uy;0uy;1uy;1uy;0uy|]
+            for d in [1;5] do
+                let expected = Array.replicate d xy |> Array.concat
+                Expect.equal (run d (StackBinaryMorphology.binaryErodeXY 1u)) expected "Projected signed anchors"
+                let packed = StackProcessing.toBinary --> StackProcessing.binaryErodeXY 1u --> StackProcessing.fromBinary
+                Expect.equal (run d packed) expected "Packed XY"
+            Expect.equal (run 1 (StackProcessing.toBinary --> StackProcessing.binaryErode 1u --> StackProcessing.fromBinary)) (Array.zeroCreate 9) "XYZ still uses Z"
+            checkPool ()
+
+        testCase "thick planes never borrow the inactive tail and release on early stop" <| fun _ ->
+            let make i =
+                let c = Chunk.create<uint16> (5UL,7UL,3UL) |> Chunk.withIndex (1,2,i) |> Chunk.withSourceDepth 90u
+                (Chunk.span c).Fill 17us
+                c
+            Chunk.resetStats ()
+            let stage = StackConvolve.convolveNativeZParallelCollect<uint16> [|1.f;0.f;0.f|] 3
+            let first = source 30 make |> apply stage |> AsyncSeq.take 1 |> drain |> List.exactlyOne
+            Expect.equal (first.Index,first.SourceDepth) (Some(1,2,0),Some 90u) "Center owner"
+            release first
+            checkPool ()
+            Expect.throws (fun () ->
+                source 2 make |> AsyncSeq.map (fun c -> {c with ByteLength=c.ByteLength-2})
+                |> apply stage |> AsyncSeq.iter Chunk.decRef |> Async.RunSynchronously) "Truncated slab"
+            checkPool ()
+
         testCase "packed threshold preserves shape, metadata, ties and independent padded rows" <| fun _ ->
             for w in [1;63;64;65;129] do
                 Chunk.resetStats ()
@@ -79,18 +244,18 @@ let suite =
                     c.Bytes.AsSpan().Fill(255uy)
                     for i=0 to 3*w-1 do (Chunk.span c)[i] <- uint16 (i%3)
                     c
-                let packed = source 7 make |> apply (StackProcessing.Packed.threshold 0.5) |> drain
+                let packed = source 7 make |> apply (StackProcessing.threshold 0.5) |> drain
                 for z,mask in List.indexed packed do
                     Expect.equal mask.Size (uint64 w,3UL,1UL) "Logical pixel size"
                     Expect.equal mask.ByteLength (24*((w+63)/64)) "Only active words"
                     Expect.equal mask.Index (Some (1,2,z)) "Index"
                     Expect.equal mask.SourceDepth (Some 7u) "Source depth"
-                let output = packed |> AsyncSeq.ofSeq |> apply StackProcessing.Packed.unpack |> drain
+                let output = packed |> AsyncSeq.ofSeq |> apply StackProcessing.fromBinary |> drain
                 for c in output do
                     Expect.equal ((Chunk.span c).ToArray()) (Array.init (3*w) (fun i -> if i%3=0 then 0uy else 1uy)) "Inclusive threshold"
                     release c
                 let volume =
-                    source 7 make |> apply (StackProcessing.Packed.threshold 1.0 --> StackProcessing.Packed.objectVolume 0.25 1.0 2.0)
+                    source 7 make |> apply (StackProcessing.threshold 1.0 --> StackProcessing.objectVolume 0.25 1.0 2.0)
                     |> drain
                 Expect.equal volume [float (7*w)] "Count without unpacking"
                 checkPool ()
@@ -109,13 +274,13 @@ let suite =
             for r in [0u;1u;3u;32u] do
                 Chunk.resetStats ()
                 let expected = run (StackBinaryMorphology.binaryDilateZonohedralParallel r 3)
-                let actual = run (StackProcessing.Packed.pack --> StackProcessing.Packed.dilateParallel r 3 --> StackProcessing.Packed.unpack)
+                let actual = run (StackProcessing.toBinary --> StackBinaryMorphology.Packed.dilateParallel r 3 --> StackProcessing.fromBinary)
                 Expect.equal actual expected "Byte and packed dilation"
                 checkPool ()
 
         testCase "packed admission rejects grayscale and returns both buffers" <| fun _ ->
             Chunk.resetStats ()
-            Expect.throws (fun () -> source 1 (fun _ -> slice 9 3) |> apply StackProcessing.Packed.pack |> drain |> ignore) "Reject 255"
+            Expect.throws (fun () -> source 1 (fun _ -> slice 9 3) |> apply StackProcessing.toBinary |> drain |> ignore) "Reject 255"
             checkPool ()
 
         testCase "packed comparison and complement feed a packed fork and difference" <| fun _ ->
@@ -125,10 +290,10 @@ let suite =
                 c.Bytes.AsSpan().Clear()
                 c,Chunk.incRef c
             let stage =
-                StackProcessing.Packed.greaterEqual
-                --> fork (Stage.map "original" (fun _ c -> c) id id, StackProcessing.Packed.maskNot)
-                --> StackProcessing.Packed.difference
-                --> StackProcessing.Packed.objectVolume 1.0 1.0 1.0
+                StackProcessing.greaterEqual
+                --> fork (Stage.map "original" (fun _ c -> c) id id, StackProcessing.maskNot)
+                --> StackProcessing.maskDifference
+                --> StackProcessing.objectVolume 1.0 1.0 1.0
             Expect.equal (source 4 make |> apply stage |> drain) [520.] "Ignore padding"
             checkPool ()
 
@@ -140,7 +305,7 @@ let suite =
             }
             let mutable failed = false
             try
-                input |> apply (StackProcessing.Packed.pack --> StackProcessing.Packed.whiteTopHatParallel 3u 3)
+                input |> apply (StackProcessing.toBinary --> StackBinaryMorphology.Packed.whiteTopHatParallel 3u 3)
                 |> AsyncSeq.iter (fun mask -> (mask :> IDisposable).Dispose()) |> Async.RunSynchronously
             with ex when ex.GetBaseException().Message = "packed producer stopped" -> failed <- true
             Expect.isTrue failed "Producer exception propagated"
@@ -151,10 +316,10 @@ let suite =
             let make width =
                 let c = Chunk.create<byte> (width,2UL,1UL)
                 c.Bytes.AsSpan().Clear()
-                source 1 (fun _ -> c) |> apply StackProcessing.Packed.pack |> drain |> List.exactlyOne
+                source 1 (fun _ -> c) |> apply StackProcessing.toBinary |> drain |> List.exactlyOne
             let a,b = make 63UL,make 64UL
             Expect.throws (fun () ->
-                source 1 (fun _ -> a,b) |> apply StackProcessing.Packed.maskOr |> drain |> ignore) "Logical shape mismatch"
+                source 1 (fun _ -> a,b) |> apply StackProcessing.maskOr |> drain |> ignore) "Logical shape mismatch"
             checkPool ()
 #endif
         testCase "forkChunk releases unconsumed owners immediately after taking one pair" <| fun _ ->

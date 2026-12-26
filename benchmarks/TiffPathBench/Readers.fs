@@ -154,7 +154,7 @@ let run<'T when 'T:equality and 'T:struct and 'T:(new:unit -> 'T) and 'T :> Valu
                 let options = { StackIO.defaultTiffWriteOptions with Compression = StackIO.TiffCompression.Deflate }
                 src >=> writeTiffWithOptions options temp ".tiff" |> sink
             | "thick-copy" -> src >=> writeThick temp ".tiff" |> sink
-            | "threshold" -> src >=> threshold 128.0 >=> write temp ".tiff" |> sink
+            | "threshold" -> src >=> StackChunk.threshold 128.0 >=> write temp ".tiff" |> sink
             | "gaussian" -> src >=> gaussianFilter 1.0 (Some 7u) >=> write temp ".tiff" |> sink
             | _ -> src |> sink)
         timer.Stop()

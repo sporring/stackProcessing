@@ -30,22 +30,24 @@ let private planeMemory elementSize support workers pixels =
     let b,k = uint64 workers,uint64 support
     (k - 1UL + 2UL*b) * pixels * elementSize + b * NativeKernels.descriptorBudget k
 
-let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (kernel: float32[,,])
-    batchSize
-    : Stage<Chunk<'T>,Chunk<'T>> =
-    if batchSize < 1 then
-        invalidArg "batchSize" $"Native chunk convolution expects a positive batch size, got {batchSize}."
-
-    let width, height, depth, nativeKernel = flattenKernelForNative kernel
-    let operation = $"convolve {typeof<'T>.Name} {width}x{height}x{depth}"
-    KernelBackend.requireConvolution<'T> operation nativeKernel
+// Resolve the binding's plane descriptors only after the backend check.
+[<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private fixedStage width height depth nativeKernel batchSize : Stage<Chunk<'T>,Chunk<'T>> =
     let elementSize = uint64 (Marshal.SizeOf<'T>())
     let suffix = if batchSize = 1 then "" else $".parallel{batchSize}"
     let stageName = $"chunkConvolveFixedKernelNative{suffix}.{typeof<'T>.Name}.{width}x{height}x{depth}"
-    parallelCollectPlanes $"{stageName}.chunk" (depth / 2) batchSize Chunk.decRef Chunk.decRef
-        (NativeKernels.convolve width height depth nativeKernel)
+    filterChunks $"{stageName}.chunk" (depth / 2) batchSize false
+        (NativeKernels.fixedPlane width height depth nativeKernel)
         (planeMemory elementSize depth batchSize)
+
+let private chunkConvolveFixedKernelNativeStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    (kernel: float32[,,]) batchSize : Stage<Chunk<'T>,Chunk<'T>> =
+    if batchSize < 1 then
+        invalidArg "batchSize" $"Native chunk convolution expects a positive batch size, got {batchSize}."
+    let width, height, depth, nativeKernel = flattenKernelForNative kernel
+    let operation = $"convolve {typeof<'T>.Name} {width}x{height}x{depth}"
+    KernelBackend.requireConvolution<'T> operation nativeKernel
+    fixedStage width height depth nativeKernel batchSize
 
 type ConvolveAxis =
     | X
@@ -71,18 +73,22 @@ let private validateAxisKernel (kernel: float32[]) =
         invalidArg "kernel" $"Chunk axis convolution expects a non-empty odd-length kernel, got {kernel.Length}."
     kernel.Length / 2
 
-let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers : Stage<Chunk<'T>,Chunk<'T>> =
-    let radius = validateAxisKernel kernel
-    KernelBackend.requireConvolution<'T> $"convolve{axis} {typeof<'T>.Name}" kernel
+[<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let private axisStage axis (kernel:float32[]) radius workers : Stage<Chunk<'T>,Chunk<'T>> =
     let direction,padding =
         match axis with
         | X -> NativeKernels.AlongX,0
         | Y -> NativeKernels.AlongY,0
         | Z -> NativeKernels.AlongZ,radius
     let name = $"chunkConvolveNative{axis}.parallelCollect.{typeof<'T>.Name}.k{kernel.Length}.workers{workers}.chunk"
-    parallelCollectPlanes name padding workers Chunk.decRef Chunk.decRef
-        (NativeKernels.axisPass direction (Array.copy kernel))
+    filterChunks name padding workers true
+        (NativeKernels.axisPlane direction (Array.copy kernel))
         (planeMemory (uint64 (Marshal.SizeOf<'T>())) (2*padding+1) workers)
+
+let convolveNativeAxisParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> axis kernel workers : Stage<Chunk<'T>,Chunk<'T>> =
+    let radius = validateAxisKernel kernel
+    KernelBackend.requireConvolution<'T> $"convolve{axis} {typeof<'T>.Name}" kernel
+    axisStage axis kernel radius workers
 
 let convolveNativeXParallelCollect<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel workers =
     convolveNativeAxisParallelCollect<'T> X kernel workers

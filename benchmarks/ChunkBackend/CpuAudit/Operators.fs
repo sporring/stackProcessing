@@ -202,9 +202,9 @@ let run (op:string) side depth workers radius =
             C.decRef dst
     | [|"mask"|] | [|"range"|] ->
         inputs side depth (fun z i -> byte (u16 z i)) (fun _ src ->
-            if op="mask" then stream depth depth (threshold 128.) src emit depth
+            if op="mask" then stream depth depth (StackChunk.threshold 128.) src emit depth
             // Retain the pre-audit two-stage control even after open ranges are optimized.
-            else stream depth (2*depth) (cast<byte,float32> --> thresholdRange 128. infinity) src emit depth)
+            else stream depth (2*depth) (cast<byte,float32> --> StackChunk.thresholdRange 128. infinity) src emit depth)
     | [|"stretchFloat"|] ->
         inputs side depth f32 (fun _ src ->
             stream depth (2*depth) (intensityStretch 0. 65535. 0. 255. --> cast<float32,byte>) src emit depth)
@@ -217,7 +217,7 @@ let run (op:string) side depth workers radius =
     | [|"thresholdOpen"|] ->
         let plan = Native.BinaryPlan(BinaryFilter.Open,radius)
         inputs side depth u16 (fun _ src ->
-            stream depth ((plan.Length+1)*depth) (threshold 25000. --> M.binaryOpeningZonohedralParallel radius workers) src emit depth)
+            stream depth ((plan.Length+1)*depth) (StackChunk.threshold 25000. --> M.binaryOpeningZonohedralParallel radius workers) src emit depth)
     | [|"gradient"|] ->
         inputs side depth f32 (fun _ src ->
             stream depth (5*depth) (gradientVector 1. 7u --> projectVectorBasis basis) src vector depth)

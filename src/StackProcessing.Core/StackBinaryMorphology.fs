@@ -3,97 +3,50 @@
 module StackBinaryMorphology
 
 open System
-open System.Threading.Tasks
 open FSharp.Control
 open SlimPipeline
 open StackCore
+open ChunkProcessing
+open ChunkCore.NativeKernels
 
-let private chunkZonohedralLineStage (storage:'Mask -> Chunk<'T>) (size:'Mask -> uint64*uint64*uint64)
-                                    bytesPerPixel applyLine operatorName batchSize lineIndex (pass:ChunkProcessing.BinaryPass) =
+let private chunkZonohedralLineStage storage shape allocate bytesPerPixel applyLine operatorName batchSize lineIndex (pass:BinaryPass) =
     let support = pass.Before + 1 + pass.After
     let suffix = if batchSize = 1 then "" else $".parallel{batchSize}"
     let name = $"chunkBinary{operatorName}Zonohedral{suffix}.line{lineIndex}"
     let memoryNeed n = n * bytesPerPixel * (uint64 support + 2UL * uint64 batchSize - 1UL)
     let profile = Window(uint support + uint batchSize, 1u, 0u, 0u, uint batchSize)
+    filterOwners name pass.Before pass.After batchSize profile memoryNeed storage shape allocate
+        (fun depth z -> pass.InputRange(depth,z)) (applyLine pass)
 
-    let release = storage >> Chunk.decRef
-    let apply _debug (input:AsyncSeq<'Mask>) = asyncSeq {
-        let queue = ResizeArray<'Mask>()
-        let mutable first = 0UL
-        let mutable next = 0UL
-        let mutable depth = 0UL
-        let mutable shape = (0UL,0UL)
-        let descriptors = Array.init batchSize (fun _ -> Array.zeroCreate<ChunkProcessing.Plane> support)
+let private byteLine (pass:BinaryPass) w (region:PlaneRegion) (planes:ArraySegment<Plane>) (dst:Chunk<byte>) local =
+    let _,h,_ = dst.Size
+    pass.ApplyInto(region.Depth,h,w,region.Z,ReadOnlySpan<Plane>.op_Implicit planes,planeSpan dst local)
 
-        // The queue owns every input until all workers have returned. Each
-        // worker borrows its own descriptor table, never a packed halo.
-        let processBatch count =
-            let outputs = Array.zeroCreate<'Mask> count
-            let run i =
-                let z = next + uint64 i
-                let struct (start,length) = pass.InputRange(depth,z)
-                let planes = descriptors[i]
-                let index = int (start - first)
-                try
-                    for j = 0 to length - 1 do
-                        planes[j] <- ChunkCore.NativeKernels.borrowPlane (start + uint64 j) (storage queue[index+j])
-                    outputs[i] <- applyLine pass depth z planes length shape (storage queue[int (z-first)])
-                finally
-                    Array.Clear(planes,0,length)
-            try
-                if count = 1 then run 0
-                else Parallel.For(0,count,Action<int> run) |> ignore
-                next <- next + uint64 count
-                let drop = int (next - first) - pass.Before
-                if drop > 0 then
-                    for i = 0 to drop - 1 do release queue[i]
-                    queue.RemoveRange(0,drop)
-                    first <- first + uint64 drop
-                outputs
-            with _ ->
-                for c in outputs do
-                    if not (isNull (box c)) then release c
-                reraise()
-
-        let emit count = seq {
-            let outputs = processBatch count
-            let mutable i = 0
-            try
-                while i < count do
-                    let c = outputs[i]
-                    i <- i + 1
-                    yield c
-            finally
-                for j = i to count - 1 do release outputs[j]
-        }
-
-        try
-            for c in input do
-                queue.Add c
-                let w,h,d = size c
-                if depth = 0UL then shape <- (w,h)
-                if d <> 1UL || w = 0UL || h = 0UL || (w,h) <> shape then
-                    invalidArg "chunk" $"{name} requires equally sized nonempty XY slices, got {size c}."
-                depth <- depth + 1UL
-                // Until EOF observed depth is sufficient only for complete right halos.
-                if depth - next >= uint64 batchSize + uint64 pass.After then
-                    for output in emit batchSize do yield output
-            while next < depth do
-                for output in emit (int (min (uint64 batchSize) (depth-next))) do yield output
-        finally
-            for c in queue do release c
-    }
-
-    Stage.fromAsyncSeqWithPipeProfile name apply profile (ProfileTransition.create Streaming Streaming)
-        (StageMemoryModel.fromSinglePeak Map memoryNeed) id
+let private bytePasses name workers (passes:BinaryPass[]) =
+    if passes.Length = 0 then Stage.map "chunkBinaryZonohedral.identity" (fun _ chunk -> chunk) id id
+    else
+        passes
+        |> Array.mapi (chunkZonohedralLineStage id (fun (c:Chunk<byte>) -> c.Size)
+            (fun c -> Chunk.create<byte> c.Size |> Chunk.withSameIndex c) 1UL byteLine name workers)
+        |> Array.reduce Stage.compose
 
 [<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private binaryPasses erode radius workers =
-    let op = if erode then ChunkProcessing.BinaryFilter.Erode else ChunkProcessing.BinaryFilter.Dilate
+    let op = if erode then BinaryFilter.Erode else BinaryFilter.Dilate
     let name = if erode then "Erode" else "Dilate"
-    ChunkProcessing.Native.BinaryPlan(op,radius)
-    |> Array.mapi (chunkZonohedralLineStage id (fun c -> c.Size) 1UL KernelBackend.binaryLine name workers)
-    |> Array.reduce Stage.compose
+    Native.BinaryPlan(op,radius) |> bytePasses name workers
+
+#if CHUNKPROCESSING_PACKED
+let private xy op radius =
+    if radius > 32u then invalidArg "radius" "Binary morphology supports radii 0 through 32."
+    KernelBackend.require "XY morphology" true
+    Native.BinaryPlanXY(op,radius) |> bytePasses $"{op}XY" 1
+
+let binaryErodeXY radius = xy BinaryFilter.Erode radius
+let binaryDilateXY radius = xy BinaryFilter.Dilate radius
+let binaryOpeningXY radius = xy BinaryFilter.Open radius
+let binaryClosingXY radius = xy BinaryFilter.Close radius
+#endif
 
 let private binaryStage erode radius workers : Stage<Chunk<byte>,Chunk<byte>> =
     if radius > 32u then invalidArg "radius" "Binary morphology supports radii 0 through 32."
@@ -200,6 +153,7 @@ module Packed =
         admit "packed.pack" 1UL (fun w src dst -> Native.PackMaskInto(read src,w,Chunk.span dst))
 
     let threshold level : Stage<Chunk<uint16>,PackedMask> =
+        KernelBackend.require "packed threshold" true
         let t = thresholdLevelUInt16 level
         admit $"packed.threshold.{t}" 2UL (fun w src dst -> Native.ThresholdPackedInto(read src,t,w,Chunk.span dst))
 
@@ -225,23 +179,23 @@ module Packed =
 
     let private comparePair op : Stage<Chunk<uint16>*Chunk<uint16>,PackedMask> =
         pair $"packed.{op}" (fun (c:Chunk<uint16>) -> c.Size) id ((*) 2UL)
-            (fun w a b dst -> Native.ComparePackedInto(op,read a,read b,w,Chunk.span dst))
+            (fun w a b dst -> Native.ComparePackedInto(KernelBackend.relationCode op,read a,read b,w,Chunk.span dst))
 
-    let equal = comparePair Relation.Equal
-    let notEqual = comparePair Relation.NotEqual
-    let greater = comparePair Relation.Greater
-    let greaterEqual = comparePair Relation.GreaterEqual
-    let less = comparePair Relation.Less
-    let lessEqual = comparePair Relation.LessEqual
+    let equal = comparePair KernelBackend.Equal
+    let notEqual = comparePair KernelBackend.NotEqual
+    let greater = comparePair KernelBackend.Greater
+    let greaterEqual = comparePair KernelBackend.GreaterEqual
+    let less = comparePair KernelBackend.Less
+    let lessEqual = comparePair KernelBackend.LessEqual
 
     let private logic op =
         pair $"packed.{op}" (fun (c:PackedMask) -> c.Size) storage packedBytes
-            (fun w a b dst -> Native.LogicPackedInto(op,read a,read b,w,Chunk.span dst))
+            (fun w a b dst -> Native.LogicPackedInto(KernelBackend.logicCode op,read a,read b,w,Chunk.span dst))
 
-    let maskAnd = logic Logic.And
-    let maskOr = logic Logic.Or
-    let maskXor = logic Logic.Xor
-    let difference = logic Logic.Difference
+    let maskAnd = logic KernelBackend.And
+    let maskOr = logic KernelBackend.Or
+    let maskXor = logic KernelBackend.Xor
+    let difference = logic KernelBackend.Difference
     let maskNot : Stage<PackedMask,PackedMask> =
         let map _ mask =
             try
@@ -250,24 +204,46 @@ module Packed =
             finally release mask
         Stage.map "packed.not" map (fun n -> 2UL*packedBytes n) id |> KernelBackend.checkedStage
 
-    let private line (pass:BinaryPass) depth z (planes:Plane[]) count (w,h) center =
-        output w center (fun dst ->
-            pass.ApplyPackedInto(depth,h,w,z,ReadOnlySpan<Plane>(planes,0,count),Chunk.span dst))
+    let private line (pass:BinaryPass) w (region:PlaneRegion) (planes:ArraySegment<Plane>) (dst:Chunk<uint64>) local =
+        let _,h,_ = dst.Size
+        pass.ApplyPackedInto(region.Depth,h,w,region.Z,ReadOnlySpan<Plane>.op_Implicit planes,
+            Runtime.InteropServices.MemoryMarshal.Cast<byte,uint64>(planeSpan dst local))
 
-    let private filter op radius workers =
+    let private allocate (mask:PackedMask) =
+        let dst = Chunk.create<uint64> mask.Words.Size |> Chunk.withSameIndex mask.Words
+        new PackedMask(width mask,dst)
+
+    // Do not resolve binding types during DSL initialization or for identity.
+    type private Filter = Dilate | Erode | Open | Close
+
+    [<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    let private passes xy filter radius workers =
+        let op =
+            match filter with
+            | Dilate -> BinaryFilter.Dilate
+            | Erode -> BinaryFilter.Erode
+            | Open -> BinaryFilter.Open
+            | Close -> BinaryFilter.Close
+        let name = if xy then $"Packed{op}XY" else $"Packed{op}"
+        (if xy then Native.BinaryPlanXY(op,radius) else Native.BinaryPlan(op,radius))
+        |> Array.mapi (chunkZonohedralLineStage storage (fun m -> m.Size) allocate 8UL line name (max 1 workers))
+        |> Array.reduce Stage.compose
+
+    let private planned xy filter radius workers =
         if radius > 32u then invalidArg "radius" "Binary morphology supports radii 0 through 32."
-        KernelBackend.require "packed morphology" true
-        match Native.BinaryPlan(op,radius) with
-        | [||] -> Stage.map "packed.identity" (fun _ x -> x) packedBytes id
-        | passes ->
-            passes
-            |> Array.mapi (chunkZonohedralLineStage storage (fun m -> m.Size) 8UL line $"Packed{op}" (max 1 workers))
-            |> Array.reduce Stage.compose
+        if radius = 0u then Stage.map "packed.identity" (fun _ x -> x) packedBytes id
+        else
+            KernelBackend.require "packed morphology" true
+            passes xy filter radius workers
 
-    let dilateParallel = filter BinaryFilter.Dilate
-    let erodeParallel = filter BinaryFilter.Erode
-    let openingParallel = filter BinaryFilter.Open
-    let closingParallel = filter BinaryFilter.Close
+    let dilateXY radius = planned true Dilate radius 1
+    let erodeXY radius = planned true Erode radius 1
+    let openingXY radius = planned true Open radius 1
+    let closingXY radius = planned true Close radius 1
+    let dilateParallel = planned false Dilate
+    let erodeParallel = planned false Erode
+    let openingParallel = planned false Open
+    let closingParallel = planned false Close
     let dilate radius = dilateParallel radius 1
     let erode radius = erodeParallel radius 1
     let opening radius = openingParallel radius 1
@@ -279,7 +255,8 @@ module Packed =
     let whiteTopHat radius = whiteTopHatParallel radius 1
     let blackTopHat radius = blackTopHatParallel radius 1
     let gradient radius = gradientParallel radius 1
-    let contour () = fork (original,erode 1u) --> difference
+    let contourParallel workers = fork (original,erodeParallel 1u workers) --> difference
+    let contour () = contourParallel 1
 
     let objectVolume xUnit yUnit zUnit =
         if xUnit <= 0. || yUnit <= 0. || zUnit <= 0. then invalidArg "units" "Voxel dimensions must be positive."
