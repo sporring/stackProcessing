@@ -69,6 +69,146 @@ let private interrupted name makeStage releaseOutput =
 
 let suite =
     testList "Streaming ownership" [
+#if CHUNKPROCESSING_PACKED
+        testCase "packed threshold preserves shape, metadata, ties and independent padded rows" <| fun _ ->
+            for w in [1;63;64;65;129] do
+                Chunk.resetStats ()
+                let make z =
+                    let c = Chunk.create<uint16> (uint64 w,3UL,1UL)
+                            |> Chunk.withIndex (1,2,z) |> Chunk.withSourceDepth 7u
+                    c.Bytes.AsSpan().Fill(255uy)
+                    for i=0 to 3*w-1 do (Chunk.span c)[i] <- uint16 (i%3)
+                    c
+                let packed = source 7 make |> apply (StackProcessing.Packed.threshold 0.5) |> drain
+                for z,mask in List.indexed packed do
+                    Expect.equal mask.Size (uint64 w,3UL,1UL) "Logical pixel size"
+                    Expect.equal mask.ByteLength (24*((w+63)/64)) "Only active words"
+                    Expect.equal mask.Index (Some (1,2,z)) "Index"
+                    Expect.equal mask.SourceDepth (Some 7u) "Source depth"
+                let output = packed |> AsyncSeq.ofSeq |> apply StackProcessing.Packed.unpack |> drain
+                for c in output do
+                    Expect.equal ((Chunk.span c).ToArray()) (Array.init (3*w) (fun i -> if i%3=0 then 0uy else 1uy)) "Inclusive threshold"
+                    release c
+                let volume =
+                    source 7 make |> apply (StackProcessing.Packed.threshold 1.0 --> StackProcessing.Packed.objectVolume 0.25 1.0 2.0)
+                    |> drain
+                Expect.equal volume [float (7*w)] "Count without unpacking"
+                checkPool ()
+
+        testCase "packed morphology borrows full support and preserves boundaries" <| fun _ ->
+            let make z =
+                let c = Chunk.create<byte> (65UL,5UL,1UL) |> Chunk.withIndex (0,0,z)
+                for i=0 to c.ByteLength-1 do c.Bytes[i] <- if (i+13*z)%107=0 then 1uy else 0uy
+                c
+            let run stage =
+                source 19 make |> apply stage
+                |> AsyncSeq.map (fun (c:Chunk<byte>) ->
+                    try (Chunk.span c).ToArray()
+                    finally Chunk.decRef c)
+                |> drain
+            for r in [0u;1u;3u;32u] do
+                Chunk.resetStats ()
+                let expected = run (StackBinaryMorphology.binaryDilateZonohedralParallel r 3)
+                let actual = run (StackProcessing.Packed.pack --> StackProcessing.Packed.dilateParallel r 3 --> StackProcessing.Packed.unpack)
+                Expect.equal actual expected "Byte and packed dilation"
+                checkPool ()
+
+        testCase "packed admission rejects grayscale and returns both buffers" <| fun _ ->
+            Chunk.resetStats ()
+            Expect.throws (fun () -> source 1 (fun _ -> slice 9 3) |> apply StackProcessing.Packed.pack |> drain |> ignore) "Reject 255"
+            checkPool ()
+
+        testCase "packed comparison and complement feed a packed fork and difference" <| fun _ ->
+            Chunk.resetStats ()
+            let make _ =
+                let c = Chunk.create<uint16> (65UL,2UL,1UL)
+                c.Bytes.AsSpan().Clear()
+                c,Chunk.incRef c
+            let stage =
+                StackProcessing.Packed.greaterEqual
+                --> fork (Stage.map "original" (fun _ c -> c) id id, StackProcessing.Packed.maskNot)
+                --> StackProcessing.Packed.difference
+                --> StackProcessing.Packed.objectVolume 1.0 1.0 1.0
+            Expect.equal (source 4 make |> apply stage |> drain) [520.] "Ignore padding"
+            checkPool ()
+
+        testCase "packed fork releases delayed results when the producer fails" <| fun _ ->
+            Chunk.resetStats ()
+            let input = asyncSeq {
+                for _ in 1..11 do yield slice 9 0
+                failwith "packed producer stopped"
+            }
+            let mutable failed = false
+            try
+                input |> apply (StackProcessing.Packed.pack --> StackProcessing.Packed.whiteTopHatParallel 3u 3)
+                |> AsyncSeq.iter (fun mask -> (mask :> IDisposable).Dispose()) |> Async.RunSynchronously
+            with ex when ex.GetBaseException().Message = "packed producer stopped" -> failed <- true
+            Expect.isTrue failed "Producer exception propagated"
+            checkPool ()
+
+        testCase "packed logic rejects differing logical widths with identical row pitch" <| fun _ ->
+            Chunk.resetStats ()
+            let make width =
+                let c = Chunk.create<byte> (width,2UL,1UL)
+                c.Bytes.AsSpan().Clear()
+                source 1 (fun _ -> c) |> apply StackProcessing.Packed.pack |> drain |> List.exactlyOne
+            let a,b = make 63UL,make 64UL
+            Expect.throws (fun () ->
+                source 1 (fun _ -> a,b) |> apply StackProcessing.Packed.maskOr |> drain |> ignore) "Logical shape mismatch"
+            checkPool ()
+#endif
+        testCase "forkChunk releases unconsumed owners immediately after taking one pair" <| fun _ ->
+            let identity name = Stage.map name (fun _ (c:Chunk<byte>) -> c) id id
+            let pipe = (forkChunk (identity "left", identity "right")).Build()
+            let stream = source 19 (slice 9) |> pipe.Apply false
+            for count in [1;19;1] do
+                Chunk.resetStats ()
+                let pairs =
+                    stream |> AsyncSeq.take count |> AsyncSeq.toListAsync
+                    |> fun work -> Async.RunSynchronously(work,timeout=5000)
+                Expect.equal pairs.Length count "A fresh tee per enumeration"
+                for a,b in pairs do
+                    Expect.equal a.RefCount.Value 2 "Both references belong to the consumer"
+                    Chunk.decRef a
+                    Chunk.decRef b
+                checkPool ()
+                Expect.equal (Chunk.stats()).Created (int64 count) "Identity branches need no prefetch"
+
+        early "forked top hat" (fun () -> StackBinaryMorphology.binaryWhiteTopHatZonohedralParallel 3u 3) release
+        interrupted "forked top hat" (fun () -> StackBinaryMorphology.binaryWhiteTopHatZonohedralParallel 3u 3) Chunk.decRef
+
+        testCase "cancelling a fork releases delayed outputs and retained windows" <| fun _ ->
+            Chunk.resetStats ()
+            use cancel = new Threading.CancellationTokenSource()
+            let stage = StackBinaryMorphology.binaryWhiteTopHatZonohedralParallel 3u 3
+            let mutable seen = 0
+            let work =
+                source 65 (slice 9) |> apply stage
+                |> AsyncSeq.iter (fun c ->
+                    release c
+                    seen <- seen + 1
+                    cancel.Cancel())
+            Expect.throwsT<OperationCanceledException> (fun () ->
+                Async.RunSynchronously(work,timeout=5000,cancellationToken=cancel.Token)) "Cancellation"
+            Expect.equal seen 1 "Only the first output was transferred"
+            checkPool ()
+
+        testCase "rented capacity counts owners, not active lengths or shared references" <| fun _ ->
+            Chunk.resetStats ()
+            let first = Chunk.create<byte> (65UL,1UL,1UL)
+            let other = Chunk.create<byte> (17UL,1UL,1UL)
+            let shared = Chunk.incRef first
+            let capacity = int64 first.Bytes.Length + int64 other.Bytes.Length
+            Chunk.decRef first
+            Chunk.decRef other
+            Chunk.decRef shared
+            let last = Chunk.create<byte> (65UL,1UL,1UL)
+            Chunk.decRef last
+            let stats = Chunk.stats ()
+            Expect.equal stats.PeakLiveBytes 82L "Active bytes"
+            Expect.equal stats.PeakRentedBytes capacity "Rounded pool capacity counted once per live array"
+            checkPool ()
+
         early "LoG" (fun () -> log 1u) ignore
         early "Phase" (fun () -> phase 1u) ignore
         early "DoG" (fun () -> dog 1u) ignore

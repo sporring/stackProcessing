@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
-  <!-- Tests and ZarrPathBench need a direct file reference only in source mode. -->
+  <!-- Consumers of the binding API need a direct file reference only in source mode. -->
   <PropertyGroup>
     <_ChunkProcessingDirect Condition="'$(MSBuildProjectName)' == 'Chunk.Core' Or '$(MSBuildProjectName)' == 'StackProcessing.Core' Or '$(MSBuildProjectName)' == 'Traversal'">true</_ChunkProcessingDirect>
-    <_ChunkProcessingConsumer Condition="'$(_ChunkProcessingDirect)' == 'true' Or '$(MSBuildProjectName)' == 'StackProcessing.Tests' Or '$(MSBuildProjectName)' == 'ZarrPathBench'">true</_ChunkProcessingConsumer>
+    <_ChunkProcessingConsumer Condition="'$(_ChunkProcessingDirect)' == 'true' Or '$(MSBuildProjectName)' == 'StackProcessing.Tests' Or '$(MSBuildProjectName)' == 'ZarrPathBench' Or '$(MSBuildProjectName)' == 'ChunkBackend'">true</_ChunkProcessingConsumer>
   </PropertyGroup>
   <ItemGroup Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
     <PackageReference Include="ChunkProcessing" Version="[0.1.0]" />

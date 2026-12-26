@@ -7628,6 +7628,9 @@ let private runTiffSeries opts =
         |> publish
     | "dilate", UInt8 ->
         src |> read<uint8> input ".tiff" >=> thresholdRange level infinity >=> binaryDilate radius |> publish
+    | "dilate-range-control", UInt8 ->
+        // CPU audit control: explicitly include the former Float32 intermediate.
+        src |> read<uint8> input ".tiff" >=> cast<uint8,float32> >=> thresholdRange level infinity >=> binaryDilate radius |> publish
     | "dilate-zonohedral", UInt8 ->
         let dilation =
             if workers = 1 then StackChunk.binaryDilateZonohedral radius

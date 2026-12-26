@@ -184,12 +184,6 @@ module private Pipe =
     type TeeMsg<'T> =
         | Next of TeeSide * AsyncReplyChannel<'T option>
 
-    type OutputZipMsg<'U, 'V> =
-        | LeftOutput of 'U * AsyncReplyChannel<unit>
-        | RightOutput of 'V * AsyncReplyChannel<unit>
-        | LeftComplete
-        | RightComplete
-        | NextOutputPair of AsyncReplyChannel<('U * 'V) option>
 
     let create (name: string) (apply: bool -> AsyncSeq<'S> -> AsyncSeq<'T>) (profile: Profile) : Pipe<'S,'T> =
         { Name = name; Apply = apply; Profile = profile }
@@ -381,134 +375,106 @@ module private Pipe =
 
         makeTeePipe "left" fst, makeTeePipe "right" snd
 
-    let zipBufferedOutputs (leftCapacity: int64) (rightCapacity: int64) (left: AsyncSeq<'U>) (right: AsyncSeq<'V>) : AsyncSeq<'U * 'V> =
-        let leftCapacity = max 1 (int leftCapacity)
-        let rightCapacity = max 1 (int rightCapacity)
-
-        let agent =
-            MailboxProcessor.Start(fun inbox ->
-                async {
-                    let leftQueue = Queue<'U>()
-                    let rightQueue = Queue<'V>()
-                    let pendingLeft = Queue<'U * AsyncReplyChannel<unit>>()
-                    let pendingRight = Queue<'V * AsyncReplyChannel<unit>>()
-                    let mutable leftComplete = false
-                    let mutable rightComplete = false
-                    let mutable waitingNext: AsyncReplyChannel<('U * 'V) option> option = None
-
-                    let admitPending () =
-                        while leftQueue.Count < leftCapacity && pendingLeft.Count > 0 do
-                            let value, reply = pendingLeft.Dequeue()
-                            leftQueue.Enqueue value
-                            reply.Reply()
-
-                        while rightQueue.Count < rightCapacity && pendingRight.Count > 0 do
-                            let value, reply = pendingRight.Dequeue()
-                            rightQueue.Enqueue value
-                            reply.Reply()
-
-                    let tryReplyNext () =
-                        match waitingNext with
-                        | Some reply when leftQueue.Count > 0 && rightQueue.Count > 0 ->
-                            waitingNext <- None
-                            let value = leftQueue.Dequeue(), rightQueue.Dequeue()
-                            admitPending ()
-                            reply.Reply(Some value)
-                            false
-                        | Some reply when leftComplete && rightComplete && leftQueue.Count = 0 && rightQueue.Count = 0 ->
-                            waitingNext <- None
-                            reply.Reply(None)
-                            true
-                        | _ ->
-                            false
-
-                    let rec loop () =
-                        async {
-                            let! msg = inbox.Receive()
-
-                            match msg with
-                            | LeftOutput(value, reply) ->
-                                if leftQueue.Count < leftCapacity then
-                                    leftQueue.Enqueue value
-                                    reply.Reply()
-                                else
-                                    pendingLeft.Enqueue(value, reply)
-                            | RightOutput(value, reply) ->
-                                if rightQueue.Count < rightCapacity then
-                                    rightQueue.Enqueue value
-                                    reply.Reply()
-                                else
-                                    pendingRight.Enqueue(value, reply)
-                            | LeftComplete -> leftComplete <- true
-                            | RightComplete -> rightComplete <- true
-                            | NextOutputPair reply ->
-                                if waitingNext.IsSome then
-                                    invalidOp "Buffered output zipper received overlapping output pair requests."
-                                waitingNext <- Some reply
-
-                            if not (tryReplyNext ()) then
-                                return! loop ()
-                        }
-
-                    return! loop ()
-                })
-
-        async {
-            let enum = left.GetAsyncEnumerator()
-            let mutable running = true
-            while running do
-                let! hasNext = enum.MoveNextAsync().AsTask() |> Async.AwaitTask
-                if hasNext then
-                    do! agent.PostAndAsyncReply(fun reply -> LeftOutput(enum.Current, reply))
-                else
-                    running <- false
-            agent.Post LeftComplete
-        }
-        |> Async.Start
-
-        async {
-            let enum = right.GetAsyncEnumerator()
-            let mutable running = true
-            while running do
-                let! hasNext = enum.MoveNextAsync().AsTask() |> Async.AwaitTask
-                if hasNext then
-                    do! agent.PostAndAsyncReply(fun reply -> RightOutput(enum.Current, reply))
-                else
-                    running <- false
-            agent.Post RightComplete
-        }
-        |> Async.Start
-
-        asyncSeq {
-            let mutable running = true
-            while running do
-                let! value = agent.PostAndAsyncReply(fun reply -> NextOutputPair reply)
+    // A branch advances until it produces one value, finishes, or asks for
+    // input. Only the consumer drives the two branches and the shared source.
+    type private ForkBranch<'S,'T>(pipe: Pipe<'S,'T>, debug, capacity, release: 'T -> unit) =
+        let outputs = Queue<'T>()
+        let newRequest () =
+            TaskCompletionSource<TaskCompletionSource<'S option>>(TaskCreationOptions.RunContinuationsAsynchronously)
+        let mutable request = newRequest ()
+        let input = asyncSeq {
+            let mutable reading = true
+            while reading do
+                let reply = TaskCompletionSource<'S option>(TaskCreationOptions.RunContinuationsAsynchronously)
+                request.SetResult reply
+                let! value = Async.AwaitTask reply.Task
                 match value with
-                | Some pair -> yield pair
-                | None -> running <- false
+                | Some item -> yield item
+                | None -> reading <- false
         }
+        let stream = (pipe.Apply debug input).GetAsyncEnumerator()
+        let mutable move: Task<bool> = null
+        let mutable finished = false
+
+        member _.Count = outputs.Count
+        member _.Pop() = outputs.Dequeue()
+        member _.Finished = finished && outputs.Count = 0
+        member _.Waiting = request.Task.IsCompleted
+
+        member _.Collect() =
+            if not (isNull move) && move.IsCompleted then
+                let result = move
+                move <- null
+                if result.GetAwaiter().GetResult() then outputs.Enqueue stream.Current
+                else finished <- true
+
+        member _.Advance() : Task =
+            if finished || int64 outputs.Count >= capacity then null
+            else
+                if isNull move then move <- stream.MoveNextAsync().AsTask()
+                Task.WhenAny(move :> Task, request.Task :> Task)
+
+        member _.Supply(value) =
+            let reply = request.Task.Result
+            request <- newRequest ()
+            reply.SetResult value
+
+        interface IDisposable with
+            member this.Dispose() =
+                try
+                    // A suspended MoveNext must settle before DisposeAsync.
+                    // Close its input without ever reading another source item.
+                    if not (isNull move) then
+                        Task.WhenAny(move :> Task, request.Task :> Task).GetAwaiter().GetResult() |> ignore
+                        if this.Waiting then this.Supply None
+                        try
+                            if move.GetAwaiter().GetResult() then outputs.Enqueue stream.Current
+                        with _ -> () // Preserve the original failure.
+                finally
+                    try stream.DisposeAsync().AsTask().GetAwaiter().GetResult()
+                    finally
+                        while outputs.Count > 0 do release (outputs.Dequeue())
 
     let id (name: string) : Pipe<'T, 'T> =
         let apply (debug: bool) input = input
         create name apply Streaming  // or use profile passed as arg if you prefer
 
-    let map2Sync (name: string) (debug: bool) (f: 'U -> 'V -> 'W) (pipe1: Pipe<'In, 'U>) (pipe2: Pipe<'In, 'V>) : Pipe<'In, 'W> =
-        let teeBasePipe = id "tee" // Or take the upstream pipe shared by both
-        let shared1, shared2 = tee debug teeBasePipe
-
-        let composedPipe1 = compose shared1 pipe1
-        let composedPipe2 = compose shared2 pipe2
-
-        let apply debug input =
-            let stream1 = composedPipe1.Apply debug input
-            let stream2 = composedPipe2.Apply debug input
-            zipBufferedOutputs (maxInputLead pipe2.Profile) (maxInputLead pipe1.Profile) stream1 stream2
-            |> AsyncSeq.map (fun (u, v) -> 
-                let result = f u v; 
-                result)
-            
-        let profile = max pipe1.Profile pipe2.Profile
-        create name apply profile
+    let map2Sync releaseLeft releaseRight (name: string) (_debug: bool) (f: 'U -> 'V -> 'W)
+                 (pipe1: Pipe<'In, 'U>) (pipe2: Pipe<'In, 'V>) : Pipe<'In, 'W> =
+        let apply debug (input:AsyncSeq<'In>) = asyncSeq {
+            // Room for the opposite branch's input lead plus the matching output.
+            use left = new ForkBranch<_,_>(pipe1, debug, 1L + maxInputLead pipe2.Profile, releaseLeft)
+            use right = new ForkBranch<_,_>(pipe2, debug, 1L + maxInputLead pipe1.Profile, releaseRight)
+            let source = input.GetAsyncEnumerator()
+            let mutable running = true
+            try
+                while running do
+                    left.Collect()
+                    right.Collect()
+                    if left.Count > 0 && right.Count > 0 then
+                        yield f (left.Pop()) (right.Pop())
+                    elif left.Finished || right.Finished then
+                        running <- false
+                    elif left.Waiting && right.Waiting then
+                        let! more = source.MoveNextAsync().AsTask() |> Async.AwaitTask
+                        let value = if more then Some source.Current else None
+                        left.Supply value
+                        right.Supply value
+                    else
+                        let l = if left.Waiting then null else left.Advance()
+                        let r = if right.Waiting then null else right.Advance()
+                        match l,r with
+                        | null,null ->
+                            if not (left.Waiting && right.Waiting) then
+                                invalidOp "Fork output exceeded the declared input lead of the opposite branch."
+                        | null,t | t,null -> do! Async.AwaitTask t
+                        | _ ->
+                            let! _ = Task.WhenAny(l,r) |> Async.AwaitTask
+                            ()
+            finally
+                source.DisposeAsync().AsTask().GetAwaiter().GetResult()
+        }
+        create name apply (max pipe1.Profile pipe2.Profile)
 
     let map2 (name: string) (debug: bool) (f: 'U -> 'V -> 'W) (pipe1: Pipe<'In, 'U>) (pipe2: Pipe<'In, 'V>) : Pipe<'In, 'W> =
         let apply debug input =
@@ -1663,8 +1629,8 @@ module Stage =
         createWrappedWithCostModelAndSlice name build transition (StageCostModel.create memoryModel timeCostModel) elementTransformation sliceCardinality (stage1.Cleaning@stage2.Cleaning)
         |> withGraph (PipelineGraph.parallelJoin name stage1.Graph stage2.Graph)
 
-    let map2Sync (name: string) (debug: bool) (f: 'U -> 'V -> 'W) (stage1: Stage<'In, 'U>) (stage2: Stage<'In, 'V>) (memoryNeed: MemoryNeedWrapped) (elementTransformation: ElementTransformation) : Stage<'In, 'W> =
-        let build () = Pipe.map2Sync name debug f (stage1.Build ()) (stage2.Build ())
+    let map2SyncWithRelease releaseLeft releaseRight (name: string) (debug: bool) (f: 'U -> 'V -> 'W) (stage1: Stage<'In, 'U>) (stage2: Stage<'In, 'V>) (memoryNeed: MemoryNeedWrapped) (elementTransformation: ElementTransformation) : Stage<'In, 'W> =
+        let build () = Pipe.map2Sync releaseLeft releaseRight name debug f (stage1.Build ()) (stage2.Build ())
         let transition = ProfileTransition.create Streaming Streaming
         let memoryModel = StageMemoryModel.fromPeak Join memoryNeed
         let timeCostModel =
@@ -1678,7 +1644,10 @@ module Stage =
         createWrappedWithCostModelAndSlice name build transition (StageCostModel.create memoryModel timeCostModel) elementTransformation sliceCardinality (stage1.Cleaning@stage2.Cleaning)
         |> withGraph (PipelineGraph.parallelJoin name stage1.Graph stage2.Graph)
 
-    let forkWithDebug (debug: bool) (stage1: Stage<'S,'U>, stage2: Stage<'S,'V>) : Stage<'S,'U * 'V> =
+    let map2Sync name debug f stage1 stage2 memoryNeed elementTransformation =
+        map2SyncWithRelease ignore ignore name debug f stage1 stage2 memoryNeed elementTransformation
+
+    let forkWithRelease releaseLeft releaseRight (debug: bool) (stage1: Stage<'S,'U>, stage2: Stage<'S,'V>) : Stage<'S,'U * 'V> =
         if stage1.Transition.From <> stage2.Transition.From then
             failwith $"[fork] can only apply stages with the same streaming profile ({stage1.Transition.From} <> {stage2.Transition.From})"
 
@@ -1698,7 +1667,9 @@ module Stage =
                 failwith $"[fork] Cannot zip branch outputs with different number of elements {left} vs {right}"
             left
 
-        map2Sync $"({stage1.Name},{stage2.Name})" debug (fun u v -> (u, v)) stage1 stage2 memoryNeed elementTransformation
+        map2SyncWithRelease releaseLeft releaseRight $"({stage1.Name},{stage2.Name})" debug (fun u v -> (u, v)) stage1 stage2 memoryNeed elementTransformation
+
+    let forkWithDebug debug stages = forkWithRelease ignore ignore debug stages
 
     let fork stages = forkWithDebug false stages
 
@@ -2455,7 +2426,7 @@ module Plan =
     let zip (pl1: Plan<'In, 'U>) (pl2: Plan<'In, 'V>) : Plan<'In, ('U * 'V)> = zipPlan "zip" pl1 pl2
 
     /// parallel execution of synchronised streams
-    let (>=>>) (pl: Plan<'In, 'S>) (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Plan<'In, 'U * 'V> =
+    let forkWithRelease releaseLeft releaseRight (pl: Plan<'In, 'S>) (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Plan<'In, 'U * 'V> =
         if stage1.Transition.From <> stage2.Transition.From then 
             failwith $"[>=>>] can only apply stages with the same streaming profile ({stage1.Transition.From} <> {stage2.Transition.From})"
 
@@ -2478,9 +2449,11 @@ module Plan =
             failwith $"[>=>>] Cannot synchronize branches with different slice domains {stage1.SliceCardinality} vs {stage2.SliceCardinality}"
 
         // Combine both stages in a zip-like stage
-        let stage = Stage.map2Sync $"({stage1.Name},{stage2.Name})" pl.debug (fun u v -> (u, v)) stage1 stage2 memoryNeed elementTransformation
+        let stage = Stage.map2SyncWithRelease releaseLeft releaseRight $"({stage1.Name},{stage2.Name})" pl.debug (fun u v -> (u, v)) stage1 stage2 memoryNeed elementTransformation
 
         composePlan ">=>>" pl stage
+
+    let (>=>>) pl stages = forkWithRelease ignore ignore pl stages
 
     let (>>=>) (pl: Plan<'In,'U*'V>) (stage: Stage<'U*'V,'W>) : Plan<'In,'W>  = 
         composePlan ">>=>" pl stage

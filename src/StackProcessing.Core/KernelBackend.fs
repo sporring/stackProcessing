@@ -71,7 +71,7 @@ let joinRgb (vector:VectorChunk<byte>) : Chunk<byte> =
     compute (3UL*w,h,d) (fun dst ->
         Native.JoinRgbInto(readBytes channels[0], readBytes channels[1], readBytes channels[2], Chunk.span dst))
 
-let binaryLine (pass:BinaryPass) depth z (planes:Plane[]) count (w,h) : Chunk<byte> =
+let binaryLine (pass:BinaryPass) depth z (planes:Plane[]) count (w,h) (_:Chunk<byte>) : Chunk<byte> =
     compute (w,h,1UL) (fun dst ->
         pass.ApplyInto(depth,h,w,z,ReadOnlySpan<Plane>(planes,0,count),Chunk.span dst))
 

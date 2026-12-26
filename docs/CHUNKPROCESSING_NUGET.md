@@ -1,5 +1,14 @@
 # ChunkProcessing packages and source development
 
+**Development numerical baseline:** the [CPU audit](../benchmarks/ChunkBackend/CpuAudit/README.md)
+targets ChunkProcessing `bbe6819`. Source mode now additionally requires
+the [packed mask bindings](PACKED_BINARY.md), including Binary.cs and the
+matching native exports. The published package build retains the byte
+DSL without the new Packed module. Until the numerical update is released,
+use source mode for validation. The 0.1.0 numerical package predates the Int32
+convolution and wide stretch precision changes and cannot satisfy those tests.
+Update the package pin and recheck all runtime assets when the release is available.
+
 StackProcessing restores four public NuGet packages pinned to `[0.1.0]`:
 `ChunkProcessing` (numerics, FFT and managed storage APIs),
 `ChunkProcessing.Zarr`, `ChunkProcessing.Tiff` and `ChunkProcessing.Hdf5`.

@@ -1463,10 +1463,18 @@ let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<f
 
 let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
     (lo: double) (hi: double) (start: double) (finish: double) : Stage<Chunk<'T>, Chunk<'T>> =
-    let a, b = float32 lo, float32 hi
-    if not (a < b && Single.IsFinite(b - a) && Single.IsFinite(float32 start)
-            && Single.IsFinite(float32 finish) && Single.IsFinite(float32 ((finish - start) / (hi - lo)))) then
-        invalidArg "windowMaximum" "Intensity stretch requires increasing input bounds and finite Float32 endpoints, width and scale."
+    let scale = (finish - start) / (hi - lo)
+    // Validate in the kernel's working precision before the first chunk arrives.
+    let valid =
+        if typeof<'T> = typeof<int32> || typeof<'T> = typeof<uint32> || typeof<'T> = typeof<double> then
+            lo < hi && Double.IsFinite(hi - lo) && Double.IsFinite start
+            && Double.IsFinite finish && Double.IsFinite scale
+        else
+            let a, b = float32 lo, float32 hi
+            a < b && Single.IsFinite(b - a) && Single.IsFinite(float32 start)
+            && Single.IsFinite(float32 finish) && Single.IsFinite(float32 scale)
+    if not valid then
+        invalidArg "windowMaximum" "Intensity stretch requires increasing input bounds and finite endpoints, width and scale in the working precision."
     let name = $"chunkIntensityStretch.{typeof<'T>.Name}.{lo}.{hi}.{start}.{finish}"
     pointwiseStage name (NativeKernels.stretch lo hi start finish) (fun n -> 2UL * chunkMemoryNeed<'T> n)
 
@@ -1714,14 +1722,20 @@ let thresholdRange<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct
     : Stage<Chunk<'T>, Chunk<uint8>> =
     let lowerF = float32 lower
     let upperF = float32 upper
-    let thresholdFloat32 =
-        pointwiseStage "chunkThresholdRange.Float32"
-            (KernelBackend.range lowerF upperF) (fun n -> 5UL * n)
-
-    if typeof<'T> = typeof<float32> then
-        unbox (box thresholdFloat32)
+    // Only collapse ranges for integers exactly representable in Float32.
+    // The typed threshold clamps to max, so lower > max must stay a range.
+    let coversMax last = lowerF <= last && last <= upperF
+    if (typeof<'T> = typeof<byte> && coversMax (float32 Byte.MaxValue)) ||
+       (typeof<'T> = typeof<sbyte> && coversMax (float32 SByte.MaxValue)) ||
+       (typeof<'T> = typeof<uint16> && coversMax (float32 UInt16.MaxValue)) ||
+       (typeof<'T> = typeof<int16> && coversMax (float32 Int16.MaxValue)) then
+        threshold<'T> (double lowerF)
     else
-        castToFloat32<'T> --> thresholdFloat32
+        let thresholdFloat32 =
+            pointwiseStage "chunkThresholdRange.Float32"
+                (KernelBackend.range lowerF upperF) (fun n -> 5UL * n)
+        if typeof<'T> = typeof<float32> then unbox (box thresholdFloat32)
+        else castToFloat32<'T> --> thresholdFloat32
 
 let shiftScale<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> shift scale : Stage<Chunk<'T>, Chunk<'T>> =
     if typeof<'T> = typeof<float32> then

@@ -114,9 +114,10 @@ For signed and unsigned 8/16/32-bit integers, Float32 and Float64:
   floating conversion. No staging, boxing of pixels or per-pixel interop.
 - `Native.StretchInto(src, inLo, inHi, outLo, outHi, dst)` writes one
   scalar result directly, no intermediate Float32 rentals. Input must
-  increase before and after narrowing, endpoints and narrowed scale/width
-  must be finite. Allow constant and inverted output. Use Float32 sample,
-  endpoints, scale and explicit FMA, clamp and round only at final store.
+  increase in working precision; endpoints, scale and width must be finite.
+  Compute scale before narrowing. Int32, UInt32 and Float64 use Float64;
+  other supported types use Float32. Allow constant and inverted output.
+  Use explicit FMA, clamp and round only at final store.
   Reversed inputs are rejected; changed half ties are intentional.
   Vector stretch and Int64/UInt64 remain separate host paths.
 
@@ -366,8 +367,8 @@ The new overloads take contiguous spans, not lists of borrowed planes.
 - Dense minimum and maximum are reflected spatial filters, not pairwise
   comparisons. Dense median and endpoint resize do not accept independently
   held planes. Dense Gaussian uses reflected ZYX passes, not zero-padded XYZ.
-  Dense integer correlation accumulates in Float64, not the current Float32
-  profile. Keep the existing streamed paths; do not pack a volume, treat
+  Streamed Int32 convolution now widens inputs and Float32 taps to Float64;
+  8/16-bit integer passes use Float32. Keep the streamed paths; do not pack a volume, treat
   internal seams as exterior or infer new plane support from dense overloads.
 
 ## Fused planes and accumulating histograms
@@ -444,12 +445,13 @@ Use `median radius` instead of the former type-suffixed stages. The following di
 | DSL | Eligible | Successful calls |
 |---|---|---|
 | threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64 to byte | One per input |
+| thresholdRange | For 8/16-bit integers if the Float32 range contains the type maximum, use typed threshold directly | One per input in that case, no Float32 rental |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
 | convolve | Int8, UInt8, Int16, UInt16, Int32, Float32; finite odd kernels | One per output |
 | convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
 | gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
 | median | UInt8, UInt16, Int32, Float32, Int64, UInt64; nonnegative radius, clipped support | One per output |
-| minimumFilter3D, maximumFilter3D | Int64, UInt64; reflected 3x3x3 | One per output |
+| minimumFilter3D, maximumFilter3D | Int64, UInt64; also UInt16 for maximum; reflected 3x3x3 | One per output |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Eight scalar types | One per emitted plane, including repeated end pairs |

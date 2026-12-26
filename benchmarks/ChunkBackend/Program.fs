@@ -153,6 +153,14 @@ let private kernels (args: string[]) =
 [<EntryPoint>]
 let main args =
     match args with
+#if CHUNKPROCESSING_PACKED
+    | [|"packed";w;h;d;workers;op;radius;route;rounds|] ->
+        PackedTrial.execute (int w) (int h) (int d) (int workers) op (uint radius) route (int rounds)
+        0
+#endif
+    | [|"cpu";op;side;depth;workers;radius|] ->
+        OperatorsAudit.run op (int side) (int depth) (int workers) (uint radius)
+        0
     | [|"wide"|] -> Batched.wide(); 0
     | [|"batched"|] -> Batched.run(); 0
     | [|"fft";_;_;_;_;_|] -> Fft.run args; 0

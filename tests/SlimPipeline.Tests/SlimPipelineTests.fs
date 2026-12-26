@@ -305,6 +305,33 @@ let debugLevelSuite =
 [<Tests>]
 let asyncStreamSemanticsSuite =
     testList "Async stream semantics" [
+        testCase "fork branches run independently between fan-out and fan-in" <| fun _ ->
+            use entered = new System.Threading.Barrier(2)
+            let branch name delta =
+                mapInts name (fun x ->
+                    if not (entered.SignalAndWait(3000)) then failwith "Sibling did not start"
+                    x + delta)
+            let stage = Stage.fork (branch "left" 10, branch "right" 20)
+            Expect.equal (runStageOnList stage [1;2;3]) [11,21;12,22;13,23] "Pair by position"
+
+        testCase "fork can advance a batched sibling while the first branch computes" <| fun _ ->
+            use advanced = new System.Threading.ManualResetEventSlim()
+            let batch name mapper =
+                let apply _ (input:AsyncSeq<int>) = asyncSeq {
+                    for x in input do
+                        yield mapper x
+                        yield mapper (x+1)
+                }
+                Stage.fromAsyncSeqWithPipeProfile name apply (Window(2u,1u,0u,0u,2u))
+                    (ProfileTransition.create Streaming Streaming) (StageMemoryModel.fromSinglePeak Map id) id
+            let slow = batch "slow" (fun x ->
+                if not (advanced.Wait 3000) then failwith "Fast branch stalled before fan-in"
+                x)
+            let fast = batch "fast" (fun x ->
+                if x=2 then advanced.Set()
+                x)
+            Expect.equal (runStageOnList (Stage.fork (slow,fast)) [1]) [1,1;2,2] "Buffer the faster output"
+
         testCase "map2Sync shares upstream stream without duplicating pulls" <| fun _ ->
             let pulls = ref 0
             let source =

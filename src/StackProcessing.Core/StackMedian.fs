@@ -25,6 +25,7 @@ let median<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :
 let extrema<'T when 'T:equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> minimum workers : Stage<Chunk<'T>,Chunk<'T>> =
     let operation = if minimum then "minimumFilter3D" else "maximumFilter3D"
     let name = $"{operation}.{typeof<'T>.Name}.workers{workers}"
-    KernelBackend.require name NativeKernels.isWideInteger<'T>
-    let memoryNeed pixels = (2UL + 2UL * uint64 workers) * pixels * 8UL
+    KernelBackend.require name (NativeKernels.isWideInteger<'T> || (not minimum && typeof<'T> = typeof<uint16>))
+    let bytes = uint64 (Marshal.SizeOf<'T>())
+    let memoryNeed pixels = (2UL + 2UL * uint64 workers) * pixels * bytes
     parallelCollectPlanes name 1 workers Chunk.decRef Chunk.decRef (NativeKernels.extrema minimum) memoryNeed

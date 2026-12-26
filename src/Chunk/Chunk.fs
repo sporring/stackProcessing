@@ -14,7 +14,8 @@ type ChunkStats =
       Live: int64
       PeakLive: int64
       LiveBytes: int64
-      PeakLiveBytes: int64 }
+      PeakLiveBytes: int64
+      PeakRentedBytes: int64 }
 
 module ChunkStats =
     let private gate = obj()
@@ -26,6 +27,8 @@ module ChunkStats =
     let mutable private peakLive = 0L
     let mutable private liveBytes = 0L
     let mutable private peakLiveBytes = 0L
+    let mutable private rentedBytes = 0L
+    let mutable private peakRentedBytes = 0L
     let mutable private debugLevel = 0u
 
     let private mib bytes =
@@ -61,15 +64,19 @@ module ChunkStats =
             live <- 0L
             peakLive <- 0L
             liveBytes <- 0L
-            peakLiveBytes <- 0L)
+            peakLiveBytes <- 0L
+            rentedBytes <- 0L
+            peakRentedBytes <- 0L)
 
-    let recordCreate typeName byteLength refCount =
+    let recordCreate typeName byteLength capacity refCount =
         lock gate (fun () ->
             created <- created + 1L
             live <- live + 1L
             liveBytes <- liveBytes + int64 byteLength
             peakLive <- max peakLive live
             peakLiveBytes <- max peakLiveBytes liveBytes
+            rentedBytes <- rentedBytes + int64 capacity
+            peakRentedBytes <- max peakRentedBytes rentedBytes
             printDebugMessage "Created ArrayPool buffer for" typeName byteLength refCount refCount.Value)
 
     let recordIncRef typeName byteLength refCount currentRefCount =
@@ -84,11 +91,12 @@ module ChunkStats =
             //printDebugMessage "Decreased reference to" typeName byteLength refCount currentRefCount
             )
 
-    let recordRelease typeName byteLength refCount =
+    let recordRelease typeName byteLength capacity refCount =
         lock gate (fun () ->
             released <- released + 1L
             live <- live - 1L
             liveBytes <- liveBytes - int64 byteLength
+            rentedBytes <- rentedBytes - int64 capacity
             printDebugMessage "Returned ArrayPool buffer for" typeName byteLength refCount 0)
 
     let snapshot () =
@@ -100,7 +108,8 @@ module ChunkStats =
               Live = live
               PeakLive = peakLive
               LiveBytes = liveBytes
-              PeakLiveBytes = peakLiveBytes })
+              PeakLiveBytes = peakLiveBytes
+              PeakRentedBytes = peakRentedBytes })
 
     let format (stats: ChunkStats) =
         $"created={stats.Created}, released={stats.Released}, live={stats.Live}, peakLive={stats.PeakLive}, incRef={stats.IncRef}, decRef={stats.DecRef}, liveBytes={stats.LiveBytes} ({mib stats.LiveBytes:F1} MiB), peakLiveBytes={stats.PeakLiveBytes} ({mib stats.PeakLiveBytes:F1} MiB)"
@@ -266,14 +275,14 @@ let create<'T when 'T: equality> size : Chunk<'T> =
         invalidArg "size" $"Chunk byte buffer length must fit in Int32 for ArrayPool<byte>; got {expected}."
     let bytes = ArrayPool<byte>.Shared.Rent(int expected)
     let refCount = ref 1
-    ChunkStats.recordCreate typeof<'T>.Name (int expected) refCount
+    ChunkStats.recordCreate typeof<'T>.Name (int expected) bytes.Length refCount
     { Size = size
       Index = None
       SourceDepth = None
       Bytes = bytes
       ByteLength = int expected
       Release = fun () ->
-          ChunkStats.recordRelease typeof<'T>.Name (int expected) refCount
+          ChunkStats.recordRelease typeof<'T>.Name (int expected) bytes.Length refCount
           ArrayPool<byte>.Shared.Return(bytes)
       RefCount = refCount }
 

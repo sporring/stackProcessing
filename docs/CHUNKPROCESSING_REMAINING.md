@@ -209,7 +209,7 @@ binding or equivalent behavior.
 | Area | Remaining work or mismatch | Keep in StackProcessing |
 |---|---|---|
 | Pointwise and vector math | Generic cases still run in F#. Spatial min/max is not pairwise min/max. Dot/cross against a constant is not field against field. | Type dispatch, vector layout and plane lifetime |
-| Range, shift and clamp | Non-Float32 paths use Float32 temporaries. Specify precision around 2^24 before fusing. Vector stretch extrapolates; scalar stretch clamps. | Active spans and destinations |
+| Range, shift and clamp | Ranges covering the type maximum on 8/16-bit integers now use a typed threshold. Other non-Float32 paths use Float32 temporaries. Specify precision around 2^24 before fusing. Vector stretch extrapolates; scalar stretch clamps. | Active spans and destinations |
 | Bias correction | Avoid per-pixel basis allocations with masked/unmasked normal equations and correction into a supplied slice. | Ordered merges, fitting policy and two-sweep replay |
 | Connected objects and holes | Dense Rust labeling cannot replace a streaming frontier. Investigate local labeling, face equivalences and relabeling on borrowed planes. | Cross-slab identity, frontier retirement, boundary protection and ordered emission |
 | Mesh and measurements | Avoid copying each plane pair. Preserve the six-tetrahedra split and winding; support bounded output or just area. Voxel counting must reject bytes other than 0 and 1. | Global Z, spacing, seam ownership and output order |

@@ -18,6 +18,16 @@ type Window<'T> = SlimPipeline.Window<'T>
 type ChunkLayout = ChunkPrimitive.ChunkLayout
 type ChunkIndex = ChunkPrimitive.ChunkIndex
 type Chunk<'T when 'T: equality> = ChunkPrimitive.Chunk<'T>
+#if CHUNKPROCESSING_PACKED
+/// Logical pixel dimensions are distinct from the pooled storage's row pitch.
+type PackedMask internal (width:uint64, words:Chunk<uint64>) =
+    member internal _.Words = words
+    member _.Size = let _,h,d = words.Size in width,h,d
+    member _.Index = words.Index
+    member _.SourceDepth = words.SourceDepth
+    member _.ByteLength = words.ByteLength
+    interface IDisposable with member _.Dispose() = ChunkPrimitive.decRef words
+#endif
 type LocatedChunk<'T when 'T: equality> = ChunkPrimitive.LocatedChunk<'T>
 type EncodedLocatedChunk = ChunkPrimitive.EncodedLocatedChunk
 type VectorChunk<'T when 'T: equality> = ChunkPrimitive.VectorChunk<'T>
@@ -392,6 +402,14 @@ let private vectorChunkResourceOpsBoxed<'S> : ResourceOps<'S> =
 let private fanoutResourceOps<'S> () : ResourceOps<'S> option =
     let valueType = typeof<'S>
 
+#if CHUNKPROCESSING_PACKED
+    if valueType = typeof<PackedMask> then
+        let words (x:'S) = (unbox<PackedMask> (box x)).Words
+        Some { Retain = fun x -> Chunk.incRef (words x) |> ignore
+               Release = words >> Chunk.decRef
+               MemoryOf = fun x -> Some (uint64 (words x).ByteLength) }
+    else
+#endif
     if valueType.IsGenericType then
         let genericType = valueType.GetGenericTypeDefinition()
 
@@ -589,20 +607,30 @@ let trim before after : Stage<'S, 'S> =
         | None -> ignore
     Stage.trim $"trim.{before}.{after}" before after releaseDropped
 
+let private releaseOutput<'T> () =
+    match fanoutResourceOps<'T>() with
+    | Some ops -> ops.Release
+    | None -> ignore
+
 let fork (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Stage<'S, 'U * 'V> =
-    Stage.fork (stage1, stage2)
+    let joined = Stage.forkWithRelease (releaseOutput<'U>()) (releaseOutput<'V>()) false (stage1, stage2)
+    match fanoutResourceOps<'S>() with
+    | Some ops -> Stage.retainWith "fork.retain" ops --> joined
+    | None -> joined
 
 let forkChunk<'T, 'U, 'V when 'T: equality> (stage1: Stage<Chunk<'T>, 'U>, stage2: Stage<Chunk<'T>, 'V>) : Stage<Chunk<'T>, 'U * 'V> =
     Stage.retainWith "forkChunk.retain" chunkResourceOps<'T>
-    --> Stage.fork (stage1, stage2)
+    --> Stage.forkWithRelease (releaseOutput<'U>()) (releaseOutput<'V>()) false (stage1, stage2)
 
 let (-->>) (stage: Stage<'S, 'T>) (stage1: Stage<'T, 'U>, stage2: Stage<'T, 'V>) : Stage<'S, 'U * 'V> =
     stage --> fork (stage1, stage2)
 
 let (>=>>) (pl: Plan<'In, 'S>) (stage1: Stage<'S, 'U>, stage2: Stage<'S, 'V>) : Plan<'In, 'U * 'V> =
-    match fanoutResourceOps<'S>() with
-    | Some ops -> Plan.(>=>>) (pl >=> Stage.retainWith "fanout.retain" ops) (stage1, stage2)
-    | None -> Plan.(>=>>) pl (stage1, stage2)
+    let input =
+        match fanoutResourceOps<'S>() with
+        | Some ops -> pl >=> Stage.retainWith "fanout.retain" ops
+        | None -> pl
+    Plan.forkWithRelease (releaseOutput<'U>()) (releaseOutput<'V>()) input (stage1, stage2)
 
 let ignoreSingles () : Stage<'S, unit> =
     let release =

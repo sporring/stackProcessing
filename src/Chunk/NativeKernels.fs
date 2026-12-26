@@ -365,12 +365,18 @@ let cast (src:Chunk<'S>) : Chunk<'U> =
         else invalidArg "src" "Unsupported cast source.")
 
 // Resolve the overload and narrow the DSL level once, before the first chunk.
-let thresholdInto<'T when 'T:equality> (level:IConvertible) : Chunk<'T> -> Chunk<byte> -> unit =
+let private validateThreshold (level:IConvertible) =
     if isNull level then nullArg "level"
     match level with
     | :? byte | :? sbyte | :? int16 | :? uint16 | :? int32 | :? uint32
     | :? int64 | :? uint64 | :? float32 | :? double -> ()
     | _ -> invalidArg "level" "Expected an integer or floating-point threshold."
+let thresholdLevelUInt16 (level:IConvertible) =
+    validateThreshold level
+    uint16 (Math.Clamp(Math.Ceiling(level.ToDouble(null)), 0., float UInt16.MaxValue))
+
+let thresholdInto<'T when 'T:equality> (level:IConvertible) : Chunk<'T> -> Chunk<byte> -> unit =
+    validateThreshold level
     let floating () = level.ToDouble(null)
     let integer lo hi = Math.Clamp(Math.Ceiling (floating()), lo, hi)
     if typeof<'T> = typeof<byte> then
@@ -380,7 +386,7 @@ let thresholdInto<'T when 'T:equality> (level:IConvertible) : Chunk<'T> -> Chunk
         let t = sbyte (integer (float SByte.MinValue) (float SByte.MaxValue))
         fun src dst -> Native.ThresholdInto(samples<sbyte> src.Bytes src.ByteLength, t, Chunk.span dst)
     elif typeof<'T> = typeof<uint16> then
-        let t = uint16 (integer 0. (float UInt16.MaxValue))
+        let t = thresholdLevelUInt16 level
         fun src dst -> Native.ThresholdInto(samples<uint16> src.Bytes src.ByteLength, t, Chunk.span dst)
     elif typeof<'T> = typeof<int16> then
         let t = int16 (integer (float Int16.MinValue) (float Int16.MaxValue))
@@ -534,7 +540,9 @@ let extrema minimum (region:PlaneRegion) (items:Chunk<'T>[]) : Chunk<'T> =
         let w,h,_ = dst.Size
         let src = ReadOnlySpan<Plane>.op_Implicit inputs
         let active = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if typeof<'T> = typeof<int64> then
+        if not minimum && typeof<'T> = typeof<uint16> then
+            Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,MemoryMarshal.Cast<byte,uint16>(active))
+        elif typeof<'T> = typeof<int64> then
             let output = MemoryMarshal.Cast<byte,int64>(active)
             if minimum then Native.MinimumPlaneInto(region.Depth,h,w,region.Z,src,output)
             else Native.MaximumPlaneInto(region.Depth,h,w,region.Z,src,output)

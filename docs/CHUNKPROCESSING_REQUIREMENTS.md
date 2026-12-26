@@ -2,6 +2,101 @@
 
 Start with the [migration backlog](CHUNKPROCESSING_REMAINING.md) to distinguish open binding requests from work StackProcessing can do now.
 
+## CPU follow-up (bbe6819)
+
+See the [consumer measurements](../benchmarks/ChunkBackend/CpuAudit/README.md).
+These are requests for synchronous numerical bindings, not for pipeline changes.
+
+1. Expose mixed-type `Native.StretchInto(ReadOnlySpan<S> src, double lo, double hi, double start, double end, Span<D> dst)`
+   for Float32 to UInt8/UInt16 and UInt16 to UInt8 first. Use the existing
+   Rust `stretch_into<S,D>` contract: working precision by pair, one final
+   saturating nearest-even store, inverted outputs, explicit endpoint and
+   nonfinite behavior. Test tails, ties, NaN, infinities and out-of-domain
+   values. Show when this is bit-identical to stretch then cast; intermediate
+   integer saturation can make fusion a different operation. Measure against
+   two calls at 256 squared and 1024 squared. No scratch image or heap.
+2. Complete `Native.MinimumPlaneInto` and `MaximumPlaneInto` overloads
+   `(ulong depth, ulong height, ulong width, ulong z, ReadOnlySpan<Plane> planes, Span<T> dst)`.
+   Prioritize Float32 min/max and UInt16 min, then other dense-supported
+   types. UInt16 max and both 64-bit integer paths already work. Require
+   reflected radius-one dense parity, including floating total order, NaNs,
+   signed zero, singleton axes and clipped independent first/last planes.
+   Never require contiguous halos or write inactive bytes.
+3. For `vectorCross3D`, add `Native.Cross3Into(ax,ay,az,bx,by,bz,x,y,z)`
+   with six equal-length read-only component spans and three disjoint writable
+   spans, Float64 first, Float32 if useful. Two fields, not one constant
+   reference vector. Preserve operand order and separate product rounding.
+   Test antisymmetry, aligned vectors, cancellation and tails. No packing.
+4. Expose UInt32 fixed and axis convolution in .NET when available, with
+   the same plane and workspace signatures as Int32. Verify identity at
+   UInt32.MaxValue, cancellation above 2^24, ties and per-pass saturation.
+
+For all requests validate before writing, borrow only for the call, leave
+scheduling to StackProcessing and include allocation and native dispatch checks.
+
+## Next: plane views and genuine XY operators
+
+1. Extend the .NET input descriptor to
+   `Plane(ulong Z, byte[] Storage, int ByteOffset, int ByteLength)`.
+   Keep zero-offset construction convenient. Pin only for the synchronous
+   call; advance the pointer before constructing the native descriptor.
+   Check nonnegative offset and length, bounds without overflow, alignment
+   and overlap with writable spans. Accept repeated owners at disjoint
+   offsets and independent owners in the same window. Test poisoned guards,
+   a partial last slab, mixed depths and equality against independent planes
+   for convolution, median and packed morphology. No halo copy. Existing
+   destination spans already support offsets.
+2. Provide an explicit XY morphology plan (e.g. `BinaryPlanXY(filter,radius)`)
+   with documented 2D support, directions, anchors and boundary rules,
+   reusing byte and packed pass interfaces. Do not select XY based on
+   input owner depth. Test a true 2D image, a one-plane volume with 3D
+   exterior semantics, and a single plane inside a deeper split volume.
+   Keep the existing 3D contract. Generalize to active-axis selection
+   where appropriate; no new storage owner or separate 2D image type.
+
+## Packed byte admission: performance follow-up
+
+Profile `Native.PackMaskInto` separately from unpack, threshold and pass
+execution. For 32 x 1024 squared pixels, single-worker packing + opening
++ unpack took 22.74 ms versus 12.39 ms for UInt16 threshold + packed
+opening + unpack. See the [comparison](../benchmarks/ChunkBackend/Packed/README.md#managed-binary-integration).
+Check the cost of the independent `Mask::canonical` scan, e.g. compare a
+vectorizable validation reduction with the short-circuit scan. Keep strict
+0/1 rejection, guard bytes and invalid-input destination guarantees.
+Test invalid bytes at the start, middle and end. No extra image or
+unchecked grayscale admission.
+
+## Packed morphology: delivered in source
+
+The [StackProcessing trial](../benchmarks/ChunkBackend/Packed/README.md)
+used an experimental bridge to benchmarks/packed/bits.rs. The new
+[packed DSL](PACKED_BINARY.md) uses the .NET binding directly, including
+comparison, logic, complement and foreground counts. Delivered contract:
+
+- `Native.PackMaskInto(ReadOnlySpan<byte> mask, ulong width, Span<ulong> words)`
+  and `UnpackMaskInto(ReadOnlySpan<ulong> words, ulong width, Span<byte> mask)`.
+  Canonical 0/1 input and output, little X first, zero high tail bits in
+  every row, height derived from whole active rows. Define how invalid mask
+  bytes are handled; don't silently assume arbitrary grayscale is canonical.
+- `Native.ThresholdPackedInto(ReadOnlySpan<ushort> src, ushort level, ulong width, Span<ulong> words)`.
+  Inclusive comparison, at most 1 KiB of stack scratch for blocked encoding.
+- `BinaryPass.ApplyPackedInto(ulong depth, ulong height, ulong width, ulong z,
+  ReadOnlySpan<Plane> planes, Span<ulong> output)`. Reuse BinaryPlan and
+  InputRange, same signed directions, even anchors and clipped support. Width
+  in pixels, 8 * ceil(width/64) active bytes per row. Validate descriptors,
+  alignment, dimensions, missing support and aliases before writes. Avoid
+  mirroring prototype coefficients, limiting support to four owners or
+  silently treating unsupported radii as identities. Report supported
+  radii at plan time. Test all supported plans against decoded byte passes.
+
+One synchronous single-worker call per plane per pass; no heap or retained
+pins, no internal queue. StackProcessing decides when to pack, owns all
+buffers and schedules forks. Require exact edges, singleton dimensions,
+63/64/65 and 1023/1024/1025 widths, poisoned buffers, inactive guards,
+threshold ties and zero allocations. Keep the existing public byte path.
+
+## Earlier handover
+
 Host update: the required Rust binding replaces all custom computational
 C++ exports. No further upstream work is needed to remove those exports.
 See [current routing](CHUNKPROCESSING.md#what-is-wired-up) before treating

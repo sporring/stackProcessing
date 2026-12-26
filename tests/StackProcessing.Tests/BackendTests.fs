@@ -1172,6 +1172,14 @@ let suite =
                 check (minimumFilter3D ()) rows
                     [|[|u-1UL;u-2UL;u-2UL|];[|u-1UL;u-2UL;u-2UL|];[|0UL;0UL;u|];[|0UL;0UL;u|]|]
                 check (maximumFilter3D ()) rows (Array.create 4 (Array.create 3 u))
+                let maximum = maximumFilter3D<uint16> ()
+                check maximum
+                    [|[|1us;0us;8us|];[|2us;3us;4us|];[|65535us;0us;1us|];[|0us;0us;6us|]|]
+                    [|[|3us;8us;8us|];[|65535us;65535us;8us|];[|65535us;65535us;6us|];[|65535us;65535us;6us|]|]
+                Expect.equal (maximum.MemoryNeed (SlimPipeline.Single 4096UL))
+                    (SlimPipeline.Single (8UL * 4096UL * 2UL)) "UInt16 window and three workers"
+                Expect.throwsT<NotSupportedException> (fun () -> minimumFilter3D<uint16> () |> ignore)
+                    "No UInt16 minimum plane binding"
                 let s = Int64.MinValue
                 check (maximumFilter3D ()) [|[|s;s+1L;s|]|] [|[|s+1L;s+1L;s+1L|]|]
                 check (minimumFilter3D ()) [|[|s|]|] [|[|s|]|])
@@ -1260,8 +1268,21 @@ let suite =
                 check [|1uy;7uy;0uy;0uy;0uy|] taps [|0uy;0uy;1uy;0uy;0uy|]
                 check [|1y;7y;0y;0y;0y|] taps [|0y;0y;1y;-4y;0y|]
                 check [|5uy|] [|0.1f|] [|0uy|]
-                check [|16777217;-16777217;Int32.MaxValue|] [|1.f|] [|16777216;-16777216;Int32.MaxValue|]
+                check [|16777217;-16777217;Int32.MaxValue|] [|1.f|] [|16777217;-16777217;Int32.MaxValue|]
+                check [|16777217;1;-16777216|] [|1.f;1.f;1.f|] [|16777218;2;-16777215|]
                 check [|Int16.MinValue;Int16.MaxValue;3s|] [|-2.f|] [|Int16.MaxValue;Int16.MinValue;-6s|]
+
+            testCase "wide stretch accepts adjacent Float64 endpoints and preserves exact integer bounds" <| fun _ ->
+                balanced (fun () ->
+                    let check (values:'T[]) lo hi expected =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let dst = plane values |> AsyncSeq.singleton |> one (intensityStretch lo hi 0. 255.)
+                        try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Wide stretch"
+                        finally Chunk.decRef dst
+                        checkCalls before 1L
+                    check [|16777216;16777217|] 16777216. 16777217. [|0;255|]
+                    check [|4294967294u;4294967295u|] 4294967294. 4294967295. [|0u;255u|]
+                    check [|1.;Math.BitIncrement 1.|] 1. (Math.BitIncrement 1.) [|0.;255.|])
 
             testCase "formerly gated Z, Gaussian and integer kernels dispatch without padding" <| fun _ ->
                 let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (data:'T[]) expected passes =
@@ -1451,6 +1472,21 @@ let suite =
                 let diff = finiteDiffKernel1D 6u
                 compareVolume (finiteDiffX 6u) 13 1 5 true (reference (Array3D.init diff.Length 1 1 (fun x _ _ -> diff[x])))
                 checkCalls before 10L)
+
+        testCase "open integer ranges dispatch once without rounding a bound down to the maximum" <| fun _ ->
+            balanced (fun () ->
+                let check (values:'T[]) lo hi calls expected =
+                    let before = (KernelBackend.snapshot()).Calls
+                    let dst = plane values |> AsyncSeq.singleton |> one (thresholdRange lo hi)
+                    try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Inclusive range"
+                    finally Chunk.decRef dst
+                    checkCalls before calls
+                check [|0uy;127uy;128uy;255uy|] 127.1 infinity 1L [|0uy;0uy;1uy;1uy|]
+                check [|-128y;-1y;127y|] -infinity 127. 1L [|1uy;1uy;1uy|]
+                check [|-2s;-1s;32767s|] -1.5 infinity 1L [|0uy;1uy;1uy|]
+                check [|65534us;65535us|] 65535. 65535. 1L [|0uy;1uy|]
+                check [|255uy|] 256. infinity 2L [|0uy|]
+                check [|254uy;255uy|] 254. 254. 2L [|1uy;0uy|])
 
         testCase "byte threshold, Float32 pointwise operations and casts" <| fun _ ->
             balanced (fun () ->

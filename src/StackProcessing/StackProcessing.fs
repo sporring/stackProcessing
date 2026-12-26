@@ -836,6 +836,41 @@ let addPoissonNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and '
     StackChunk.addPoissonNoiseWithSeed<'T> seed lambda
 let addSaltAndPepperNoiseWithSeed<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> seed probability pepper salt =
     StackChunk.addSaltAndPepperNoiseWithSeed<'T> seed probability pepper salt
+#if CHUNKPROCESSING_PACKED
+type PackedMask = StackCore.PackedMask
+module Packed =
+    let pack = StackBinaryMorphology.Packed.pack
+    let threshold = StackBinaryMorphology.Packed.threshold
+    let unpack = StackBinaryMorphology.Packed.unpack
+    let equal = StackBinaryMorphology.Packed.equal
+    let notEqual = StackBinaryMorphology.Packed.notEqual
+    let greater = StackBinaryMorphology.Packed.greater
+    let greaterEqual = StackBinaryMorphology.Packed.greaterEqual
+    let less = StackBinaryMorphology.Packed.less
+    let lessEqual = StackBinaryMorphology.Packed.lessEqual
+    let maskAnd = StackBinaryMorphology.Packed.maskAnd
+    let maskOr = StackBinaryMorphology.Packed.maskOr
+    let maskXor = StackBinaryMorphology.Packed.maskXor
+    let difference = StackBinaryMorphology.Packed.difference
+    let maskNot = StackBinaryMorphology.Packed.maskNot
+    let dilateParallel = StackBinaryMorphology.Packed.dilateParallel
+    let erodeParallel = StackBinaryMorphology.Packed.erodeParallel
+    let openingParallel = StackBinaryMorphology.Packed.openingParallel
+    let closingParallel = StackBinaryMorphology.Packed.closingParallel
+    let dilate = StackBinaryMorphology.Packed.dilate
+    let erode = StackBinaryMorphology.Packed.erode
+    let opening = StackBinaryMorphology.Packed.opening
+    let closing = StackBinaryMorphology.Packed.closing
+    let whiteTopHatParallel = StackBinaryMorphology.Packed.whiteTopHatParallel
+    let blackTopHatParallel = StackBinaryMorphology.Packed.blackTopHatParallel
+    let gradientParallel = StackBinaryMorphology.Packed.gradientParallel
+    let whiteTopHat = StackBinaryMorphology.Packed.whiteTopHat
+    let blackTopHat = StackBinaryMorphology.Packed.blackTopHat
+    let gradient = StackBinaryMorphology.Packed.gradient
+    let contour = StackBinaryMorphology.Packed.contour
+    let objectVolume = StackBinaryMorphology.Packed.objectVolume
+#endif
+
 let binaryDilate = StackChunk.binaryDilateZonohedral
 let binaryErode = StackChunk.binaryErodeZonohedral
 let binaryOpening = StackChunk.binaryOpeningZonohedral
