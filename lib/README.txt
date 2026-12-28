@@ -1,5 +1,6 @@
-The default build restores ChunkProcessing and its TIFF, Zarr and HDF5
-libraries from NuGet. It needs no files here. See docs/CHUNKPROCESSING_NUGET.md.
+Source mode is the default. Prepare the matching ChunkProcessing libraries
+here (numerical API revision 2 or later). NuGet mode uses package assets
+instead. See docs/CHUNKPROCESSING_NUGET.md.
 
 For local development with Rust/Cargo and .NET 10, set ChunkProcessingMode=Source
 in the environment for preparation, restore, build, test and publish. Prepare

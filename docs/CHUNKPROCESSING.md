@@ -2,8 +2,9 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-Default builds use the [public ChunkProcessing 0.1.0 packages](CHUNKPROCESSING_NUGET.md)
-for numerical kernels, FFT and native storage. Zarr.NET remains required for
+Default builds use [ChunkProcessing from source](CHUNKPROCESSING_NUGET.md).
+The alternative local NuGet feed supplies `0.2.0-dev.1` for numerical kernels,
+FFT and native storage. Zarr.NET remains required for
 metadata. See [storage](CHUNKPROCESSING_STORAGE.md) and
 [exact integer support](CHUNKPROCESSING_INTEGER64.md).
 
@@ -490,8 +491,9 @@ The copies staged in `lib/` matched these SHA-256 checksums:
 - `ChunkProcessing.dll`: `89adc024f228c51e0a1e8392b5bcd369b28b306e9dd389ec0aeb97b97dca755f`
 - `libchunkprocessing_ffi.dylib`: `b280dafa37ac07495aede9124e2e78d87032b564d1638fd1a1f48641ba604116`
 
-The local `rust-objcopy` could not load `libLLVM.dylib` during debug
-stripping. These digests describe the tested local build, not a package.
+These digests describe the local build before the
+[LLVM toolchain repair](CHUNKPROCESSING_NUGET.md#development-verification-2026-12-28),
+not a package.
 All 556 `cp_` export names matched `01a8ad7`. In separate processes the
 same single-worker probe produced byte-identical results (25,568 bytes)
 for RGB round trips, projection, squared magnitude, prepared dense replay,
@@ -561,8 +563,10 @@ the host does not scan images for eligibility. Median has its own total order.
 
 [NativeKernels.fs](../src/Chunk/NativeKernels.fs) shares plane kernels,
 thresholding and typed spans across direct chunk calls and stages. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
-adapts additional operations to the pipeline. An ABI check cannot guarantee
-every entry point exists. Missing bindings and failed native calls are errors.
+adapts additional operations to the pipeline. At first numerical selection,
+require managed API revision 2 or later and a ready native backend. The
+binding checks ABI, native revision and required exports; the host caches
+the result and includes the reason on failure. No retries or per-pixel checks.
 Counters are process-wide; check deltas in isolated tests and benchmarks.
 
 ### Ownership correction (legacy padded windows)
@@ -583,7 +587,8 @@ Cancellation is cooperative between synchronous calls, not preemptive.
 ## Local build and verification
 
 Use .NET 10 and Zarr.NET as in the [README](../README.md#install-and-run-studio).
-For the application tests and benchmark, the standard NuGet build suffices.
+For application tests and benchmarks, source mode and the
+[development feed](CHUNKPROCESSING_NUGET.md#development-feed) are supported.
 The standalone FSI probes below use the flat library layout from source
 mode. To use that layout, first follow [source development](CHUNKPROCESSING_NUGET.md#source-development)
 or point FSI at a RID-specific test publish.

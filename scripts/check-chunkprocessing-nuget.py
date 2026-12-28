@@ -8,11 +8,11 @@ from pathlib import Path
 import zipfile
 
 
-def check(app, deps, feed, rid, component):
+def check(app, deps, feed, rid, component, version):
     target = deps["targets"][deps["runtimeTarget"]["name"]]
     name = "ChunkProcessing" if component == "ffi" else f"ChunkProcessing.{component}"
-    key = name + "/0.1.0"
-    nupkg = feed / f"{name}.0.1.0.nupkg"
+    key = f"{name}/{version}"
+    nupkg = feed / f"{name}.{version}.nupkg"
     cached = not nupkg.is_file()
     if cached:
         nupkg = feed / key.lower() / nupkg.name.lower()
@@ -58,12 +58,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("feed", type=Path, help="NuGet global packages directory or flat candidate feed")
     parser.add_argument("--all-storage", action="store_true", help="require Zarr, Tiff and Hdf5 packages")
+    parser.add_argument("--version", default="0.2.0-dev.1", help="expected version for every ChunkProcessing package")
     parser.add_argument("rid")
     parser.add_argument("apps", type=Path, nargs="+", help="application DLLs, not class libraries")
     args = parser.parse_args()
     for app in args.apps:
         deps = json.loads(app.with_suffix(".deps.json").read_text(encoding="utf-8-sig"))
-        check(app, deps, args.feed, args.rid, "ffi")
+        check(app, deps, args.feed, args.rid, "ffi", args.version)
         for name in ("Zarr", "Tiff", "Hdf5"):
-            if args.all_storage or f"ChunkProcessing.{name}/0.1.0" in deps["libraries"]:
-                check(app, deps, args.feed, args.rid, name)
+            if args.all_storage or any(key.startswith(f"ChunkProcessing.{name}/") for key in deps["libraries"]):
+                check(app, deps, args.feed, args.rid, name, args.version)

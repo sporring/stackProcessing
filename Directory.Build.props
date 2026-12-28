@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
   <PropertyGroup>
-    <!-- Published 0.1.0 lacks six-connected slab labels. -->
+    <!-- Development packages are available from a local feed, not the public 0.1.0 release. -->
     <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">Source</ChunkProcessingMode>
+    <ChunkProcessingVersion Condition="'$(ChunkProcessingMode)' == 'NuGet' And '$(ChunkProcessingVersion)' == ''">0.2.0-dev.1</ChunkProcessingVersion>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == '' And '$(ChunkProcessingMode)' == 'NuGet'">NuGet</ChunkProcessingStorageMode>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == ''">Files</ChunkProcessingStorageMode>
   </PropertyGroup>

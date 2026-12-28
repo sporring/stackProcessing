@@ -24,9 +24,9 @@
   </ItemGroup>
   <!-- Storage is separate from the numerical package. Never stage both copies. -->
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'StackProcessing.Core' And '$(ChunkProcessingMode)' == 'NuGet' And '$(ChunkProcessingStorageMode)' == 'NuGet'">
-    <PackageReference Include="ChunkProcessing.Zarr" Version="[0.1.0]" Condition="'$(WithZarr)' != 'false'" />
-    <PackageReference Include="ChunkProcessing.Tiff" Version="[0.1.0]" Condition="'$(WithTiff)' == 'true'" />
-    <PackageReference Include="ChunkProcessing.Hdf5" Version="[0.1.0]" Condition="'$(WithHdf5)' == 'true'" />
+    <PackageReference Include="ChunkProcessing.Zarr" Version="[$(ChunkProcessingVersion)]" Condition="'$(WithZarr)' != 'false'" />
+    <PackageReference Include="ChunkProcessing.Tiff" Version="[$(ChunkProcessingVersion)]" Condition="'$(WithTiff)' == 'true'" />
+    <PackageReference Include="ChunkProcessing.Hdf5" Version="[$(ChunkProcessingVersion)]" Condition="'$(WithHdf5)' == 'true'" />
   </ItemGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'StackProcessing.Core' And '$(ChunkProcessingStorageMode)' == 'Files'">
     <ChunkProcessingStorageDir Condition="'$(ChunkProcessingStorageDir)' == ''">$(MSBuildThisFileDirectory)lib</ChunkProcessingStorageDir>
@@ -39,10 +39,10 @@
     <None Include="$(ChunkProcessingZarr)" Condition="Exists('$(ChunkProcessingZarr)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(ChunkProcessingHdf5)" Condition="Exists('$(ChunkProcessingHdf5)')" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="RequireSlabLabels" BeforeTargets="CollectPackageReferences;ResolveAssemblyReferences"
+  <Target Name="RequireChunkProcessingVersion" BeforeTargets="CollectPackageReferences;ResolveAssemblyReferences"
           Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
     <Error Condition="'$(ChunkProcessingVersion)' == '' Or '$(ChunkProcessingVersion)' == '0.1.0'"
-           Text="ChunkProcessing 0.1.0 lacks six-connected slab labels. Use Source mode or supply ChunkProcessingVersion for a compatible numerical package." />
+           Text="StackProcessing requires ChunkProcessing numerical API revision 2 or later. Use Source mode or supply a compatible ChunkProcessingVersion." />
   </Target>
   <Target Name="CheckChunkProcessingRestore" AfterTargets="ResolvePackageAssets"
           Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(DesignTimeBuild)' != 'true'">

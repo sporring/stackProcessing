@@ -4,17 +4,16 @@
 and native builds with six-connected slab labelling, packed masks, borrowed
 windows, `HistogramView` queries and the embedded `ChunkProcessing.Memory.csv`.
 The [development integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
-now requires mixed-destination stretch and two-field cross products.
-Verified at ChunkProcessing `f4dc423fff57d4a2fcf788ec5d8c97710accc38e`
-([measurements](../benchmarks/ChunkBackend/Fields.md)). Use the revision, not the development package's
-unchanged 0.1.0 version field, to reproduce the build.
+requires numerical API revision 2 or later, including
+[mixed-destination stretch and two-field cross products](../benchmarks/ChunkBackend/Fields.md).
+The version selects the distribution; it is not the native ABI or API revision.
 Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
 or set `ZarrNetProject` to its absolute project path.
 
 The public 0.1.0 numerical package is not supported. The 0.1.0 acceptance
-results below are historical. To test a future compatible package, set
-`ChunkProcessingMode=NuGet` and `ChunkProcessingVersion` to its exact
-version. The separate storage package pins are unchanged. Recheck all
+results below are historical. In NuGet mode `ChunkProcessingVersion`
+defaults to `0.2.0-dev.1` and pins all selected packages to the same exact
+version. Override it for a future compatible package set. Recheck all
 runtime assets before returning to NuGet by default.
 
 If you tested candidates under the same version, use a fresh `NUGET_PACKAGES`
@@ -53,6 +52,79 @@ the wrapper directory (or `lib/` with packaged numerics). Override with
 `ChunkProcessingStorageDir` or individual `ChunkProcessingZarr`,
 `ChunkProcessingTiff` and `ChunkProcessingHdf5` paths.
 
+## Development feed
+
+Use the four matching local packages. The verified feed is macOS ARM64
+only. Set `feed` to a copied feed to work without a ChunkProcessing checkout.
+Use a fresh shell and isolated outputs. Other .NET packages must be
+available from a configured feed or cache.
+
+```bash
+feed="$PWD/../ChunkProcessing/target/revision/feed"
+(cd "$feed" && shasum -a 256 -c SHA256SUMS && cat REVISION)
+export ChunkProcessingMode=NuGet ChunkProcessingStorageMode=NuGet
+export ChunkProcessingVersion=0.2.0-dev.1 DOTNET_TieredCompilation=0
+export WithTiff=true WithHdf5=true WithZarr=true
+export NUGET_PACKAGES="$PWD/tmp/api2/packages"
+build="$PWD/tmp/api2/package"
+dotnet build StackProcessing.sln -c Release --artifacts-path "$build" \
+  --source "$feed" --source https://api.nuget.org/v3/index.json
+dotnet test StackProcessing.sln -c Release --artifacts-path "$build" --no-build
+tests="$build/bin/StackProcessing.Tests/release/StackProcessing.Tests.dll"
+dotnet vstest "$tests" --Tests:Backend
+python3 scripts/check-chunkprocessing-nuget.py --all-storage --version "$ChunkProcessingVersion" \
+  "$feed" osx-arm64 "$tests" "$build/bin/Studio/release/Studio.dll"
+```
+
+The numerical stage selector checks `Native.ApiRevision >= 2u` and
+`Native.IsAvailable` lazily. ChunkProcessing owns ABI 1, native API
+revision and export validation. On failure inspect `Native.UnavailableReason`
+in the exception, replace both halves and restart. Optional storage has
+independent loading rules. To exercise rejection, replace only the native
+library in a **copy** of a flat source test deployment with a pre-query build.
+Run `SP_TEST_MISSING=1 SP_TEST_UNAVAILABLE_REASON=cp_v1_api_revision dotnet vstest StackProcessing.Tests.dll --Tests:"missing wrapper"`
+in that copy. The expected substring is for this particular old library.
+
+### Development verification, 2026-12-28
+
+Apple M1, macOS ARM64, Release, tiered compilation disabled. StackProcessing
+base `203cb1b3`; source build from clean ChunkProcessing
+`2a69c82ce9ac45e8e955796265f269d496dfb0e8`. The separate local feed
+passed SHA256SUMS but identified itself as `local-working-tree`, not a Git
+commit. All four package assets matched the deployed test and Studio files.
+The two builds are not byte-identical. The original source build below
+predates the local LLVM toolchain repair.
+
+| Mode | Loaded numerical library relative to repository | SHA-256 |
+|---|---|---|
+| Source | `tmp/verify-66b1e13/host/bin/convolve/release/libchunkprocessing_ffi.dylib` | `9ed1da14d26d02c7936673fd4fd0f0b1d8c6fdc88a622ee580f2e842edc97405` |
+| NuGet | `tmp/api2/package/bin/convolve/release/runtimes/osx-arm64/native/libchunkprocessing_ffi.dylib` | `006c7189627afc27d788e10afd3a140e76e1416bfca44303449d9b0be6cb05a6` |
+| Source after LLVM repair | `tmp/api2/llvm-check/test/libchunkprocessing_ffi.dylib` | `548d90836978d19eec1d5e3c1974c67690b1e6fe0014deb16a6971455e608b00` |
+
+Loader traces confirmed the corresponding TIFF assets in the same native
+directories. The source probe loaded `ChunkProcessing.dll` and the matching
+numerical library from `tmp/verify-66b1e13/host/bin/StackProcessing.Tests/release/`.
+Each build passed 400 solution tests including 89 backend tests (also
+run separately). Missing wrapper, missing native and stale native controls
+failed selection with diagnostic detail. Windows and Linux remain unverified.
+
+The native TIFF convolve sample produced 64 byte-identical files across
+modes. The source RGB, projection, magnitude, prepared equalization,
+eigensystem, offset window and FFT probe reproduced the earlier 25,568
+output bytes. Its warmed RGB/vector/equalization subset allocated zero
+managed bytes over 700 calls. In both modes the
+[stretch audit](../benchmarks/ChunkBackend/Fields.md) (`cpu stretchFloatToByte 1024 8 1 1`)
+reproduced the previous hash, eight calls, eight rentals and returns,
+zero outstanding extra chunks, nine peak chunks (33 MiB active including
+resident inputs) and 17,768 warmed managed bytes per traversal.
+
+**LLVM follow-up:** A relative symlink in the local Rust toolchain resolved
+the missing `libLLVM.dylib` during debug stripping. A fresh Release build
+of the numerical library and wrapper completed without warnings or a
+loader-path workaround. The dylib shrank from 6,519,856 to 6,459,872 bytes.
+The rebuilt pair passed all 89 backend tests, reproduced all 25,568 probe
+bytes and retained zero managed allocations over 700 warmed binding calls.
+
 ## Resolution and storage
 
 [Directory.Build.targets](../Directory.Build.targets) adds the numerical
@@ -74,17 +146,20 @@ deployment. For [FSI](../README.md#f-interactive), use a RID-specific publish.
 
 ## Verify a deployment
 
-Select a packaged RID (`osx-arm64`, `osx-x64`, `linux-x64` or `win-x64`):
+Starting with the development feed settings above, select a RID present
+in the packages. For the local candidate use `osx-arm64`:
 
 ```bash
 trial=$(mktemp -d)
 export NUGET_PACKAGES="$trial/cache"
 rid=osx-arm64
 dotnet publish samples/convolve -c Release --self-contained false \
+  --source "$feed" --source https://api.nuget.org/v3/index.json \
   --artifacts-path "$trial/build" -o "$trial/portable"
 dotnet publish samples/convolve -c Release --self-contained false -r "$rid" \
+  --source "$feed" --source https://api.nuget.org/v3/index.json \
   --artifacts-path "$trial/build" -o "$trial/native"
-python3 scripts/check-chunkprocessing-nuget.py --all-storage \
+python3 scripts/check-chunkprocessing-nuget.py --all-storage --version "$ChunkProcessingVersion" \
   "$NUGET_PACKAGES" "$rid" "$trial/portable/convolve.dll" "$trial/native/convolve.dll"
 mv "$trial/portable" "$trial/relocated"
 dotnet "$trial/relocated/convolve.dll" "$PWD/samples/data/volume" "$trial/output"

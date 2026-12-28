@@ -24,20 +24,29 @@ let snapshot () =
 
 [<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private probe () =
-    Native.IsAvailable
+    if Native.ApiRevision < 2u then
+        Some $"Managed numerical API revision {Native.ApiRevision}, need at least 2."
+    elif Native.IsAvailable then None
+    else Some Native.UnavailableReason
 
-let private available () =
+// Delay binding resolution until a numerical stage is selected. Native owns
+// the ABI, native revision and export checks; storage is independent.
+let private unavailableReason = lazy (
     try probe ()
     with
-    | :? IO.FileNotFoundException | :? IO.FileLoadException | :? BadImageFormatException -> false
+    | :? IO.FileNotFoundException | :? IO.FileLoadException
+    | :? BadImageFormatException | :? MissingMethodException as ex ->
+        Some $"Cannot load the managed binding (numerical API revision 2 or later required): {ex.Message}")
 
 let require operation supported =
     if not supported then
         Interlocked.Increment(&unsupported) |> ignore
         raise (NotSupportedException $"ChunkProcessing does not support {operation}.")
-    if not (available ()) then
+    match unavailableReason.Value with
+    | None -> ()
+    | Some reason ->
         Interlocked.Increment(&unavailable) |> ignore
-        raise (PlatformNotSupportedException $"ChunkProcessing binding or native ABI v1 unavailable for {operation}.")
+        raise (PlatformNotSupportedException $"ChunkProcessing unavailable for {operation}: {reason}")
 
 // Shared DSL values must not load the native runtime at module initialization.
 let checkedStage (stage:Stage<'T,'U>) =

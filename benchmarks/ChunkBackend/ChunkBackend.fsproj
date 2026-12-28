@@ -10,7 +10,7 @@
     <Compile Include="Fft.fs" />
     <Compile Include="Batched.fs" />
     <Compile Include="CpuAudit/Operators.fs" />
-    <Compile Include="Packed/Packed.fs" Condition="'$(ChunkProcessingMode)' == 'Source'" />
+    <Compile Include="Packed/Packed.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 </Project>

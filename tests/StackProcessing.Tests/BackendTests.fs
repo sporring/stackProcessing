@@ -1935,6 +1935,12 @@ let suite =
             binaryErode 0u |> ignore
             Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 3L "Only invalid kernels"
 
+        if not missing then
+            testCase "binding supports numerical API revision 2 and a compatible runtime" <| fun _ ->
+                Expect.isTrue (Native.ApiRevision >= 2u) "StackProcessing requires numerical API revision 2 or later"
+                Expect.isTrue Native.IsAvailable $"Native initialization failed: {Native.UnavailableReason}"
+                Expect.isNull Native.UnavailableReason "Compatible numerical runtime"
+
         if missing then
             testCase "missing wrapper or native library is observable" <| fun _ ->
                 let before = KernelBackend.snapshot()
@@ -1974,7 +1980,13 @@ let suite =
                       (fun () -> maskOr.Build() |> ignore)
                       (fun () -> vectorMagnitudeSquaredFloat32.Build() |> ignore) ]
                 for select in mandatory @ selections do
-                    Expect.throwsT<PlatformNotSupportedException> select $"Fail closed: {select.GetType().Name}"
+                    try
+                        select ()
+                        failtest $"Expected selection to fail: {select.GetType().Name}"
+                    with :? PlatformNotSupportedException as ex ->
+                        let expected = Environment.GetEnvironmentVariable("SP_TEST_UNAVAILABLE_REASON")
+                        if not (String.IsNullOrEmpty expected) then
+                            Expect.stringContains ex.Message expected "Preserve the binding's compatibility diagnostic"
                 Expect.equal ((KernelBackend.snapshot()).Unavailable-before.Unavailable)
                     (int64 (mandatory.Length + selections.Length)) "ABI unavailable"
 

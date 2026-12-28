@@ -54,9 +54,10 @@ StackProcessing is a .NET 10 F# solution.
 
 Install the .NET 10 SDK and Rust with Cargo. The default build uses
 [ChunkProcessing from source](docs/CHUNKPROCESSING_NUGET.md#source-development).
-Use a checkout containing the borrowed window and histogram query bindings,
-the embedded memory table and matching native exports. The published
-0.1.0 numerical package is too old.
+Use ChunkProcessing `0.2.0-dev.1` or a compatible build with numerical
+API revision 2 or later. A [local NuGet feed](docs/CHUNKPROCESSING_NUGET.md#development-feed)
+can replace the source checkout and Rust toolchain. The public 0.1.0
+numerical package is too old.
 Zarr.NET is still a separate project dependency for metadata and other profiles.
 
 ```bash
