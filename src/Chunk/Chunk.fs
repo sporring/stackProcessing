@@ -536,7 +536,7 @@ let colorToVector3 outputMinimum outputMaximum (vector: VectorChunk<uint8>) =
         decRefVector output
         reraise()
 
-let private ensureMatchingVectorChunks name (a: VectorChunk<float>) (b: VectorChunk<float>) =
+let internal ensureMatchingVectorChunks name (a: VectorChunk<'T>) (b: VectorChunk<'T>) =
     validateVectorStorage "a" a
     validateVectorStorage "b" b
     if a.SpatialSize <> b.SpatialSize then
@@ -580,38 +580,6 @@ let vectorMagnitude (vector: VectorChunk<float>) =
     with
     | _ ->
         decRef output
-        reraise()
-
-let vectorCross3D (a: VectorChunk<float>) (b: VectorChunk<float>) =
-    ensureMatchingVectorChunks "vectorCross3D" a b
-    if vectorComponentCount a <> 3u then
-        invalidArg "a" $"vectorCross3D: expected 3-component vector chunks, got {vectorComponentCount a} components."
-
-    let output = createVectorChunk<float> a.SpatialSize 3u
-    try
-        let axSpan = span<float> a.Components[0]
-        let aySpan = span<float> a.Components[1]
-        let azSpan = span<float> a.Components[2]
-        let bxSpan = span<float> b.Components[0]
-        let bySpan = span<float> b.Components[1]
-        let bzSpan = span<float> b.Components[2]
-        let oxSpan = span<float> output.Components[0]
-        let oySpan = span<float> output.Components[1]
-        let ozSpan = span<float> output.Components[2]
-        for i in 0 .. oxSpan.Length - 1 do
-            let ax = axSpan[i]
-            let ay = aySpan[i]
-            let az = azSpan[i]
-            let bx = bxSpan[i]
-            let by = bySpan[i]
-            let bz = bzSpan[i]
-            oxSpan[i] <- ay * bz - az * by
-            oySpan[i] <- az * bx - ax * bz
-            ozSpan[i] <- ax * by - ay * bx
-        output
-    with
-    | _ ->
-        decRefVector output
         reraise()
 
 let vectorAngleTo (reference: float list) (vector: VectorChunk<float>) =

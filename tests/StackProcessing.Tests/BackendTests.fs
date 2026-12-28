@@ -654,6 +654,113 @@ let suite =
                 try Expect.sequenceEqual ((Chunk.span dst).ToArray()) [|float32 x; float32 -x|] "Single rounding"
                 finally Chunk.decRef dst)
 
+        testCase "mixed stretch maps all 64 pairs with one destination and native call" <| fun _ ->
+            balanced (fun () ->
+                let checkSource (convert:int -> 'S) =
+                    let c = plane (Array.map convert [|0;1;2;3;4;5|])
+                            |> Chunk.withIndex (1,2,3) |> Chunk.withSourceDepth 7u
+                    let saved = Array.copy c.Bytes
+                    let checkTarget (target:int -> 'T) =
+                        let before = (KernelBackend.snapshot()).Calls
+                        let created = (Chunk.stats()).Created
+                        let dst = Chunk.incRef c |> AsyncSeq.singleton |> one (intensityStretchTo<'S,'T> 1. 4. 6. 0.)
+                        try
+                            Expect.equal ((Chunk.span dst).ToArray()) (Array.map target [|6;6;4;2;0;0|]) "Inverted and clipped"
+                            Expect.equal (dst.Size,dst.Index,dst.SourceDepth) (c.Size,c.Index,c.SourceDepth) "Metadata"
+                            Expect.equal ((Chunk.stats()).Created-created) 1L "No intermediate stretch"
+                            checkCalls before 1L
+                        finally Chunk.decRef dst
+                    try
+                        checkTarget byte
+                        checkTarget sbyte
+                        checkTarget uint16
+                        checkTarget int16
+                        checkTarget uint32
+                        checkTarget int32
+                        checkTarget float32
+                        checkTarget float
+                        Expect.equal c.Bytes saved "Source and rental tail"
+                    finally Chunk.decRef c
+                checkSource byte
+                checkSource sbyte
+                checkSource uint16
+                checkSource int16
+                checkSource uint32
+                checkSource int32
+                checkSource float32
+                checkSource float)
+
+        testCase "direct display stretches preserve the staged saturating conversions" <| fun _ ->
+            balanced (fun () ->
+                let check (values:'S[]) (castStage:Stage<Chunk<'S>,Chunk<'D>>) =
+                    let run stage =
+                        let dst = AsyncSeq.singleton (plane values) |> one stage
+                        try (Chunk.span dst).ToArray() finally Chunk.decRef dst
+                    for lo,hi in [0.,255.;65535.,-1.] do
+                        let staged = run (intensityStretch 0. 510. lo hi --> castStage)
+                        let direct = run (intensityStretchTo<'S,'D> 0. 510. lo hi)
+                        Expect.equal direct staged "Clipping, ties and inverted output"
+                let floats = [| Single.NaN; -infinityf; -1.f; 0.f; 1.f; 3.f; 5.f; 510.f; infinityf |]
+                check floats cast<single,byte>
+                check floats cast<single,uint16>
+                check [|0us;1us;3us;5us;510us;65535us|] cast<uint16,byte>)
+
+        testCase "one-rounding stretch is explicit and does not change staged saturation" <| fun _ ->
+            balanced (fun () ->
+                let run stage =
+                    let dst = AsyncSeq.singleton (plane [|1uy|]) |> one stage
+                    try (Chunk.span dst)[0] finally Chunk.decRef dst
+                Expect.equal (run (intensityStretchTo<_,single> 0. 2. 0. 1.)) 0.5f "No integer intermediate"
+                Expect.equal (run (intensityStretchTo<_,uint16> 0. 1. 0. 500.)) 500us "Wide output"
+                Expect.equal (run (intensityStretch 0. 1. 0. 500. --> cast<byte,uint16>)) 255us "Explicit intermediate"
+                let dst = AsyncSeq.singleton (plane [|1.f|]) |> one (intensityStretchTo<_,int> 0. 1. 0. 0.50000001)
+                try Expect.equal ((Chunk.span dst)[0]) 1 "Wide destination selects Float64"
+                finally Chunk.decRef dst)
+
+        testCase "cross fields borrow six active components and vector stretch writes only final components" <| fun _ ->
+            balanced (fun () ->
+                let check (convert:float -> 'T) epsilon =
+                    let field x y z : VectorChunk<'T> =
+                        { SpatialSize=2UL,1UL,1UL
+                          Components=[|for values in [x;y;z] -> plane (Array.map convert values) |> Chunk.withIndex (0,0,3)|] }
+                    let a = field [|1.;0.|] [|0.;1.+epsilon|] [|0.;1.|]
+                    let b = field [|0.;0.|] [|1.;1.|] [|0.;1.-epsilon|]
+                    let before = (KernelBackend.snapshot()).Calls
+                    let created = (Chunk.stats()).Created
+                    let cross = AsyncSeq.singleton (a,b) |> one vectorCross3D
+                    try
+                        Expect.equal ((Chunk.span cross.Components[0]).ToArray()) [|convert 0.; convert 0.|] "Separate rounding"
+                        Expect.equal ((Chunk.span cross.Components[2]).ToArray()) [|convert 1.; convert 0.|] "X cross Y"
+                        let colors = AsyncSeq.singleton (Chunk.incRefVector cross) |> one (vectorIntensityStretchTo<_,byte> -1. 1. 0. 255.)
+                        try
+                            Expect.equal ((Chunk.span colors.Components[2]).ToArray()) [|255uy;128uy|] "Nearest even"
+                            Expect.equal colors.Components[2].Index (Some (0,0,3)) "Component metadata"
+                            Expect.equal ((Chunk.stats()).Created-created) 6L "Three outputs per stage"
+                            checkCalls before 4L
+                        finally Chunk.decRefVector colors
+                    finally Chunk.decRefVector cross
+                check float32 (2. ** -13.)
+                check id (2. ** -27.))
+
+        testCase "UInt32 fixed and axis convolution use wide sums across thick owners" <| fun _ ->
+            balanced (fun () ->
+                let values = [|16777217u;0u;UInt32.MaxValue;2u;4u;3u;0u;0u;0u|]
+                for taps,expected in [ [|0.f;1.f;0.f|],values
+                                       [|1.f;1.f;1.f|],[|16777219u;4u;UInt32.MaxValue;16777219u;4u;UInt32.MaxValue;2u;4u;3u|] ] do
+                    let k = Array3D.init 1 1 3 (fun _ _ z -> taps[z])
+                    for stage in [convolve<uint32> k; convolveZ<uint32> taps] do
+                        let before = (KernelBackend.snapshot()).Calls
+                        let output =
+                            [(0,1);(1,2)] |> AsyncSeq.ofSeq |> AsyncSeq.map (fun (z,d) ->
+                                let c = Chunk.create<uint32> (3UL,1UL,uint64 d)
+                                values.AsSpan(z*3,d*3).CopyTo(Chunk.span c)
+                                c)
+                            |> apply stage |> AsyncSeq.map (fun c ->
+                                try (Chunk.span c).ToArray() finally Chunk.decRef c)
+                            |> AsyncSeq.toArrayAsync |> Async.RunSynchronously |> Array.concat
+                        Expect.equal output expected "Identity, seam and saturation"
+                        checkCalls before 3L)
+
         testCase "typed spans: every distinct cast pair uses one destination" <| fun _ ->
             balanced (fun () ->
                 let checkSource (convert:int -> 'T) =
@@ -1820,7 +1927,7 @@ let suite =
         testCase "invalid convolutions fail before enumeration; zero radius needs no runtime" <| fun _ ->
             let before = KernelBackend.snapshot()
             let unsupported f = Expect.throwsT<NotSupportedException> f "No retired fallback"
-            unsupported (fun () -> convolve<uint32> kernel |> ignore)
+            unsupported (fun () -> convolve<uint64> kernel |> ignore)
             unsupported (fun () -> convolveZ<double> [|1.f|] |> ignore)
 
             unsupported (fun () -> convolve<float32> (Array3D.create 1 1 1 Single.NaN) |> ignore)

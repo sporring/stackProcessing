@@ -79,8 +79,8 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
   every bound pair. The last production F# SIMD fallback is gone.
 - [Geometry](CHUNKPROCESSING_RESULTS.md#geometry-and-phase-follow-up)
   now uses UInt32 and Float64 directly for resampling, resize and Euler
-  transforms. All eight scalar types are covered. Convolution remains
-  restricted to its six supported types.
+  transforms. All eight scalar types are covered. Fixed and axis convolution
+  include UInt32 via the generic window binding (seven types total).
 - The [phase approximation](#phase-approximation) uses the rolling detector
   scheduler. No managed Double volume detector remains.
 
@@ -207,7 +207,7 @@ binding or equivalent behavior.
 
 | Area | Remaining work or mismatch | Keep in StackProcessing |
 |---|---|---|
-| Pointwise and vector math | Generic cases still run in F#. Spatial min/max is not pairwise min/max. Dot/cross against a constant is not field against field. | Type dispatch, vector layout and plane lifetime |
+| Pointwise and vector math | Generic cases still run in F#. Spatial min/max is not pairwise min/max. Two-field XYZ cross is native for both floats. | Type dispatch, vector layout and plane lifetime |
 | Range, shift and clamp | Ranges covering the type maximum on 8/16-bit integers now use a typed threshold. Other non-Float32 paths use Float32 temporaries. Specify precision around 2^24 before fusing. Vector stretch extrapolates; scalar stretch clamps. | Active spans and destinations |
 | Bias correction | Avoid per-pixel basis allocations with masked/unmasked normal equations and correction into a supplied slice. | Ordered merges, fitting policy and two-sweep replay |
 | Connected objects and holes | Dense Rust labeling cannot replace a streaming frontier. Investigate local labeling, face equivalences and relabeling on borrowed planes. | Cross-slab identity, frontier retirement, boundary protection and ordered emission |
@@ -215,6 +215,8 @@ binding or equivalent behavior.
 | Registration and resampling | Rust matching, slice shift and affine sampling need suitable .NET bindings. Check ties, sign, origins and independent input planes. | Draws, iteration, transform conventions, bounds and scheduling |
 | Complex64 | Check .NET support for complex component operations and layout. Otsu and moments already use the Rust histogram queries. | FFT plan lifetime |
 
+The [thick-owner trial](../benchmarks/ChunkBackend/Fields.md) found no
+consistent benefit in batching Float32 convolution. Keep plane scheduling.
 Revisit [multi-plane convolution](CHUNKPROCESSING_REQUIREMENTS.md#optional-batch-experiment)
 only if measured call overhead warrants it. Compare batches of 1, 2, 4 and 8
 with independent destinations and partial tails, including the cost of retaining

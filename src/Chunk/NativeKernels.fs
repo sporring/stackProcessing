@@ -255,18 +255,134 @@ let accumulateBinned<'T> (bytes:byte[]) length (edges:double[]) (counts:uint64[]
         elif typeof<'T> = typeof<float> then Native.AccumulateBinnedInto(samples<float> bytes length,left,bins)
         else invalidArg "bytes" "Unsupported binned histogram input.")
 
-let stretch (lo:double) (hi:double) (start:double) (finish:double) (src:Chunk<'T>) : Chunk<'T> =
-    compute src.Size (fun dst ->
-        let output = dst.Bytes.AsSpan(0,dst.ByteLength)
-        if typeof<'T> = typeof<byte> then Native.StretchInto(samples<byte> src.Bytes src.ByteLength,lo,hi,start,finish,output)
-        elif typeof<'T> = typeof<sbyte> then Native.StretchInto(samples<sbyte> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
-        elif typeof<'T> = typeof<uint16> then Native.StretchInto(samples<uint16> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
-        elif typeof<'T> = typeof<int16> then Native.StretchInto(samples<int16> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
-        elif typeof<'T> = typeof<uint32> then Native.StretchInto(samples<uint32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
-        elif typeof<'T> = typeof<int32> then Native.StretchInto(samples<int32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
-        elif typeof<'T> = typeof<float32> then Native.StretchInto(samples<float32> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
-        elif typeof<'T> = typeof<float> then Native.StretchInto(samples<float> src.Bytes src.ByteLength,lo,hi,start,finish,MemoryMarshal.Cast<byte,float>(output))
-        else invalidArg "src" "Unsupported stretch input.")
+// The binding exposes concrete span overloads. Dispatch per chunk, as for cast.
+let stretch (lo:double) (hi:double) (start:double) (finish:double) (src:Chunk<'S>) : Chunk<'D> =
+    if src.ByteLength = 0 then Chunk.create src.Size |> Chunk.withSameIndex src
+    else
+        compute src.Size (fun (dst:Chunk<'D>) ->
+            let output = dst.Bytes.AsSpan(0,dst.ByteLength)
+            if typeof<'S> = typeof<byte> then
+                let input = samples<byte> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<sbyte> then
+                let input = samples<sbyte> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<uint16> then
+                let input = samples<uint16> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<int16> then
+                let input = samples<int16> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<uint32> then
+                let input = samples<uint32> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<int32> then
+                let input = samples<int32> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<float32> then
+                let input = samples<float32> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            elif typeof<'S> = typeof<double> then
+                let input = samples<double> src.Bytes src.ByteLength
+                if typeof<'D> = typeof<byte> then Native.StretchInto(input,lo,hi,start,finish,output)
+                elif typeof<'D> = typeof<sbyte> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,sbyte>(output))
+                elif typeof<'D> = typeof<uint16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint16>(output))
+                elif typeof<'D> = typeof<int16> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int16>(output))
+                elif typeof<'D> = typeof<uint32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,uint32>(output))
+                elif typeof<'D> = typeof<int32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,int32>(output))
+                elif typeof<'D> = typeof<float32> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,float32>(output))
+                elif typeof<'D> = typeof<double> then Native.StretchInto(input,lo,hi,start,finish,MemoryMarshal.Cast<byte,double>(output))
+                else invalidArg "dst" "Unsupported stretch destination."
+            else invalidArg "src" "Unsupported stretch source.")
+        |> Chunk.withSameIndex src
+
+let private readComponent<'S,'T when 'T:equality and 'S:struct and 'S:(new:unit -> 'S) and 'S :> ValueType>
+    (c:Chunk<'T>) = samples<'S> c.Bytes c.ByteLength
+
+let private writeComponent<'S,'T when 'T:equality and 'S:struct and 'S:(new:unit -> 'S) and 'S :> ValueType>
+    (c:Chunk<'T>) = MemoryMarshal.Cast<byte,'S>(c.Bytes.AsSpan(0,c.ByteLength))
+
+let cross3D (a:VectorChunk<'T>) (b:VectorChunk<'T>) =
+    if typeof<'T> <> typeof<single> && typeof<'T> <> typeof<double> then
+        invalidArg "T" "Cross products require Float32 or Float64."
+    Chunk.ensureMatchingVectorChunks "vectorCross3D" a b
+    if a.Components.Length <> 3 then invalidArg "a" "Cross products require three components."
+    let x,y = a.Components,b.Components
+    let dst = Array.zeroCreate<Chunk<'T>> 3
+    let mutable created = 0
+    try
+        for i = 0 to 2 do
+            dst[i] <- Chunk.create a.SpatialSize |> Chunk.withSameIndex x[i]
+            created <- created+1
+        invoke (fun () ->
+            if typeof<'T> = typeof<single> then
+                Native.Cross3Into(readComponent<single,_> x[0], readComponent<single,_> x[1], readComponent<single,_> x[2],
+                                  readComponent<single,_> y[0], readComponent<single,_> y[1], readComponent<single,_> y[2],
+                                  writeComponent<single,_> dst[0], writeComponent<single,_> dst[1], writeComponent<single,_> dst[2])
+            else
+                Native.Cross3Into(readComponent<double,_> x[0], readComponent<double,_> x[1], readComponent<double,_> x[2],
+                                  readComponent<double,_> y[0], readComponent<double,_> y[1], readComponent<double,_> y[2],
+                                  writeComponent<double,_> dst[0], writeComponent<double,_> dst[1], writeComponent<double,_> dst[2]))
+        { SpatialSize=a.SpatialSize; Components=dst }
+    with _ ->
+        for i = 0 to created-1 do Chunk.decRef dst[i]
+        reraise()
 
 // TIFF decodes into a borrowed subrange, not a separately owned chunk.
 let widenBytes (src:ReadOnlySpan<byte>) (dst:Span<float32>) =
@@ -467,9 +583,6 @@ let inline private withLoan size run =
         try run buffer size
         finally pool.Return buffer
 
-let inline private withWorkspace count run =
-    withLoan (Native.PlaneWorkspaceBytes count) run
-
 // A borrowed plane is a view, not an owning Chunk. Validate against
 // active storage (not the capacity of an oversized ArrayPool rental).
 let planeBytes (c:Chunk<'T>) =
@@ -502,7 +615,10 @@ let private filterPlane filter (weights:float32[]) (region:PlaneRegion) (inputs:
         | Pass AlongZ -> Axis.Z,weights.Length
     let struct (first,count) = Native.AxisInputRange(region.Depth,region.Z,axis,n)
     checkRange region inputs.Count first count
-    withWorkspace inputs.Count (fun buffer length ->
+    let bytes =
+        if typeof<'T> = typeof<uint32> then Native.WindowWorkspaceBytes inputs.Count
+        else Native.PlaneWorkspaceBytes inputs.Count
+    withLoan bytes (fun buffer length ->
         let workspace = buffer.AsSpan(0,length)
         let src = ReadOnlySpan<Plane>.op_Implicit inputs
         let taps = ReadOnlySpan<float32>(weights)
@@ -521,6 +637,9 @@ let private filterPlane filter (weights:float32[]) (region:PlaneRegion) (inputs:
                 Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,int16>(active),workspace)
             elif typeof<'T> = typeof<int32> then
                 Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,int32>(active),workspace)
+            elif typeof<'T> = typeof<uint32> then
+                Native.ConvolveWindowInto<uint32,single>(Shape3(depth,h,w),src,z,Shape3(k,y,x),taps,
+                    MemoryMarshal.Cast<byte,uint32>(active),workspace)
             elif typeof<'T> = typeof<float32> then
                 Native.ConvolvePlaneInto(depth,h,w,z,src,k,y,x,taps,MemoryMarshal.Cast<byte,float32>(active),workspace)
             else invalidArg "dst" "Unsupported convolution type."
@@ -535,6 +654,9 @@ let private filterPlane filter (weights:float32[]) (region:PlaneRegion) (inputs:
                 Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,int16>(active),workspace)
             elif typeof<'T> = typeof<int32> then
                 Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,int32>(active),workspace)
+            elif typeof<'T> = typeof<uint32> then
+                Native.ConvolveAxisWindowInto<uint32,single>(Shape3(depth,h,w),src,z,axis,taps,
+                    MemoryMarshal.Cast<byte,uint32>(active),workspace)
             elif typeof<'T> = typeof<float32> then
                 Native.ConvolveAxisPlaneInto(depth,h,w,z,src,axis,taps,MemoryMarshal.Cast<byte,float32>(active),workspace)
             else invalidArg "dst" "Unsupported axis type.")
@@ -582,6 +704,11 @@ let private filterBudget operation window count =
     match filterPayloads.Value.TryGetValue name with
     | true, peak -> Checked.(+) rental peak
     | _ -> invalidOp $"Missing stateless memory bound for {name}."
+
+let convolutionBudget<'T> axis count =
+    if typeof<'T> = typeof<uint32> then
+        filterBudget (if axis then "ConvolveAxis" else "Convolve") true count
+    else descriptorBudget (uint64 count)
 
 let extremaBudget<'T> minimum =
     let plane = isWideInteger<'T> || (not minimum && typeof<'T> = typeof<uint16>)

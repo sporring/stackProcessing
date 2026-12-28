@@ -46,7 +46,7 @@ let checkedStage (stage:Stage<'T,'U>) =
 let private convolutionType<'T> =
     let t = typeof<'T>
     t = typeof<byte> || t = typeof<sbyte> || t = typeof<uint16> ||
-    t = typeof<int16> || t = typeof<int32> || t = typeof<float32>
+    t = typeof<int16> || t = typeof<int32> || t = typeof<uint32> || t = typeof<float32>
 
 let requireConvolution<'T> operation (weights:float32[]) =
     require operation (convolutionType<'T> && Array.forall Single.IsFinite weights)

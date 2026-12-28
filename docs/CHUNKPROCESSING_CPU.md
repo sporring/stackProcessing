@@ -172,18 +172,16 @@ identity and ownership guards; Rust's own small-span choices are not host policy
   fullyConnected flag is ignored by the existing radius-one recipe; this
   semantic issue is separate from SIMD. No request for Rust to roll windows.
 - ProjectVectorBasis uses Project3Into on Float32 components. Other projection
-  reducers are different operations. Chunk.vectorCross3D still computes two
-  Float64 fields in F#; Rust's Float32 field crossed with a constant isn't
-  interchangeable. Vector stretch extrapolates with separate arithmetic,
+  reducers are different operations. Since f4dc423, vectorCross3D uses
+  Cross3Into for two Float32 or Float64 fields. The original same-type
+  vector stretch extrapolates with separate arithmetic,
   not the clamped scalar FMA operation. UInt16 maximum now joins both 64-bit
   extrema in the borrowed reflected plane stage, with a dtype-sized budget.
-- Request mixed StretchInto first. For eight planes the current scalar
-  stretch-cast pipelines make 16 calls and rentals. A direct Float32 to
-  UInt8 destination could remove eight 4 MiB temporaries over the stream,
-  **one** at a time (UInt16: eight 2 MiB temporaries). Projected pixel peak
-  37 to 33 or 19 to 17 MiB including fixed inputs, not measured savings.
-  Establish the desired final-store semantics explicitly; no silent fusion
-  across intermediate saturation. See the separate binding requests.
+- [Mixed stretch measurements](../benchmarks/ChunkBackend/Fields.md):
+  eight 1024 squared planes now require 8 calls and rentals instead of
+  16 with explicit direct stretch. Peak live bytes including inputs fell
+  from 37 to 33 MiB for Float32 to UInt8 and 19 to 17 MiB for UInt16 to
+  UInt8. Do not silently fuse across intermediate saturation.
 
 ## Packed masks: initial analysis
 

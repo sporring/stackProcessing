@@ -11,32 +11,23 @@ forms in the binding regression tests. The development Rust library passed
 both cases. It was StackProcessing's former F# moments implementation that
 returned **1** by using the empty bin as the upper endpoint.
 
-## CPU follow-up (bbe6819)
+## CPU follow-up: delivered and integrated at f4dc423
 
-See the [consumer measurements](../benchmarks/ChunkBackend/CpuAudit/README.md).
-These are requests for synchronous numerical bindings, not for pipeline changes.
+The [original audit](../benchmarks/ChunkBackend/CpuAudit/README.md) requested:
 
-1. Expose mixed-type `Native.StretchInto(ReadOnlySpan<S> src, double lo, double hi, double start, double end, Span<D> dst)`
-   for Float32 to UInt8/UInt16 and UInt16 to UInt8 first. Use the existing
-   Rust `stretch_into<S,D>` contract: working precision by pair, one final
-   saturating nearest-even store, inverted outputs, explicit endpoint and
-   nonfinite behavior. Test tails, ties, NaN, infinities and out-of-domain
-   values. Show when this is bit-identical to stretch then cast; intermediate
-   integer saturation can make fusion a different operation. Measure against
-   two calls at 256 squared and 1024 squared. No scratch image or heap.
-2. Delivered via `Native.MinimumWindowInto` and `MaximumWindowInto`.
-   StackProcessing can borrow independent planes for all ten numeric types.
-3. For `vectorCross3D`, add `Native.Cross3Into(ax,ay,az,bx,by,bz,x,y,z)`
-   with six equal-length read-only component spans and three disjoint writable
-   spans, Float64 first, Float32 if useful. Two fields, not one constant
-   reference vector. Preserve operand order and separate product rounding.
-   Test antisymmetry, aligned vectors, cancellation and tails. No packing.
-4. Expose UInt32 fixed and axis convolution in .NET when available, with
-   the same plane and workspace signatures as Int32. Verify identity at
-   UInt32.MaxValue, cancellation above 2^24, ties and per-pass saturation.
+1. Mixed-type stretch: `Native.StretchInto` now covers all 64 pairs.
+2. Reflected extrema: `MinimumWindowInto` and `MaximumWindowInto` support
+   independent inputs for all ten numeric types.
+3. Two-field XYZ cross products: `Cross3Into` for Float32 and Float64
+   with separately rounded products and no component packing.
+4. UInt32 fixed and axis convolution: the generic `ConvolveWindowInto`
+   and `ConvolveAxisWindowInto` already accept one output plane. No extra
+   typed plane overload is required for correctness.
 
-For all requests validate before writing, borrow only for the call, leave
-scheduling to StackProcessing and include allocation and native dispatch checks.
+See [consumer results](../benchmarks/ChunkBackend/Fields.md). No blocking
+request remains here. Before proposing wider scheduling, improve or explain
+the generic Float32 Z7 range path relative to repeated axis-plane calls.
+Keep the existing single-plane and disjoint destination contracts.
 
 ## Plane views and XY operators: delivered
 

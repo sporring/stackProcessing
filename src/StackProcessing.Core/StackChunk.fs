@@ -735,15 +735,18 @@ let vectorMagnitude : Stage<VectorChunk<float>, Chunk<float>> =
         Chunk.vectorMagnitude
         (fun n -> 2UL * chunkMemoryNeed<float> n)
 
-let vectorCross3D : Stage<VectorChunk<float> * VectorChunk<float>, VectorChunk<float>> =
-    let mapper _debug ((a, b): VectorChunk<float> * VectorChunk<float>) =
+let vectorCross3D<'T when 'T:equality> : Stage<VectorChunk<'T> * VectorChunk<'T>, VectorChunk<'T>> =
+    if typeof<'T> <> typeof<single> && typeof<'T> <> typeof<double> then
+        invalidArg "T" "Cross products require Float32 or Float64."
+    let mapper _debug ((a, b): VectorChunk<'T> * VectorChunk<'T>) =
         try
             Chunk.vectorCross3D a b
         finally
             Chunk.decRefVector a
             Chunk.decRefVector b
 
-    Stage.map "chunkVectorCross3D" mapper (fun n -> 3UL * chunkMemoryNeed<float> n) id
+    Stage.map "chunkVectorCross3D" mapper (fun n -> 3UL * chunkMemoryNeed<'T> n) id
+    |> KernelBackend.checkedStage
 
 let vectorAngleTo reference : Stage<VectorChunk<float>, Chunk<float>> =
     releaseUnaryVectorChunk
@@ -1460,12 +1463,14 @@ let shiftScaleFloat32 (shift: double) (scale: double) : Stage<Chunk<float32>, Ch
 let clampFloat32 (lower: double) (upper: double) : Stage<Chunk<float32>, Chunk<float32>> =
     floatPass (KernelBackend.Clamp(float32 lower, float32 upper)) $"chunkClampFloat32.{lower}.{upper}"
 
-let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    (lo: double) (hi: double) (start: double) (finish: double) : Stage<Chunk<'T>, Chunk<'T>> =
+let private validateStretch<'S,'T> (lo:double) (hi:double) (start:double) (finish:double) =
+    if not (NativeKernels.isScalar<'S> && NativeKernels.isScalar<'T>) then
+        invalidArg "T" "Stretch requires 8/16/32-bit integers or floating-point samples."
+    let wide t = t = typeof<int32> || t = typeof<uint32> || t = typeof<double>
     let scale = (finish - start) / (hi - lo)
     // Validate in the kernel's working precision before the first chunk arrives.
     let valid =
-        if typeof<'T> = typeof<int32> || typeof<'T> = typeof<uint32> || typeof<'T> = typeof<double> then
+        if wide typeof<'S> || wide typeof<'T> then
             lo < hi && Double.IsFinite(hi - lo) && Double.IsFinite start
             && Double.IsFinite finish && Double.IsFinite scale
         else
@@ -1474,11 +1479,19 @@ let private stretchStage<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: 
             && Single.IsFinite(float32 finish) && Single.IsFinite(float32 scale)
     if not valid then
         invalidArg "windowMaximum" "Intensity stretch requires increasing input bounds and finite endpoints, width and scale in the working precision."
-    let name = $"chunkIntensityStretch.{typeof<'T>.Name}.{lo}.{hi}.{start}.{finish}"
-    pointwiseStage name (NativeKernels.stretch lo hi start finish) (fun n -> 2UL * chunkMemoryNeed<'T> n)
+
+let intensityStretchTo<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    lo hi start finish : Stage<Chunk<'S>,Chunk<'T>> =
+    validateStretch<'S,'T> lo hi start finish
+    let types = if typeof<'S> = typeof<'T> then typeof<'S>.Name else $"{typeof<'S>.Name}.{typeof<'T>.Name}"
+    let name = $"chunkIntensityStretch.{types}.{lo}.{hi}.{start}.{finish}"
+    releaseUnaryChunk name (NativeKernels.stretch lo hi start finish)
+        (fun n -> chunkMemoryNeed<'S> n + chunkMemoryNeed<'T> n)
+    |> KernelBackend.checkedStage
 
 let intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaximum =
-    stretchStage<float32> windowMinimum windowMaximum outputMinimum outputMaximum
+    intensityStretchTo<float32,float32> windowMinimum windowMaximum outputMinimum outputMaximum
 
 let invertIntensityFloat32 (maximum: double) : Stage<Chunk<float32>, Chunk<float32>> =
     floatPass (KernelBackend.Scalar(KernelBackend.Minus,true,float32 maximum)) $"chunkInvertIntensityFloat32.{maximum}"
@@ -1534,38 +1547,35 @@ let castChunk<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct 
                           and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
     castStage<'S,'T> $"chunkCast.{typeof<'S>.Name}.{typeof<'T>.Name}"
 
-let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
-                         and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
-    : Stage<VectorChunk<'S>, VectorChunk<'T>> =
-    let mapper _debug (vector: VectorChunk<'S>) =
+let private mapVectorComponents name (convert:Chunk<'S> -> Chunk<'T>) =
+    let run (vector:VectorChunk<'S>) : VectorChunk<'T> =
         let components = Array.zeroCreate<Chunk<'T>> vector.Components.Length
         let mutable initialized = 0
         try
-            try
-                for c in 0 .. vector.Components.Length - 1 do
-                    if vector.Components[c].Size <> vector.SpatialSize then
-                        invalidArg "vector" $"vectorCast component {c} size {vector.Components[c].Size} does not match spatial size {vector.SpatialSize}."
-                    components[c] <- ChunkKernel.castChunk<'S, 'T> vector.Components[c]
-                    initialized <- initialized + 1
+            for i = 0 to components.Length-1 do
+                let c = vector.Components[i]
+                if c.Size <> vector.SpatialSize then
+                    invalidArg "vector" $"{name} component {i} does not match spatial size {vector.SpatialSize}."
+                components[i] <- convert c
+                initialized <- initialized+1
+            { SpatialSize=vector.SpatialSize; Components=components }
+        with _ ->
+            for i = 0 to initialized-1 do Chunk.decRef components[i]
+            reraise()
+    releaseUnaryVectorToVectorChunk name run (fun n -> chunkMemoryNeed<'S> n + chunkMemoryNeed<'T> n)
 
-                let output: VectorChunk<'T> =
-                    { SpatialSize = vector.SpatialSize
-                      Components = components }
-                output
-            with
-            | _ ->
-                for c in 0 .. initialized - 1 do
-                    Chunk.decRef components[c]
-                reraise()
-        finally
-            Chunk.decRefVector vector
-
-    Stage.map
-        $"chunkVectorCast.{typeof<'S>.Name}.{typeof<'T>.Name}"
-        mapper
-        (fun n -> n * uint64 (chunkElementBytes<'S> + chunkElementBytes<'T>))
-        id
+let vectorCast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
+    mapVectorComponents $"chunkVectorCast.{typeof<'S>.Name}.{typeof<'T>.Name}" (ChunkKernel.castChunk<'S,'T>)
     |> checkedCast<'S,'T,_,_>
+
+let vectorIntensityStretchTo<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType>
+    lo hi start finish : Stage<VectorChunk<'S>,VectorChunk<'T>> =
+    validateStretch<'S,'T> lo hi start finish
+    let name = $"chunkVectorIntensityStretch.{typeof<'S>.Name}.{typeof<'T>.Name}.{lo}.{hi}.{start}.{finish}"
+    mapVectorComponents name (NativeKernels.stretch lo hi start finish)
+    |> KernelBackend.checkedStage
 
 let vectorCastTo<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = vectorCast<_, 'T>
 
@@ -1755,7 +1765,7 @@ let private intensityStretchScalar<'T when 'T: equality and 'T: (new: unit -> 'T
     outputMaximum
     : Stage<Chunk<'T>, Chunk<'T>> =
     if NativeKernels.isScalar<'T> then
-        stretchStage<'T> windowMinimum windowMaximum outputMinimum outputMaximum
+        intensityStretchTo<'T,'T> windowMinimum windowMaximum outputMinimum outputMaximum
     else
         Stage.compose (castToFloat32<'T>) (Stage.compose (intensityStretchFloat32 windowMinimum windowMaximum outputMinimum outputMaximum) (castFromFloat32<'T>))
 

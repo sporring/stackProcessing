@@ -4,8 +4,9 @@
 and native builds with six-connected slab labelling, packed masks, borrowed
 windows, `HistogramView` queries and the embedded `ChunkProcessing.Memory.csv`.
 The [development integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
-was verified at ChunkProcessing `66b1e130a152de3e0bcf35730f08e67e40dbb721`
-with only `docs/CONSUMER_PROMPTS.md` modified. Use the revision, not the development package's
+now requires mixed-destination stretch and two-field cross products.
+Verified at ChunkProcessing `f4dc423fff57d4a2fcf788ec5d8c97710accc38e`
+([measurements](../benchmarks/ChunkBackend/Fields.md)). Use the revision, not the development package's
 unchanged 0.1.0 version field, to reproduce the build.
 Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
 or set `ZarrNetProject` to its absolute project path.

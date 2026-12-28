@@ -115,11 +115,20 @@ For signed and unsigned 8/16/32-bit integers, Float32 and Float64:
 - `Native.StretchInto(src, inLo, inHi, outLo, outHi, dst)` writes one
   scalar result directly, no intermediate Float32 rentals. Input must
   increase in working precision; endpoints, scale and width must be finite.
-  Compute scale before narrowing. Int32, UInt32 and Float64 use Float64;
+  Compute scale before narrowing. Int32, UInt32 or Float64 on either side selects Float64;
   other supported types use Float32. Allow constant and inverted output.
   Use explicit FMA, clamp and round only at final store.
   Reversed inputs are rejected; changed half ties are intentional.
-  Vector stretch and Int64/UInt64 remain separate host paths.
+  Use `intensityStretchTo<_,uint8> lo hi 0.0 255.0` or
+  `vectorIntensityStretchTo<_,uint8> lo hi 0.0 255.0` for direct display
+  conversion. Both support all 64 pairs of the eight scalar types.
+  Int64/UInt64 remain separate. Existing vector `intensityStretch`
+  extrapolates, whereas the new vector stage clips each component.
+  Do not silently fuse explicit casts: stretching a byte to 500 before
+  casting to UInt16 gives 255; stretching directly to UInt16 gives 500.
+- `vectorCross3D` infers Float32 or Float64. One `Native.Cross3Into`
+  call borrows both fields in XYZ order and writes three independent
+  pooled components. Products round separately before subtraction.
 
 Check dispatch deltas, tails and metadata, multi-chunk reuse, pool balance,
 failure cleanup and the existing large-offset regression. Compare against
@@ -195,10 +204,12 @@ tables are historical comparisons with the retired kernels.
   box and Gaussian passes -> Native.ConvolveAxisPlaneInto. Both accept
   UInt8, Int8, UInt16, Int16, Int32 and Float32. Use the supplied finite
   Float32 taps, positive odd extents, unflipped ZYX traversal (X fastest),
-  +0 and one binary32 FMA per in-bounds tap. No renormalization. Convert
-  each sample directly to Float32; 16777217 becomes 16777216. Round integer
-  stores once per pass (nearest even, saturating, NaN to zero). No wide
-  correlation or CPU-dependent contraction probes.
+  +0 and one FMA per in-bounds tap. No renormalization. UInt32 uses
+  Native.ConvolveWindowInto or Native.ConvolveAxisWindowInto with the
+  same borrowed planes, one destination plane and the window workspace
+  budget. Both Int32 and UInt32 accumulate in Float64 with widened taps
+  (16777217 survives identity); the others use Float32. Round integer
+  stores once per pass (nearest even, saturating, NaN to zero).
 * Native.PlanGaussianAxis validates all three axes before streaming.
   Zero exterior, typed X then Y then Z, skip only identity axes, retain
   original owner for all-disabled, never disable following derivatives.
@@ -511,9 +522,11 @@ Use `median radius` instead of the former type-suffixed stages. The following di
 | threshold | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Float32, Float64 to byte | One per input |
 | thresholdRange | For 8/16-bit integers if the Float32 range contains the type maximum, use typed threshold directly | One per input in that case, no Float32 rental |
 | thresholdZarrChunksUInt8 | Located byte chunks | One per input |
-| convolve | Int8, UInt8, Int16, UInt16, Int32, Float32; finite odd kernels | One per output |
-| convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
-| gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
+| intensityStretchTo, vectorIntensityStretchTo | All 64 scalar pairs | One per nonempty component |
+| vectorCross3D | Two three-component Float32 or Float64 fields | One per vector chunk pair |
+| convolve | Int8, UInt8, Int16, UInt16, Int32, UInt32, Float32; finite odd kernels | One per output |
+| convolveX/Y/Z, finite differences, boxFilter | Same seven types | One per output per axis |
+| gaussianFilter, gaussianFilterXYZ | Same seven types and dedicated axis passes | One per active axis per output, zero for identity |
 | median | All ten numeric types; nonnegative radius, clipped support | One per output |
 | minimumFilter3D, maximumFilter3D | All ten numeric types; reflected 3x3x3 | One per output |
 | momentsThreshold, otsuThreshold, quantiles | Dense, explicit or mapped histogram coordinates | One per threshold or quantile |

@@ -289,7 +289,7 @@ let cropBoundary boundary =
 let colorToVector3 = StackChunk.colorToVector3
 let vectorDot = StackChunk.vectorDot
 let vectorMagnitude = StackChunk.vectorMagnitude
-let vectorCross3D = StackChunk.vectorCross3D
+let vectorCross3D<'T when 'T:equality> = StackChunk.vectorCross3D<'T>
 let vectorAngleTo = StackChunk.vectorAngleTo
 let vectorDotFloat32 = StackChunk.vectorDotFloat32
 let vectorMagnitudeFloat32 = StackChunk.vectorMagnitudeFloat32
@@ -464,6 +464,14 @@ let clamp<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :
     StackChunk.clamp<'T> lower upper
 let shiftScale<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> = StackChunk.shiftScale<'T>
 let intensityStretch = StackChunk.intensityStretch
+/// Clip and stretch directly to the target type, rounding only at the destination.
+let intensityStretchTo<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
+    StackChunk.intensityStretchTo<'S,'T>
+/// Apply a clipped, single-rounding stretch independently to each component.
+let vectorIntensityStretchTo<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
+                              and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> =
+    StackChunk.vectorIntensityStretchTo<'S,'T>
 let cast<'S, 'T when 'S: equality and 'S: (new: unit -> 'S) and 'S: struct and 'S :> ValueType
                      and 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> : Stage<Chunk<'S>, Chunk<'T>> =
     StackChunk.castChunk<'S, 'T>

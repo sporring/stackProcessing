@@ -26,8 +26,7 @@ let main args =
     src
     |> read<float32> input ".tiff"
     >=> gradientMagnitudeSquared 1.0 (Some 7u)
-    >=> intensityStretch stats.Min stats.Max 0.0 255.0
-    >=> cast<_, uint8>
+    >=> intensityStretchTo<_, uint8> stats.Min stats.Max 0.0 255.0
     >=> write output ".tiff"
     |> sink
 

@@ -211,6 +211,18 @@ let run (op:string) side depth workers radius =
     | [|"stretchCast"|] ->
         inputs side depth u16 (fun _ src ->
             stream depth (2*depth) (intensityStretch 0. 65535. 0. 255. --> cast<uint16,byte>) src emit depth)
+    | [|"stretchFloatToByte"|] ->
+        inputs side depth f32 (fun _ src ->
+            stream depth depth (intensityStretchTo<float32,byte> 0. 65535. 0. 255.) src emit depth)
+    | [|"stretchUInt16ToByte"|] ->
+        inputs side depth u16 (fun _ src ->
+            stream depth depth (intensityStretchTo<uint16,byte> 0. 65535. 0. 255.) src emit depth)
+    | [|"stretchFloatCastUInt16"|] ->
+        inputs side depth f32 (fun _ src ->
+            stream depth (2*depth) (intensityStretch 0. 50000. 0. 65535. --> cast<float32,uint16>) src emit depth)
+    | [|"stretchFloatToUInt16"|] ->
+        inputs side depth f32 (fun _ src ->
+            stream depth depth (intensityStretchTo<float32,uint16> 0. 50000. 0. 65535.) src emit depth)
     | [|"castStats"|] ->
         inputs side depth u16 (fun _ src ->
             stream depth (3*depth-1) (cast<uint16,byte> --> computeStats ()) src stats 1)

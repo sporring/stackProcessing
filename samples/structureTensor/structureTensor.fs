@@ -20,8 +20,7 @@ let main args =
     |> read<float32> input ".tiff"
     >=> structureTensor 1.0 7 1.0 7
     >=> symmetricMatrixEigenvector 0u
-    >=> intensityStretch -1.0 1.0 0.0 255.0
-    >=> vectorCast<_, uint8>
+    >=> vectorIntensityStretchTo<_, uint8> -1.0 1.0 0.0 255.0
     >=> writeColor output ".tiff"
     |> sink
 
