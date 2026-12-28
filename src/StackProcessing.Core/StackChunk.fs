@@ -1988,6 +1988,8 @@ type HistogramEstimate<'T when 'T: comparison> =
       HoldoutMaxCdfDelta: float
       Method: string
       Confidence: float }
+    interface IHistogramCounts with
+        member e.CountsMap = box e.Histogram.Counts
 
 let private addValueIntoDictionary<'T when 'T: equality> (counts: Dictionary<'T, uint64>) value =
     match counts.TryGetValue value with
@@ -2267,87 +2269,79 @@ let histogramEqualization<'T when 'T: equality and 'T: comparison and 'T: (new: 
     | other ->
         invalidArg "histogram" $"Chunk histogram equalization expected DenseHistogram, LeftEdgeHistogram, binned Histogram<float>, exact Histogram<{typeof<'T>.Name}>, or Map<{typeof<'T>.Name}, uint64>, got {other.GetType().Name}."
 
-let private quantilesFromPairs quantileValues (pairs: (float * uint64) seq) =
-    let ordered =
-        pairs
-        |> Seq.filter (fun (_, count) -> count > 0UL)
-        |> Seq.sortBy fst
-        |> Seq.toArray
+// The binding's HistogramView is stack-only. Keep owners alive across a
+// batch of queries and borrow the spans only inside the synchronous call.
+type private HistogramBins =
+    | Consecutive of int64 * uint64[]
+    | Coordinates of float[] * uint64[]
 
-    if ordered.Length = 0 then
-        invalidArg "histogram" "Cannot estimate quantiles from an empty histogram."
+let private mapBins convert (counts:Map<'T,uint64>) =
+    let keys = Array.zeroCreate<float> counts.Count
+    let mass = Array.zeroCreate<uint64> counts.Count
+    let mutable i = 0
+    for KeyValue(key,count) in counts do
+        keys[i] <- convert key
+        mass[i] <- count
+        i <- i+1
+    Coordinates(keys,mass)
 
-    let total = ordered |> Array.sumBy snd
-    if total = 0UL then
-        invalidArg "histogram" "Cannot estimate quantiles from a histogram with zero total count."
+let private histogramBins (input:obj) =
+    let counts =
+        match input with
+        | :? IHistogramCounts as h -> h.CountsMap
+        | other -> other
+    match counts with
+    | :? DenseHistogram as dense ->
+        match dense with
+        | DenseHistogram.UInt8Counts c | DenseHistogram.UInt16Counts c -> Consecutive(0L,c)
+        | DenseHistogram.Int8Counts c -> Consecutive(-128L,c)
+        | DenseHistogram.Int16Counts c -> Consecutive(-32768L,c)
+    | :? LeftEdgeHistogram as h -> Coordinates(h.LeftEdges,h.Counts)
+    // Map enumeration is ordered. Never interpret missing coordinates as consecutive bins.
+    | :? Map<byte,uint64> as m -> mapBins float m
+    | :? Map<sbyte,uint64> as m -> mapBins float m
+    | :? Map<int16,uint64> as m -> mapBins float m
+    | :? Map<uint16,uint64> as m -> mapBins float m
+    | :? Map<int32,uint64> as m -> mapBins float m
+    | :? Map<uint32,uint64> as m -> mapBins float m
+    | :? Map<float32,uint64> as m -> mapBins float m
+    | :? Map<float,uint64> as m -> mapBins id m
+    | :? Map<int64,uint64> as m ->
+        mapBins (fun key ->
+            let x = float key
+            if x >= float Int64.MaxValue || int64 x <> key then
+                invalidArg "histogram" "Inexact Int64 histogram coordinate."
+            x) m
+    | :? Map<uint64,uint64> as m ->
+        mapBins (fun key ->
+            let x = float key
+            if x >= float UInt64.MaxValue || uint64 x <> key then
+                invalidArg "histogram" "Inexact UInt64 histogram coordinate."
+            x) m
+    | null -> nullArg "histogram"
+    | other -> invalidArg "histogram" $"Unsupported histogram input {other.GetType().Name}."
 
-    quantileValues
-    |> List.map (fun quantile ->
-        if quantile < 0.0 || quantile > 1.0 || Double.IsNaN quantile || Double.IsInfinity quantile then
-            invalidArg "quantiles" "Quantiles must be finite numbers between 0 and 1."
+type private Query = Otsu | Moments | Quantile of float
 
-        let target = uint64 (ceil (quantile * float total)) |> max 1UL
-        let mutable cumulative = 0UL
-        ordered
-        |> Array.pick (fun (value, count) ->
-            cumulative <- cumulative + count
-            if cumulative >= target then Some value else None))
+let private query bins request =
+    NativeKernels.invoke (fun () ->
+        let view =
+            match bins with
+            | Consecutive(origin,counts) ->
+                ChunkProcessing.HistogramView.Integer(origin,ReadOnlySpan counts)
+            | Coordinates(keys,counts) ->
+                ChunkProcessing.HistogramView.Explicit(ReadOnlySpan keys,ReadOnlySpan counts)
+        match request with
+        | Otsu -> ChunkProcessing.Native.OtsuThreshold view
+        | Moments -> ChunkProcessing.Native.MomentsThreshold view
+        | Quantile q -> ChunkProcessing.Native.Quantile(view,q))
 
-let private denseQuantilePairs = function
-    | DenseHistogram.UInt8Counts counts ->
-        counts |> Seq.mapi (fun i count -> float i, count)
-    | DenseHistogram.Int8Counts counts ->
-        counts |> Seq.mapi (fun i count -> float (i + int SByte.MinValue), count)
-    | DenseHistogram.UInt16Counts counts ->
-        counts |> Seq.mapi (fun i count -> float i, count)
-    | DenseHistogram.Int16Counts counts ->
-        counts |> Seq.mapi (fun i count -> float (i + int Int16.MinValue), count)
+let internal otsuThresholdFromInput input = query (histogramBins input) Otsu
+let internal momentsThresholdFromInput input = query (histogramBins input) Moments
 
 let quantiles (quantileValues: float list) (histogram: obj) =
-    match histogram with
-    | :? DenseHistogram as dense ->
-        dense |> denseQuantilePairs |> quantilesFromPairs quantileValues
-    | :? LeftEdgeHistogram as leftEdges ->
-        if leftEdges.LeftEdges.Length <> leftEdges.Counts.Length then
-            invalidArg "histogram" $"Left-edge histogram has {leftEdges.LeftEdges.Length} edges but {leftEdges.Counts.Length} counts."
-        Seq.zip leftEdges.LeftEdges leftEdges.Counts
-        |> quantilesFromPairs quantileValues
-    | :? Histogram<uint8> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<int8> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<uint16> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<int16> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<int32> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<uint32> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<float32> as exact ->
-        exact.Counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Histogram<float> as exact ->
-        exact.Counts |> Seq.map (fun pair -> pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<uint8, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<int8, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<uint16, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<int16, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<int32, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<uint32, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<float32, uint64> as counts ->
-        counts |> Seq.map (fun pair -> float pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | :? Map<float, uint64> as counts ->
-        counts |> Seq.map (fun pair -> pair.Key, pair.Value) |> quantilesFromPairs quantileValues
-    | null ->
-        nullArg "histogram"
-    | other ->
-        invalidArg "histogram" $"Chunk quantiles expected DenseHistogram, LeftEdgeHistogram, Histogram<T>, or Map<T, uint64>, got {other.GetType().Name}."
+    let bins = histogramBins histogram
+    quantileValues |> List.map (fun q -> query bins (Quantile q))
 
 let convolveFixedKernelNativeFloat32 kernel = StackConvolve.convolveFixedKernelNativeFloat32 kernel
 let convolveFixedKernelNativeFloat32Parallel kernel windowSize = StackConvolve.convolveFixedKernelNativeFloat32Parallel kernel windowSize

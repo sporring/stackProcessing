@@ -36,9 +36,14 @@ type ChunkStats = ChunkPrimitive.ChunkStats
 type HistogramBinning =
     | FixedEdges of firstLeftEdge: float * lastLeftEdge: float * bins: uint32
 
+type internal IHistogramCounts =
+    abstract CountsMap: obj
+
 type Histogram<'T when 'T: comparison> =
     { Counts: Map<'T, uint64>
       Binning: HistogramBinning option }
+    interface IHistogramCounts with
+        member h.CountsMap = box h.Counts
 
 type VectorizedMatrix =
     { Rows: uint

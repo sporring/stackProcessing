@@ -2,6 +2,15 @@
 
 Start with the [migration backlog](CHUNKPROCESSING_REMAINING.md) to distinguish open binding requests from work StackProcessing can do now.
 
+## Histogram threshold regression to keep (not a Rust defect)
+
+For `HistogramView.Explicit` with keys `[0, 2, 10]` and counts `[3, 0, 3]`,
+both moments and Otsu should return **5**, the midpoint of the two occupied
+bins, just as for keys `[0, 10]` and counts `[3, 3]`. Please keep both
+forms in the binding regression tests. The development Rust library passed
+both cases. It was StackProcessing's former F# moments implementation that
+returned **1** by using the empty bin as the upper endpoint.
+
 ## CPU follow-up (bbe6819)
 
 See the [consumer measurements](../benchmarks/ChunkBackend/CpuAudit/README.md).
@@ -15,13 +24,8 @@ These are requests for synchronous numerical bindings, not for pipeline changes.
    values. Show when this is bit-identical to stretch then cast; intermediate
    integer saturation can make fusion a different operation. Measure against
    two calls at 256 squared and 1024 squared. No scratch image or heap.
-2. Complete `Native.MinimumPlaneInto` and `MaximumPlaneInto` overloads
-   `(ulong depth, ulong height, ulong width, ulong z, ReadOnlySpan<Plane> planes, Span<T> dst)`.
-   Prioritize Float32 min/max and UInt16 min, then other dense-supported
-   types. UInt16 max and both 64-bit integer paths already work. Require
-   reflected radius-one dense parity, including floating total order, NaNs,
-   signed zero, singleton axes and clipped independent first/last planes.
-   Never require contiguous halos or write inactive bytes.
+2. Delivered via `Native.MinimumWindowInto` and `MaximumWindowInto`.
+   StackProcessing can borrow independent planes for all ten numeric types.
 3. For `vectorCross3D`, add `Native.Cross3Into(ax,ay,az,bx,by,bz,x,y,z)`
    with six equal-length read-only component spans and three disjoint writable
    spans, Float64 first, Float32 if useful. Two fields, not one constant

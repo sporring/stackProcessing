@@ -438,6 +438,70 @@ equate allocation with RSS. Only address/descriptor traffic is allowed at
 interop. Recheck TIFF and Zarr separately from resident stages. Keep timings
 out of routine tests.
 
+## Borrowed windows and histogram queries
+
+The DSL and direct helpers share Rust's `MomentsThreshold`, `OtsuThreshold`
+and `Quantile`. Histogram estimates use the same path as full histograms.
+Dense arrays borrow consecutive counts with the signed or unsigned origin.
+Left-edge arrays borrow their actual coordinates. Ordered maps (including
+maps produced by dense reducers) materialize keys and counts once per query
+batch, without reflection or sorting. Empty bins do not define a split.
+The lower median uses integer ranks even above 2^53 samples. Explicit
+coordinates are Float64: reject inexact Int64/UInt64 keys rather than
+collapsing adjacent bins. Large offsets can still affect Float64 scores.
+
+Median and extrema retain the specialized plane calls where available.
+Other types use borrowed Z windows, one output plane per call. The planner
+reads stateless per-call bounds from the loaded assembly's memory table
+once, adding any incremental heap peak to typed scratch and descriptor
+pool buckets per worker. The current filters have zero incremental heap
+payload. This does not account for runtime overhead or opaque FFT plans.
+Erosion follows the binding's reflected offsets. Gaussian smoothing keeps
+the existing XYZ passes and zero exterior; the reflected ZYX API is not
+an interchangeable optimization. Streamed labelling still uses slab joins.
+
+### Development verification
+
+StackProcessing `6e30887f` plus the working integration changes, ChunkProcessing
+`66b1e13` with only `docs/CONSUMER_PROMPTS.md` modified. Used the
+[source build](CHUNKPROCESSING_NUGET.md#source-development), Cargo release,
+.NET 10 Release, macOS ARM64, `DOTNET_TieredCompilation=0`, no
+`CHUNKPROCESSING_LIB` override. The argument order change is Rust-only. In particular,
+.NET still takes the median destination **before** scratch and the
+histogram accumulator **before** the read-only partial counts.
+StackProcessing needs no adapter or additional buffer. All 394 solution
+tests passed (232 StackProcessing, including 83 backend tests also run
+separately). The loader probe confirmed both files under
+`tmp/verify-66b1e13/host/bin/StackProcessing.Tests/release/`;
+a dyld trace of the test executable confirmed the numerical dylib.
+The copies staged in `lib/` matched these SHA-256 checksums:
+
+- `ChunkProcessing.dll`: `89adc024f228c51e0a1e8392b5bcd369b28b306e9dd389ec0aeb97b97dca755f`
+- `libchunkprocessing_ffi.dylib`: `b280dafa37ac07495aede9124e2e78d87032b564d1638fd1a1f48641ba604116`
+
+The local `rust-objcopy` could not load `libLLVM.dylib` during debug
+stripping. These digests describe the tested local build, not a package.
+All 556 `cp_` export names matched `01a8ad7`. In separate processes the
+same single-worker probe produced byte-identical results (25,568 bytes)
+for RGB round trips, projection, squared magnitude, prepared dense replay,
+symmetric eigensystems, convolution, Z derivatives and real/complex XY
+plus Z FFT spectra and inverses on odd and even shapes. With 16 warm-up
+iterations, 100 iterations of the RGB, vector and replay subset (700 calls)
+allocated zero managed bytes on the calling thread in either build.
+
+The streamed radius-one erosion, opening and closing check uses direct
+directional votes across uneven owners at widths 63, 64 and 65. Both
+byte and packed paths must match exactly. This does not impose equality
+between a zonohedral approximation and a Euclidean ball. Repeated opening
+and closing of the centered block did not translate it.
+
+All 21 managed binding scripts and the isolated missing-library test passed.
+The separate `stream.fsx --long` probe checked 1,100,000 planes with one
+`ConvolvePlaneInto` call per output, seven live chunks at peak, 224 KiB
+peak rented capacity and 2,200,000 rentals returned. Cumulative managed
+allocation was 1,127,872,504 bytes, not peak memory. Forced cancellation
+returned all nine rentals. These are binding controls, not DSL timings.
+
 ## What is wired up
 
 Use `median radius` instead of the former type-suffixed stages. The following dispatch counts apply to eligible inputs:
@@ -450,8 +514,9 @@ Use `median radius` instead of the former type-suffixed stages. The following di
 | convolve | Int8, UInt8, Int16, UInt16, Int32, Float32; finite odd kernels | One per output |
 | convolveX/Y/Z, finite differences, boxFilter | Same six types | One per output per axis |
 | gaussianFilter, gaussianFilterXYZ | Same six types and dedicated axis passes | One per active axis per output, zero for identity |
-| median | UInt8, UInt16, Int32, Float32, Int64, UInt64; nonnegative radius, clipped support | One per output |
-| minimumFilter3D, maximumFilter3D | Int64, UInt64; also UInt16 for maximum; reflected 3x3x3 | One per output |
+| median | All ten numeric types; nonnegative radius, clipped support | One per output |
+| minimumFilter3D, maximumFilter3D | All ten numeric types; reflected 3x3x3 | One per output |
+| momentsThreshold, otsuThreshold, quantiles | Dense, explicit or mapped histogram coordinates | One per threshold or quantile |
 | gradientVector, hessianUpper, laplacian (including XYZ), sobelMagnitude | Float32 planes | One per output, in addition to any preceding Gaussian passes |
 | imageHistogramDense and parallel dense image reducer | Int8, UInt8, Int16, UInt16 | One per input plus one merge per additional worker |
 | resize, resample, resample2DNative, euler2DTransform and Euler stages | Eight scalar types | One per emitted plane, including repeated end pairs |

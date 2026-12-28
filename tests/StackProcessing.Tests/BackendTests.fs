@@ -4,6 +4,7 @@ module Tests.BackendTests
 open System
 open Expecto
 open FSharp.Control
+open ChunkProcessing
 open StackProcessing
 module Chunk = StackCore.Chunk
 
@@ -117,6 +118,97 @@ let private plane (values:'T[]) =
 
 let suite =
     testList "Backend" [
+        testCase "borrowed Z windows match whole volumes with offsets, seams and partial outputs" <| fun _ ->
+            let shape = Shape3(7UL,3UL,5UL)
+            let target = Shape3(9UL,3UL,5UL)
+            let area = 15
+            let src = Array.init (7*area) (fun i -> if i = 3*area+7 then 255uy else byte (i%13))
+            let thresholded, maximum, gaussian = Array.zeroCreate src.Length, Array.zeroCreate src.Length, Array.zeroCreate src.Length
+            let resized = Array.zeroCreate<byte> (9*area)
+            let sigma,radius = [|1.;1.;1.|],[|1UL;1UL;1UL|]
+            let scratch = Array.zeroCreate<byte> (2*area)
+            let median = Array.zeroCreate<byte> src.Length
+            let medianScratch = Array.create 29 211uy
+            Native.MedianInto(shape,ReadOnlySpan<byte> src,1u,median.AsSpan(),medianScratch.AsSpan(1,27))
+            Native.ThresholdInto(ReadOnlySpan<byte> src,5uy,thresholded.AsSpan())
+            Native.MaximumInto(shape,ReadOnlySpan<byte> src,maximum.AsSpan())
+            Native.GaussianZyxInto(shape,ReadOnlySpan<byte> src,sigma,gaussian.AsSpan(),scratch,radius)
+            Native.ResizeInto(shape,ReadOnlySpan<byte> src,target,resized.AsSpan())
+            let slab z depth =
+                let bytes = Array.create (depth*area+9) 199uy
+                Array.Copy(src,z*area,bytes,4,depth*area)
+                Plane(uint64 z,bytes,4,depth*area)
+            for owners in [[|slab 0 7|]; [|slab 0 3;slab 3 2;slab 5 2|]] do
+                let copies = owners |> Array.map (fun p -> Array.copy p.Storage)
+                let work = Array.zeroCreate<byte> (Native.WindowWorkspaceBytes owners.Length)
+                let verify (expected:byte[]) write =
+                    let output = Array.create (expected.Length+2) 177uy
+                    for z in 0..4..expected.Length/area-1 do
+                        let n = min (4*area) (expected.Length-z*area)
+                        write (uint64 z) output (1+z*area) n
+                    Expect.equal output (Array.concat [[|177uy|];expected;[|177uy|]]) "All output bytes and guards"
+                verify thresholded (fun z dst start n -> Native.ThresholdWindowInto<byte>(shape,owners,z,5uy,dst.AsSpan(start,n),work))
+                verify maximum (fun z dst start n -> Native.MaximumWindowInto<byte>(shape,owners,z,dst.AsSpan(start,n),work))
+                // .NET takes destination before scratch, even though Rust now does the reverse.
+                verify median (fun z dst start n ->
+                    Native.MedianWindowInto<byte>(shape,owners,z,1u,dst.AsSpan(start,n),medianScratch.AsSpan(1,27),false,work))
+                Expect.equal (medianScratch[0],medianScratch[28]) (211uy,211uy) "Median scratch guards"
+                verify resized (fun z dst start n -> Native.ResizeWindowInto<byte>(shape,owners,target,z,dst.AsSpan(start,n),true,work))
+                verify gaussian (fun z dst start n -> Native.GaussianZyxWindowInto<byte>(shape,owners,z,sigma,dst.AsSpan(start,n),scratch,radius,work))
+                Array.iter2 (fun (p:Plane) saved -> Expect.equal p.Storage saved "Borrowed source and guards") owners copies
+            let partial = [|slab 2 3|]
+            let dst = Array.create area 77uy
+            let saved = Array.copy partial[0].Storage
+            Expect.throwsT<ArgumentException> (fun () ->
+                Native.MaximumWindowInto<byte>(shape,partial,2UL,dst)) "Missing left halo"
+            Expect.equal dst (Array.create area 77uy) "No partial writes"
+            Expect.throwsT<ArgumentException> (fun () ->
+                Native.MaximumWindowInto<byte>(shape,partial,3UL,partial[0].Storage.AsSpan(4,area))) "Overlapping owners"
+            Expect.equal partial[0].Storage saved "No alias writes"
+            Native.MaximumWindowInto<byte>(shape,partial,3UL,dst)
+            Expect.equal dst maximum[3*area..4*area-1] "Global origin of a singleton owner"
+
+        testCase "borrowed histogram queries preserve occupied coordinates and exact median ranks" <| fun _ ->
+            let before = (KernelBackend.snapshot()).Calls
+            let hist = StackCore.Histogram.ofMap (Map.ofList [0uy,3UL; 2uy,0UL; 10uy,3UL])
+            let estimate : HistogramEstimate<byte> =
+                { Histogram=hist; Samples=6UL; SlicesRead=1u; CdfHalfWidth=0.; HoldoutMaxCdfDelta=0.
+                  Method="DKW"; Confidence=0.95 }
+            Expect.equal (otsuThresholdFromHistogram hist) 5. "Skip empty bins"
+            Expect.equal (momentsThresholdFromHistogram hist) 5. "Occupied midpoint"
+            Expect.equal (AsyncSeq.singleton estimate |> one (momentsThreshold ())) 5. "Sample estimate"
+            Expect.equal (AsyncSeq.singleton estimate |> one (otsuThreshold ())) 5. "Sample estimate"
+            let bins = Array.zeroCreate<uint64> 256
+            bins[0] <- 1UL <<< 52
+            bins[255] <- bins[0]+1UL
+            let dense = ChunkCore.ChunkFunctions.Int8Counts bins
+            Expect.equal (quantiles [0.;0.5;1.] dense) [-128.;127.;127.] "Signed origin and >2^53 mass"
+            Expect.equal (quantiles [0.5] hist) [0.] "Lower median"
+            let tie = StackCore.Histogram.ofMap (Map.ofList [-1.,1UL;0.,1UL;1.,1UL])
+            Expect.equal (otsuThresholdFromHistogram tie) -0.5 "First winning split"
+            bins[255] <- 0UL
+            Expect.equal (otsuThresholdFromHistogram dense) -128. "Single occupied bin"
+            checkCalls before 10L
+            bins[0] <- 0UL
+            Expect.throwsT<ArgumentException> (fun () -> quantiles [0.5] dense |> ignore) "Reject zero mass"
+            let high = 1UL <<< 53
+            let adjacent = Map.ofList [high,1UL; high+1UL,1UL]
+            Expect.throwsT<ArgumentException> (fun () -> quantiles [0.5] adjacent |> ignore)
+                "Do not silently merge distinct UInt64 coordinates in Float64"
+
+        testCase "inclusive threshold respects empty spans and pooled guards" <| fun _ ->
+            balanced (fun () ->
+                ChunkProcessing.Native.ThresholdInto(ReadOnlySpan<uint16>.Empty,5us,Span<byte>.Empty)
+                let src = plane [|4us;5us;6us|]
+                let mask = Chunk.create<byte> src.Size
+                try
+                    mask.Bytes.AsSpan().Fill 77uy
+                    ChunkCore.NativeKernels.thresholdInto 5. src mask
+                    Expect.equal mask.Bytes (Array.init mask.Bytes.Length (function 0 -> 0uy | 1 | 2 -> 1uy | _ -> 77uy)) "Active bytes only"
+                finally
+                    Chunk.decRef mask
+                    Chunk.decRef src)
+
         testCase "overlapping workers borrow original active planes through a clipped final batch" <| fun _ ->
             balanced (fun () ->
                 let source = Array.init 8 (fun i ->
@@ -865,8 +957,10 @@ let suite =
             Expect.throws (fun () -> add same same) "Reject overlapping destination"
             Expect.equal same [|2UL|] "No self-addition"
             let before = (KernelBackend.snapshot()).Calls
-            add target [|2UL;0UL|]
+            let partial = [|2UL;0UL|]
+            add target partial
             Expect.equal target [|3UL;UInt64.MaxValue|] "Exact counts"
+            Expect.equal partial [|2UL;0UL|] "The worker histogram is read-only"
             checkCalls before 1L
 
         testCase "binary passes use real planes, signed anchors and clipped halos" <| fun _ ->
@@ -907,10 +1001,10 @@ let suite =
                                 for z in 0..d-1 do
                                     for y in 0..h-1 do
                                         for x in 0..w-1 do
-                                            let covered i n = i = n/2 || i = n/2-1
-                                            let interior = x<w-1 && y>0 && z<d-1
-                                            let hitY = y = h/2 || y = h/2+1
-                                            let touches = covered x w && hitY && covered z d
+                                            let sign = if erosion then 1 else -1
+                                            let covered i n delta = i = n/2 || i = n/2 + delta
+                                            let interior = x>0 && y<h-1 && z>0
+                                            let touches = covered x w sign && covered y h (-sign) && covered z d sign
                                             let on = if erosion then interior && not touches else touches
                                             Expect.equal (expected[z][y*w+x]) (if on then 1uy else 0uy) "Signed XYZ anchor"
                 Expect.throws (fun () -> binaryDilate 33u |> ignore) "Reject unsupported radius")
@@ -1052,8 +1146,8 @@ let suite =
             Expect.equal (stage.MemoryNeed (SlimPipeline.Single 7UL)) (SlimPipeline.Single 63UL) "Seven inputs and masks"
             Expect.throwsT<ArgumentException> (fun () -> threshold<uint64> "123" |> ignore) "No string coercion"
             Expect.throwsT<ArgumentException> (fun () -> threshold<int64> true |> ignore) "No boolean coercion"
-            Expect.throwsT<NotSupportedException> (fun () -> median<int16> 1 |> ignore) "No Int16 plane binding"
-            Expect.throwsT<NotSupportedException> (fun () -> maximumFilter3D<float32> () |> ignore) "No Float32 plane binding"
+            Expect.throwsT<NotSupportedException> (fun () -> median<decimal> 1 |> ignore) "Unsupported median type"
+            Expect.throwsT<NotSupportedException> (fun () -> maximumFilter3D<decimal> () |> ignore) "Unsupported extrema type"
 
         testCase "wide pair comparisons dispatch all six relations without floating conversion" <| fun _ ->
             balanced (fun () ->
@@ -1178,8 +1272,9 @@ let suite =
                     [|[|3us;8us;8us|];[|65535us;65535us;8us|];[|65535us;65535us;6us|];[|65535us;65535us;6us|]|]
                 Expect.equal (maximum.MemoryNeed (SlimPipeline.Single 4096UL))
                     (SlimPipeline.Single (8UL * 4096UL * 2UL)) "UInt16 window and three workers"
-                Expect.throwsT<NotSupportedException> (fun () -> minimumFilter3D<uint16> () |> ignore)
-                    "No UInt16 minimum plane binding"
+                check (minimumFilter3D ()) [|[|4us;3us;1us|]|] [|[|3us;1us;1us|]|]
+                check (maximumFilter3D ()) [|[|-2.f;1.f;-5.f|];[|2.f;-1.f;0.f|]|]
+                    (Array.create 2 [|2.f;2.f;1.f|])
                 let s = Int64.MinValue
                 check (maximumFilter3D ()) [|[|s;s+1L;s|]|] [|[|s+1L;s+1L;s+1L|]|]
                 check (minimumFilter3D ()) [|[|s|]|] [|[|s|]|])
@@ -1195,6 +1290,9 @@ let suite =
             check (StackMedian.median<uint16> 2 3) 2UL 2UL 65536UL
             check (StackMedian.median<uint16> 3 3) 3UL 2UL 131072UL
             check (StackMedian.median<float32> 3 3) 3UL 4UL 2048UL
+            let loan = uint64 (Native.WindowWorkspaceBytes 65)
+            let capacity = System.Numerics.BitOperations.RoundUpToPowerOf2 loan
+            check (StackMedian.median<sbyte> 32 3) 32UL 1UL (524288UL + capacity)
 
         testCase "typed medians match full sorted cubes with zero exterior" <| fun _ ->
             let check (stage:Stage<Chunk<'T>,Chunk<'T>>) (convert:int -> 'T) radius w h d =
@@ -1238,6 +1336,10 @@ let suite =
             check (median 1) (fun n -> uint16 (n*311)) 1 5 3 5
             check (median 1) (fun n -> n-115) 1 5 3 5
             check (median 1) (fun n -> float32 n/4.f-31.f) 1 5 3 5
+            check (median 1) (fun n -> sbyte (n-100)) 1 5 3 5
+            check (median 1) (fun n -> int16 (n-100)) 1 5 3 5
+            check (median 1) uint32 1 5 3 5
+            check (median 1) (fun n -> float n/4.-31.) 1 5 3 5
             check (StackMedian.median<uint16> 2 1) uint16 2 1 1 1
             check (StackMedian.median<byte> 0 1) byte 0 3 1 2
             for radius in [1;2;3] do

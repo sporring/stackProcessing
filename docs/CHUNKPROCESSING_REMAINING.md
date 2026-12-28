@@ -172,9 +172,8 @@ phase-specific binding is required. A new definition is a separate decision.
 See the [numerical audit](CHUNKFUNCTIONS_AUDIT.md#remaining-numerical-work)
 for callers and the reasons these are not drop-in substitutions.
 
-- **Median:** Int16 is available for contiguous volumes. Only request a
-  signed 16-bit plane binding if adding streaming support. Do not copy
-  a stack into a contiguous buffer for this purpose.
+- **Median:** streaming Int16 and the other previously missing types now
+  use `MedianWindowInto` without stacking. No additional binding needed.
 - **Statistics:** direct `addStats` reconstructs M2 from sample variance;
   streaming merges use ordered partial moments. Check empty and singleton
   inputs, large offsets, merge order and precision before sharing code.
@@ -214,7 +213,7 @@ binding or equivalent behavior.
 | Connected objects and holes | Dense Rust labeling cannot replace a streaming frontier. Investigate local labeling, face equivalences and relabeling on borrowed planes. | Cross-slab identity, frontier retirement, boundary protection and ordered emission |
 | Mesh and measurements | Avoid copying each plane pair. Preserve the six-tetrahedra split and winding; support bounded output or just area. Voxel counting must reject bytes other than 0 and 1. | Global Z, spacing, seam ownership and output order |
 | Registration and resampling | Rust matching, slice shift and affine sampling need suitable .NET bindings. Check ties, sign, origins and independent input planes. | Draws, iteration, transform conventions, bounds and scheduling |
-| Thresholds and Complex64 | Rust has Otsu/moments and complex component operations, not the required .NET routes. Check bin coordinates, ties and layout. | Histogram reduction, metadata and FFT plan lifetime |
+| Complex64 | Check .NET support for complex component operations and layout. Otsu and moments already use the Rust histogram queries. | FFT plan lifetime |
 
 Revisit [multi-plane convolution](CHUNKPROCESSING_REQUIREMENTS.md#optional-batch-experiment)
 only if measured call overhead warrants it. Compare batches of 1, 2, 4 and 8

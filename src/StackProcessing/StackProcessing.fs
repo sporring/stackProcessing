@@ -363,146 +363,12 @@ let sumProjection<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct 
     StackChunk.chunkSumProjection<'T> projectionKind
 
 let momentsThresholdFromHistogram (histogram: Histogram<'T>) : float =
-    let ordered =
-        histogram.Counts
-        |> Map.toList
-        |> List.map (fun (value, count) -> Convert.ToDouble value, count)
-        |> List.sortBy fst
-
-    match ordered with
-    | [] -> invalidArg "histogram" "Cannot estimate a moments threshold from an empty histogram."
-    | [ value, _ ] -> value
-    | _ ->
-        let totalCount = ordered |> List.sumBy (snd >> float)
-        let moment power =
-            ordered
-            |> List.sumBy (fun (value, count) -> (value ** power) * float count)
-            |> fun value -> value / totalCount
-
-        let m0 = 1.0
-        let m1 = moment 1.0
-        let m2 = moment 2.0
-        let m3 = moment 3.0
-        let cd = m0 * m2 - m1 * m1
-
-        if abs cd < 1e-12 then
-            m1
-        else
-            let c0 = (-m2 * m2 + m1 * m3) / cd
-            let c1 = (-m3 + m2 * m1) / cd
-            let discriminant = c1 * c1 - 4.0 * c0
-
-            if discriminant < 0.0 then
-                m1
-            else
-                let root = sqrt discriminant
-                let z0 = 0.5 * (-c1 - root)
-                let z1 = 0.5 * (-c1 + root)
-                let denominator = z1 - z0
-
-                if abs denominator < 1e-12 then
-                    m1
-                else
-                    let p0 = (z1 - m1) / denominator |> max 0.0 |> min 1.0
-                    let target = p0 * totalCount
-                    let mutable cumulative = 0.0
-                    let mutable threshold = fst (List.last ordered)
-                    let mutable found = false
-
-                    for index in 0 .. ordered.Length - 1 do
-                        let value, count = ordered[index]
-                        if not found then
-                            cumulative <- cumulative + float count
-                            if cumulative >= target then
-                                threshold <-
-                                    if index < ordered.Length - 1 then
-                                        0.5 * (value + fst ordered[index + 1])
-                                    else
-                                        value
-                                found <- true
-
-                    threshold
-
-let private momentsThresholdFromHistogramLike name input =
-    let value = box input
-    let histogram =
-        match value.GetType().GetProperty("Histogram") with
-        | null -> value
-        | property -> property.GetValue value
-
-    let countsProperty = histogram.GetType().GetProperty("Counts")
-    if isNull countsProperty then
-        invalidArg "input" $"{name} expects a Histogram or HistogramEstimate, got {value.GetType().Name}."
-
-    let counts = countsProperty.GetValue histogram :?> System.Collections.IEnumerable
-    let ordered =
-        counts
-        |> Seq.cast<obj>
-        |> Seq.map (fun entry ->
-            let entryType = entry.GetType()
-            let key = entryType.GetProperty("Key").GetValue entry
-            let count = entryType.GetProperty("Value").GetValue entry :?> uint64
-            Convert.ToDouble key, count)
-        |> Seq.sortBy fst
-        |> Seq.toArray
-
-    match ordered with
-    | [||] -> invalidArg "input" $"Cannot estimate a moments threshold from an empty histogram."
-    | [| value, _ |] -> value
-    | _ ->
-        let totalCount = ordered |> Array.sumBy (snd >> float)
-        let moment power =
-            ordered
-            |> Array.sumBy (fun (value, count) -> (value ** power) * float count)
-            |> fun value -> value / totalCount
-
-        let m0 = 1.0
-        let m1 = moment 1.0
-        let m2 = moment 2.0
-        let m3 = moment 3.0
-        let cd = m0 * m2 - m1 * m1
-
-        if abs cd < 1e-12 then
-            m1
-        else
-            let c0 = (-m2 * m2 + m1 * m3) / cd
-            let c1 = (-m3 + m2 * m1) / cd
-            let discriminant = c1 * c1 - 4.0 * c0
-
-            if discriminant < 0.0 then
-                m1
-            else
-                let root = sqrt discriminant
-                let z0 = 0.5 * (-c1 - root)
-                let z1 = 0.5 * (-c1 + root)
-                let denominator = z1 - z0
-
-                if abs denominator < 1e-12 then
-                    m1
-                else
-                    let target = ((z1 - m1) / denominator |> max 0.0 |> min 1.0) * totalCount
-                    let mutable cumulative = 0.0
-                    let mutable threshold = fst ordered[ordered.Length - 1]
-                    let mutable found = false
-
-                    for index in 0 .. ordered.Length - 1 do
-                        let value, count = ordered[index]
-                        if not found then
-                            cumulative <- cumulative + float count
-                            if cumulative >= target then
-                                threshold <-
-                                    if index < ordered.Length - 1 then
-                                        0.5 * (value + fst ordered[index + 1])
-                                    else
-                                        value
-                                found <- true
-
-                    threshold
+    StackChunk.momentsThresholdFromInput (box histogram)
 
 let momentsThreshold () : Stage<'H, float> =
     SlimPipeline.Stage.liftUnary
         "momentsThreshold"
-        (momentsThresholdFromHistogramLike "momentsThreshold")
+        (fun input -> StackChunk.momentsThresholdFromInput (box input))
         id
         id
 
@@ -537,70 +403,13 @@ let plotHistogram () : Stage<Histogram<'T>, unit> =
         (fun _debug _index histogram -> showHistogram histogram)
         (fun _ -> 0UL)
 
-let private otsuThresholdFromOrdered (ordered: (float * uint64) array) : float =
-    match ordered with
-    | [||] -> invalidArg "input" "Cannot estimate an Otsu threshold from an empty histogram."
-    | [| value, _ |] -> value
-    | _ ->
-        let totalCount = ordered |> Array.sumBy (snd >> float)
-        let totalMean = ordered |> Array.sumBy (fun (value, count) -> value * float count)
-        let mutable bestThreshold = fst ordered[0]
-        let mutable bestVariance = Double.NegativeInfinity
-        let mutable backgroundWeight = 0.0
-        let mutable backgroundSum = 0.0
-
-        for index in 0 .. ordered.Length - 2 do
-            let value, count = ordered[index]
-            backgroundWeight <- backgroundWeight + float count
-            backgroundSum <- backgroundSum + value * float count
-            let foregroundWeight = totalCount - backgroundWeight
-
-            if backgroundWeight > 0.0 && foregroundWeight > 0.0 then
-                let backgroundMean = backgroundSum / backgroundWeight
-                let foregroundMean = (totalMean - backgroundSum) / foregroundWeight
-                let variance = backgroundWeight * foregroundWeight * pown (backgroundMean - foregroundMean) 2
-
-                if variance > bestVariance then
-                    bestVariance <- variance
-                    bestThreshold <- 0.5 * (value + fst ordered[index + 1])
-
-        bestThreshold
-
-let private otsuThresholdFromInput name input =
-    let value = box input
-    let histogram =
-        match value.GetType().GetProperty("Histogram") with
-        | null -> value
-        | property -> property.GetValue value
-
-    let countsProperty = histogram.GetType().GetProperty("Counts")
-    if isNull countsProperty then
-        invalidArg "input" $"{name} expects a Histogram or HistogramEstimate, got {value.GetType().Name}."
-
-    let counts = countsProperty.GetValue histogram :?> System.Collections.IEnumerable
-    let ordered =
-        counts
-        |> Seq.cast<obj>
-        |> Seq.choose (fun entry ->
-            let entryType = entry.GetType()
-            let key = entryType.GetProperty("Key").GetValue entry
-            let count = entryType.GetProperty("Value").GetValue entry :?> uint64
-            if count = 0UL then
-                None
-            else
-                Some(Convert.ToDouble key, count))
-        |> Seq.sortBy fst
-        |> Seq.toArray
-
-    otsuThresholdFromOrdered ordered
-
 let otsuThresholdFromHistogram histogram : float =
-    otsuThresholdFromInput "otsuThresholdFromHistogram" histogram
+    StackChunk.otsuThresholdFromInput (box histogram)
 
 let otsuThreshold () : Stage<'H, float> =
     SlimPipeline.Stage.liftUnary
         "otsuThreshold"
-        (otsuThresholdFromInput "otsuThreshold")
+        otsuThresholdFromHistogram
         id
         id
 

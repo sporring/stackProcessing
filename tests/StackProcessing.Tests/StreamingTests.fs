@@ -201,6 +201,26 @@ let suite =
             Expect.equal actual (Array.init 6 (fun z -> UInt64.MaxValue - uint64 (min 5 (z+1)))) "Exact UInt64 minimum"
             checkPool ()
 
+        testCase "reflected erosion preserves centered blocks through repeated opening and closing" <| fun _ ->
+            let block z i =
+                let inside n = n >= 6 && n <= 10
+                if inside z && inside (i/17) && inside (i%17) then 1uy else 0uy
+            let make z =
+                let c = Chunk.create<byte> (17UL,17UL,1UL)
+                for i = 0 to 288 do c.Bytes[i] <- block z i
+                c
+            for stage in [StackProcessing.binaryOpening 1u; StackProcessing.binaryClosing 1u] do
+                Chunk.resetStats ()
+                let outputs =
+                    source 17 make
+                    |> apply (StackProcessing.toBinary --> stage --> stage --> StackProcessing.fromBinary)
+                    |> AsyncSeq.map (fun c ->
+                        try (Chunk.span c).ToArray()
+                        finally Chunk.decRef c)
+                    |> drain
+                Expect.equal outputs (List.init 17 (fun z -> Array.init 289 (block z))) "No shifted or missing voxels"
+                checkPool ()
+
         testCase "XY morphology is explicit for both byte and packed owners" <| fun _ ->
             let run depth stage =
                 let c = Chunk.create<byte> (3UL,3UL,uint64 depth)
@@ -209,7 +229,7 @@ let suite =
                 try (Chunk.span result).ToArray()
                 finally Chunk.decRef result
             Chunk.resetStats ()
-            let xy = [|0uy;0uy;0uy;1uy;1uy;0uy;1uy;1uy;0uy|]
+            let xy = [|0uy;1uy;1uy;0uy;1uy;1uy;0uy;0uy;0uy|]
             for d in [1;5] do
                 let expected = Array.replicate d xy |> Array.concat
                 Expect.equal (run d (StackBinaryMorphology.binaryErodeXY 1u)) expected "Projected signed anchors"
@@ -258,6 +278,53 @@ let suite =
                     |> drain
                 Expect.equal volume [float (7*w)] "Count without unpacking"
                 checkPool ()
+
+        testCase "radius-one byte and packed morphology agree with directional votes at word and slab seams" <| fun _ ->
+            let zPass = (ChunkProcessing.Native.BinaryPlan(ChunkProcessing.BinaryFilter.Erode,1u))[0]
+            Expect.equal (zPass.InputRange(7UL,3UL)) (struct (2UL,2)) "Reflected Z support"
+            for w in [63;64;65] do
+                let area = w*5
+                let input = Array.init (7*area) (fun i ->
+                    let x,y,z = i%w,i/w%5,i/area
+                    if (x>=w-5 && y>=1 && y<=3 && z<>3) || (x=2 && y=1 && z=3) then 1uy else 0uy)
+                // Radius one has three two-point lines. Vote on the eight Cartesian
+                // offsets directly, independently of the plan and its pass order.
+                let vote erode (src:byte[]) =
+                    let sign = if erode then -1 else 1
+                    Array.init src.Length (fun i ->
+                        let mutable on = erode
+                        for k in 0..7 do
+                            let x = i%w + sign*(k &&& 1)
+                            let y = i/w%5 - sign*((k >>> 1) &&& 1)
+                            let z = i/area + sign*(k >>> 2)
+                            let hit = x>=0 && x<w && y>=0 && y<5 && z>=0 && z<7 && src[z*area+y*w+x]<>0uy
+                            on <- if erode then on && hit else on || hit
+                        if on then 1uy else 0uy)
+                let check expected stage =
+                    Chunk.resetStats ()
+                    let actual =
+                        [(0,3);(3,1);(4,2);(6,1)] |> AsyncSeq.ofSeq
+                        |> AsyncSeq.map (fun (z,d) ->
+                            let c = Chunk.create<byte> (uint64 w,5UL,uint64 d)
+                            input.AsSpan(z*area,d*area).CopyTo(Chunk.span c)
+                            c)
+                        |> apply stage
+                        |> AsyncSeq.map (fun (c:Chunk<byte>) ->
+                            try (Chunk.span c).ToArray()
+                            finally Chunk.decRef c)
+                        |> drain |> Array.concat
+                    checkPool ()
+                    Expect.equal actual expected $"All voxels at width {w}"
+                let packed stage = StackProcessing.toBinary --> stage --> StackProcessing.fromBinary
+                let eroded = vote true input
+                let opened = vote false eroded
+                let closed = vote true (vote false input)
+                check eroded (StackBinaryMorphology.binaryErodeZonohedralParallel 1u 3)
+                check eroded (packed (StackBinaryMorphology.Packed.erodeParallel 1u 3))
+                check opened (StackBinaryMorphology.binaryOpeningZonohedralParallel 1u 3)
+                check opened (packed (StackBinaryMorphology.Packed.openingParallel 1u 3))
+                check closed (StackBinaryMorphology.binaryClosingZonohedralParallel 1u 3)
+                check closed (packed (StackBinaryMorphology.Packed.closingParallel 1u 3))
 
         testCase "packed morphology borrows full support and preserves boundaries" <| fun _ ->
             let make z =

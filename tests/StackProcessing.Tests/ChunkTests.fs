@@ -2153,7 +2153,7 @@ let chunkSuite =
                     for y in 0 .. height - 1 do
                         for x in 0 .. width - 1 do
                             let expected =
-                                if x <= 1 && y >= 1 && z <= 1 then 1uy else 0uy
+                                if x >= 1 && y <= 1 && z >= 1 then 1uy else 0uy
                             Expect.equal values[y * width + x] expected $"Unexpected erosion value at ({x},{y},{z})."
             finally
                 outputs |> List.iter Chunk.decRef

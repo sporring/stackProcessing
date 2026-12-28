@@ -1,10 +1,12 @@
 # ChunkProcessing packages and source development
 
 **Default: [source development](#source-development).** Use matched managed
-and native builds with six-connected slab labelling (including
-`Native.TryLabelPlaneInto`), packed masks and plane offsets. The first
-integration used the ChunkProcessing working tree based on `68465b7`,
-including then-uncommitted changes. That commit alone is not sufficient.
+and native builds with six-connected slab labelling, packed masks, borrowed
+windows, `HistogramView` queries and the embedded `ChunkProcessing.Memory.csv`.
+The [development integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
+was verified at ChunkProcessing `66b1e130a152de3e0bcf35730f08e67e40dbb721`
+with only `docs/CONSUMER_PROMPTS.md` modified. Use the revision, not the development package's
+unchanged 0.1.0 version field, to reproduce the build.
 Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
 or set `ZarrNetProject` to its absolute project path.
 
