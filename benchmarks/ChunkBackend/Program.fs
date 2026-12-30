@@ -153,6 +153,9 @@ let private kernels (args: string[]) =
 [<EntryPoint>]
 let main args =
     match args with
+    | [|"planar"|] ->
+        PlanarTrial.benchmark ()
+        0
     | [|"packed";w;h;d;workers;op;radius;route;rounds|] ->
         PackedTrial.execute (int w) (int h) (int d) (int workers) op (uint radius) route (int rounds)
         0

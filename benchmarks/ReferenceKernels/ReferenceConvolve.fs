@@ -57,7 +57,7 @@ let private createKernelPlan (kernel: float32[,,]) =
     for z in 0 .. depth - 1 do
         for y in 0 .. height - 1 do
             for x in 0 .. width - 1 do
-                let weight = kernel[x, y, z]
+                let weight = kernel[width-1-x, height-1-y, depth-1-z]
                 if weight <> 0.0f then
                     taps.Add(
                         { WindowZ = z

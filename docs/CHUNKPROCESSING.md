@@ -201,10 +201,22 @@ for host-only cases such as non-three-component magnitude. Compare mandatory rou
 oracles, not a second invocation labelled as legacy. Earlier performance
 tables are historical comparisons with the retired kernels.
 
+### Convolution and derivatives
+
+Revision 11 uses mathematical convolution: a tap at centered offset
+`d` weights the sample at `p - d`, not `p + d`. Pass F# kernels in XYZ
+order as written; do not flip them inside the adapter. To reproduce an
+old correlation, reverse the supplied coefficients on every active axis
+**once**. Symmetric Gaussian and box kernels need no migration.
+The first derivative uses `[0.5; 0; -0.5]`, hence `(next - previous)/2`.
+On a rising unit ramp the interior result is +1. Odd derivatives and
+gradient directions change sign from the old convention; second derivatives
+and gradient magnitudes do not. Zero exterior still affects the ends.
+
 * convolve -> Native.ConvolvePlaneInto; convolveX/Y/Z, finite differences,
   box and Gaussian passes -> Native.ConvolveAxisPlaneInto. Both accept
   UInt8, Int8, UInt16, Int16, Int32 and Float32. Use the supplied finite
-  Float32 taps, positive odd extents, unflipped ZYX traversal (X fastest),
+  Float32 taps, positive odd extents, increasing input ZYX traversal (X fastest),
   +0 and one FMA per in-bounds tap. No renormalization. UInt32 uses
   Native.ConvolveWindowInto or Native.ConvolveAxisWindowInto with the
   same borrowed planes, one destination plane and the window workspace
@@ -564,10 +576,21 @@ the host does not scan images for eligibility. Median has its own total order.
 [NativeKernels.fs](../src/Chunk/NativeKernels.fs) shares plane kernels,
 thresholding and typed spans across direct chunk calls and stages. [KernelBackend.fs](../src/StackProcessing.Core/KernelBackend.fs)
 adapts additional operations to the pipeline. At first numerical selection,
-require managed API revision 2 or later and a ready native backend. The
+require managed API revision 11 or later and a ready native backend. The
 binding checks ABI, native revision and required exports; the host caches
 the result and includes the reason on failure. No retries or per-pixel checks.
 Counters are process-wide; check deltas in isolated tests and benchmarks.
+
+### Logical planes and volumes
+
+Use `Shape2(height,width)` for a logical YX image. A planar window's
+`Plane.Z` is its first global row. Use `Shape3(depth,height,width)` for
+ZYX, even at depth one or when producing one plane per call. A chunk's
+depth cannot select the mathematical rank: the same corner hole at the
+inclusive limit closes in YX but stays open on a physical Z face in ZYX.
+The existing volume DSL keeps its rank. See the [planar acceptance
+probe](../benchmarks/ChunkBackend/Planar.md) for support, scratch,
+memory measurements and mesh migration findings.
 
 ### Ownership correction (legacy padded windows)
 

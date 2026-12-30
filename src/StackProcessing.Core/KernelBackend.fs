@@ -22,10 +22,12 @@ let snapshot () =
       Unavailable = Interlocked.Read(&unavailable)
       Errors = errorCount () }
 
+let private requiredRevision = 11u
+
 [<Runtime.CompilerServices.MethodImpl(Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let private probe () =
-    if Native.ApiRevision < 2u then
-        Some $"Managed numerical API revision {Native.ApiRevision}, need at least 2."
+    if Native.ApiRevision < requiredRevision then
+        Some $"Managed numerical API revision {Native.ApiRevision}, need at least {requiredRevision}."
     elif Native.IsAvailable then None
     else Some Native.UnavailableReason
 
@@ -36,7 +38,7 @@ let private unavailableReason = lazy (
     with
     | :? IO.FileNotFoundException | :? IO.FileLoadException
     | :? BadImageFormatException | :? MissingMethodException as ex ->
-        Some $"Cannot load the managed binding (numerical API revision 2 or later required): {ex.Message}")
+        Some $"Cannot load the managed binding (numerical API revision {requiredRevision} or later required): {ex.Message}")
 
 let require operation supported =
     if not supported then

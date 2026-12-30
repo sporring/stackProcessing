@@ -42,7 +42,7 @@
   <Target Name="RequireChunkProcessingVersion" BeforeTargets="CollectPackageReferences;ResolveAssemblyReferences"
           Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(ChunkProcessingMode)' == 'NuGet'">
     <Error Condition="'$(ChunkProcessingVersion)' == '' Or '$(ChunkProcessingVersion)' == '0.1.0'"
-           Text="StackProcessing requires ChunkProcessing numerical API revision 2 or later. Use Source mode or supply a compatible ChunkProcessingVersion." />
+           Text="StackProcessing requires ChunkProcessing numerical API revision 11 or later. Use Source mode or supply a compatible ChunkProcessingVersion." />
   </Target>
   <Target Name="CheckChunkProcessingRestore" AfterTargets="ResolvePackageAssets"
           Condition="'$(_ChunkProcessingDirect)' == 'true' And '$(DesignTimeBuild)' != 'true'">

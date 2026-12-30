@@ -70,7 +70,7 @@ let private reference (k:float32[,,]) (src:Chunk<float32>[]) x y z =
     for iz = 0 to k.GetLength(2)-1 do
         for iy = 0 to k.GetLength(1)-1 do
             for ix = 0 to k.GetLength(0)-1 do
-                let i,j,l = x+ix-k.GetLength(0)/2, y+iy-k.GetLength(1)/2, z+iz-k.GetLength(2)/2
+                let i,j,l = x+k.GetLength(0)/2-ix, y+k.GetLength(1)/2-iy, z+k.GetLength(2)/2-iz
                 if i>=0 && i<int w && j>=0 && j<int h && l>=0 && l<src.Length then
                     sum <- sum + float k[ix,iy,iz] * float ((Chunk.span src[l])[j*int w+i])
     sum
@@ -151,7 +151,7 @@ let suite =
                 verify maximum (fun z dst start n -> Native.MaximumWindowInto<byte>(shape,owners,z,dst.AsSpan(start,n),work))
                 // .NET takes destination before scratch, even though Rust now does the reverse.
                 verify median (fun z dst start n ->
-                    Native.MedianWindowInto<byte>(shape,owners,z,1u,dst.AsSpan(start,n),medianScratch.AsSpan(1,27),false,work))
+                    Native.MedianWindowInto<byte>(shape,owners,z,1u,dst.AsSpan(start,n),medianScratch.AsSpan(1,27),Boundary.Zero,work))
                 Expect.equal (medianScratch[0],medianScratch[28]) (211uy,211uy) "Median scratch guards"
                 verify resized (fun z dst start n -> Native.ResizeWindowInto<byte>(shape,owners,target,z,dst.AsSpan(start,n),true,work))
                 verify gaussian (fun z dst start n -> Native.GaussianZyxWindowInto<byte>(shape,owners,z,sigma,dst.AsSpan(start,n),scratch,radius,work))
@@ -1473,7 +1473,8 @@ let suite =
                                 try Expect.sequenceEqual ((Chunk.span c).ToArray()) expected "Fused output"
                                 finally Chunk.decRef c) |> Async.RunSynchronously
                         checkCalls before 2L)
-                let taps = [|-0.5f;1.f/7.f;0.f;0.f;0.f|]
+                // In convolution order, the low-to-high input scan still fuses 7*(1/7) into -0.5.
+                let taps = [|0.f;0.f;0.f;1.f/7.f;-0.5f|]
                 check [|1uy;7uy;0uy;0uy;0uy|] taps [|0uy;0uy;1uy;0uy;0uy|]
                 check [|1y;7y;0y;0y;0y|] taps [|0y;0y;1y;-4y;0y|]
                 check [|5uy|] [|0.1f|] [|0uy|]
@@ -1514,7 +1515,7 @@ let suite =
                         checkCalls before (int64 (passes*z)))
                 check (convolve<byte> kernel) [|4uy;3uy;1uy|] [|7uy;8uy;4uy|] 1
                 check (convolve<int16> kernel) [|-4s;3s;1s|] [|-1s;0s;4s|] 1
-                check (convolveZ<sbyte> [|1.f;0.f;-1.f|]) [|5y;7y;3y|] [|-7y;2y;7y|] 1
+                check (convolveZ<sbyte> [|1.f;0.f;-1.f|]) [|5y;7y;3y|] [|7y;-2y;-7y|] 1
                 check (convolveX<byte> [|1.f;0.1f;-1.f|]) [|5uy|] [|0uy|] 1
                 check (convolve<uint16> (Array3D.create 1 1 13 1.f)) [|1us;2us|] [|3us;3us|] 1
                 check (convolve<float32> (Array3D.create 1 1 13 1.f)) [|1.f;2.f|] [|3.f;3.f|] 1
@@ -1539,7 +1540,7 @@ let suite =
                                 try
                                     let mutable expected = 0.f
                                     for j = max 0 (z-32) to min 67 (z+32) do
-                                        expected <- MathF.FusedMultiplyAdd(float32 (j+1),taps[j-z+32],expected)
+                                        expected <- MathF.FusedMultiplyAdd(float32 (j+1),taps[z-j+32],expected)
                                     Expect.equal (BitConverter.SingleToInt32Bits ((Chunk.span c)[0]))
                                         (BitConverter.SingleToInt32Bits expected) "FMA order"
                                     z <- z+1
@@ -1561,7 +1562,7 @@ let suite =
                         else Convert.ToDouble(box values[y*5+x])
                     let expected = Array.init 15 (fun i ->
                         let x,y = i%5,i/5
-                        let sum = 2.*sample x y - 0.5*sample x (y-1) + 0.25*sample (x+1) (y+1)
+                        let sum = 2.*sample x y - 0.5*sample x (y+1) + 0.25*sample (x-1) (y-1)
                         Math.Clamp(Math.Round sum,lo,hi))
                     let src = Chunk.create<'T> (5UL,3UL,1UL) |> Chunk.withIndex (0,0,8)
                     try
@@ -1600,11 +1601,11 @@ let suite =
                             Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Axis output"
                         finally Chunk.decRef dst)
                     |> Async.RunSynchronously
-                let taps = [|-0.5f;0.f;0.5f|]
+                let taps = [|0.5f;0.f;-0.5f|]
                 let xy = convolveX<byte> taps
                 taps[1] <- 0.1f
                 run [|1uy;3uy;8uy;7uy;5uy;9uy|] xy [|2uy;4uy;0uy;2uy;1uy;0uy|]
-                run [|1y;3y;5y;-1y;-3y;-5y|] (convolveY [|0.5f;0.f;-0.5f|]) [|0y;2y;2y;0y;2y;2y|]
+                run [|1y;3y;5y;-1y;-3y;-5y|] (convolveY [|0.5f;0.f;-0.5f|]) [|0y;-2y;-2y;0y;-2y;-2y|]
                 run [|1uy;3uy;5uy;7uy;9uy;11uy|] (convolveZ [|0.5f|]) [|0uy;2uy;2uy;4uy;4uy;6uy|]
                 checkCalls before 3L)
 
@@ -1614,7 +1615,7 @@ let suite =
             checkUInt16 (point 0.5f) 5 1 1 1 1 row [|0us;2us;2us;16384us;32768us|]
             checkUInt16 (point 2.f) 5 1 1 1 1 row [|2us;6us;10us;65535us;65535us|]
             checkUInt16 (point -1.f) 5 1 1 1 1 row (Array.zeroCreate 5)
-            let k = Array3D.init 3 1 1 (fun i _ _ -> [|-0.5f;1.f/7.f;0.f|].[i])
+            let k = Array3D.init 3 1 1 (fun i _ _ -> [|0.f;1.f/7.f;-0.5f|].[i])
             checkUInt16 (convolve k) 3 1 1 1 1 [|1us;7us;10us|] [|0us;1us;0us|]
             for workers in [1;3;8] do
                 let w,h,d = 131,3,7
@@ -1626,7 +1627,7 @@ let suite =
                         for dx = -1 to 1 do
                             let j = i + dz*w*h + dx
                             if j>=0 && j<data.Length && i%w+dx>=0 && i%w+dx<w then
-                                sum <- sum + float32 data[j] * k[dx+1,0,dz+2]
+                                sum <- sum + float32 data[j] * k[1-dx,0,2-dz]
                     uint16 (Math.Clamp(MathF.Round sum,0.f,65535.f)))
                 checkUInt16 (StackConvolve.convolveFixedKernelNativeParallel k workers) w h d 1 5 data expected
 
@@ -1667,11 +1668,22 @@ let suite =
                     let fused = Array.init data.Length (fun x ->
                         let mutable sum = 0.f
                         for j = max 0 (x-3) to min 6 (x+3) do
-                            sum <- MathF.FusedMultiplyAdd(float32 data[j],taps[j-x+3],sum)
+                            sum <- MathF.FusedMultiplyAdd(float32 data[j],taps[x-j+3],sum)
                         uint16 (MathF.Round sum))
                     Expect.equal fused[3] (if w=7 then 25501us else 31816us) "Reviewed center"
                     Expect.sequenceEqual (direct ()) fused "Direct chunk API"
                     checkUInt16 (make w h) w h 1 3 1 data fused)
+
+        testCase "convolution samples p minus offset and rising ramps have positive derivatives" <| fun _ ->
+            balanced (fun () ->
+                let check stage expected =
+                    let dst = plane [|1.f;2.f;3.f|] |> AsyncSeq.singleton |> one stage
+                    try Expect.sequenceEqual ((Chunk.span dst).ToArray()) expected "Zero exterior"
+                    finally Chunk.decRef dst
+                let taps = [|1.f;0.f;0.f|]
+                check (convolveX taps) [|2.f;3.f;0.f|]
+                check (convolve (Array3D.init 3 1 1 (fun x _ _ -> taps[x]))) [|2.f;3.f;0.f|]
+                check (finiteDiffX 1u) [|1.f;1.f;-1.f|])
 
         testCase "axis kernels include long Z support and sixth derivatives" <| fun _ ->
             balanced (fun () ->
@@ -1792,9 +1804,9 @@ let suite =
                     let value x y z =
                         if x<0 || y<0 || z<0 || x>=w || y>=h || z>=d then 0.f
                         else float32 (x*x + 2*y*y + 3*z*z + 4*x*y - 5*x*z + 6*y*z + 1)
-                    let dx f x y z = (f (x-1) y z - f (x+1) y z)*0.5f
-                    let dy f x y z = (f x (y-1) z - f x (y+1) z)*0.5f
-                    let dz f x y z = (f x y (z-1) - f x y (z+1))*0.5f
+                    let dx f x y z = (f (x+1) y z - f (x-1) y z)*0.5f
+                    let dy f x y z = (f x (y+1) z - f x (y-1) z)*0.5f
+                    let dz f x y z = (f x y (z+1) - f x y (z-1))*0.5f
                     let xx x y z = value (x-1) y z - 2.f*value x y z + value (x+1) y z
                     let yy x y z = value x (y-1) z - 2.f*value x y z + value x (y+1) z
                     let zz x y z = value x y (z-1) - 2.f*value x y z + value x y (z+1)
@@ -1936,8 +1948,8 @@ let suite =
             Expect.equal ((KernelBackend.snapshot()).Unsupported-before.Unsupported) 3L "Only invalid kernels"
 
         if not missing then
-            testCase "binding supports numerical API revision 2 and a compatible runtime" <| fun _ ->
-                Expect.isTrue (Native.ApiRevision >= 2u) "StackProcessing requires numerical API revision 2 or later"
+            testCase "binding supports numerical API revision 11 and a compatible runtime" <| fun _ ->
+                Expect.isTrue (Native.ApiRevision >= 11u) "StackProcessing requires numerical API revision 11 or later"
                 Expect.isTrue Native.IsAvailable $"Native initialization failed: {Native.UnavailableReason}"
                 Expect.isNull Native.UnavailableReason "Compatible numerical runtime"
 

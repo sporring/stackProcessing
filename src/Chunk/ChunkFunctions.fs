@@ -33,7 +33,7 @@ module ChunkFunctions =
             | _ -> failwith $"Unknown chunk resampling interpolation '{value}'. Use NearestNeighbor, nearest neighbour, or Linear."
 
     let finiteDiffKernel1D order =
-        // Coefficients mirror ImageFunctions.finiteDiffFilter*.
+        // Convolution order: the first derivative is (next - previous) / 2.
         if order = 1u then [| 0.5f; 0.0f; -0.5f |]
         elif order = 2u then [| 1.0f; -2.0f; 1.0f |]
         elif order = 3u then [| 0.5f; -1.0f; 0.0f; 1.0f; -0.5f |]

@@ -131,7 +131,7 @@ let private runNativeAxisTypedCase<'T when 'T: equality and 'T: comparison and '
                    for k in 0 .. kernel.Length - 1 do
                        let sx = x + k - radius
                        if sx >= 0 && sx < width then
-                           acc <- acc + toFloat pixels[y * width + sx] * kernel[k]
+                           acc <- acc + toFloat pixels[y * width + sx] * kernel[kernel.Length-1-k]
                    fromFloat acc |]
 
     let expectedY =
@@ -141,7 +141,7 @@ let private runNativeAxisTypedCase<'T when 'T: equality and 'T: comparison and '
                    for k in 0 .. kernel.Length - 1 do
                        let sy = y + k - radius
                        if sy >= 0 && sy < height then
-                           acc <- acc + toFloat pixels[sy * width + x] * kernel[k]
+                           acc <- acc + toFloat pixels[sy * width + x] * kernel[kernel.Length-1-k]
                    fromFloat acc |]
 
     let expectedZ =
@@ -149,7 +149,7 @@ let private runNativeAxisTypedCase<'T when 'T: equality and 'T: comparison and '
                for x in 0 .. width - 1 do
                    let mutable acc = 0.0f
                    for k in 0 .. kernel.Length - 1 do
-                       acc <- acc + toFloat zPixels.[k].[y * width + x] * kernel[k]
+                       acc <- acc + toFloat zPixels.[k].[y * width + x] * kernel[kernel.Length-1-k]
                    fromFloat acc |]
 
     let input = makeChunk width height pixels
@@ -1244,7 +1244,7 @@ let chunkSuite =
             try
                 Expect.equal outputs.Length 3 "Chunk convolution should preserve slice count for same-size zero-boundary convolution."
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<uint8> chunk)[0])
-                Expect.sequenceEqual values [ 80uy; 140uy; 80uy ] "Chunk convolution should use zero padding before the first and after the last slice."
+                Expect.sequenceEqual values [ 40uy; 100uy; 120uy ] "Chunk convolution should use zero padding before the first and after the last slice."
                 chunks |> List.iter (fun chunk -> Expect.equal chunk.RefCount.Value 0 "Convolution should release consumed input chunks.")
             finally
                 outputs |> List.iter Chunk.decRef
@@ -1369,7 +1369,7 @@ let chunkSuite =
                            for k in 0 .. kernel.Length - 1 do
                                let sx = x + k - radius
                                if sx >= 0 && sx < width then
-                                   acc <- acc + float32 inputPixels[y * width + sx] * kernel[k]
+                                   acc <- acc + float32 inputPixels[y * width + sx] * kernel[kernel.Length-1-k]
                            clampRoundToByte acc |]
 
             let yExpected =
@@ -1379,7 +1379,7 @@ let chunkSuite =
                            for k in 0 .. kernel.Length - 1 do
                                let sy = y + k - radius
                                if sy >= 0 && sy < height then
-                                   acc <- acc + float32 inputPixels[sy * width + x] * kernel[k]
+                                   acc <- acc + float32 inputPixels[sy * width + x] * kernel[kernel.Length-1-k]
                            clampRoundToByte acc |]
 
             let zInputs =
@@ -1393,7 +1393,7 @@ let chunkSuite =
                        for x in 0 .. width - 1 do
                            let mutable acc = 0.0f
                            for k in 0 .. kernel.Length - 1 do
-                               acc <- acc + float32 zInputs.[k].[y * width + x] * kernel.[k]
+                               acc <- acc + float32 zInputs.[k].[y * width + x] * kernel[kernel.Length-1-k]
                            clampRoundToByte acc |]
 
             let input = chunkFromPixels width height inputPixels
@@ -2074,7 +2074,7 @@ let chunkSuite =
             let outputs = runStageList (ReferenceConvolve.convolveFixedKernel<int32> kernel) chunks
             try
                 let values = outputs |> List.map (fun chunk -> (Chunk.span<int32> chunk)[0])
-                Expect.sequenceEqual values [ 40; -60; -40 ] "Int32 chunk convolution should preserve signed output values."
+                Expect.sequenceEqual values [ 0; -20; 0 ] "Int32 chunk convolution should preserve signed output values."
                 chunks |> List.iter (fun chunk -> Expect.equal chunk.RefCount.Value 0 "Convolution should release consumed Int32 input chunks.")
             finally
                 outputs |> List.iter Chunk.decRef

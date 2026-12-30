@@ -10,6 +10,7 @@
     <Compile Include="Fft.fs" />
     <Compile Include="Batched.fs" />
     <Compile Include="CpuAudit/Operators.fs" />
+    <Compile Include="Planar.fs" />
     <Compile Include="Packed/Packed.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

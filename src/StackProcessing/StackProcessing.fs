@@ -604,6 +604,7 @@ let maskOr = Packed.maskOr
 let maskXor = Packed.maskXor
 let maskNot = Packed.maskNot
 let maskDifference = Packed.difference
+/// Mathematical convolution: the tap at centered offset d weights input p-d (zero exterior).
 let convolve<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =
     StackChunk.convolveFixedKernelNativeParallel<'T> kernel stackProcessingWorkers
 let convolveX<'T when 'T: equality and 'T: (new: unit -> 'T) and 'T: struct and 'T :> ValueType> kernel =

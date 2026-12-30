@@ -4,7 +4,7 @@
 and native builds with six-connected slab labelling, packed masks, borrowed
 windows, `HistogramView` queries and the embedded `ChunkProcessing.Memory.csv`.
 The [development integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
-requires numerical API revision 2 or later, including
+requires numerical API revision 11 or later, including
 [mixed-destination stretch and two-field cross products](../benchmarks/ChunkBackend/Fields.md).
 The version selects the distribution; it is not the native ABI or API revision.
 Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
@@ -54,19 +54,21 @@ the wrapper directory (or `lib/` with packaged numerics). Override with
 
 ## Development feed
 
-Use the four matching local packages. The verified feed is macOS ARM64
-only. Set `feed` to a copied feed to work without a ChunkProcessing checkout.
+Use four matching local packages **rebuilt for revision 11 or later**.
+The previously verified macOS ARM64 feed (revision 2) is historical;
+the same development version string does not guarantee compatibility.
+Set `feed` to a copied feed to work without a ChunkProcessing checkout.
 Use a fresh shell and isolated outputs. Other .NET packages must be
 available from a configured feed or cache.
 
 ```bash
-feed="$PWD/../ChunkProcessing/target/revision/feed"
+feed="${CHUNKPROCESSING_FEED:?Set this to the rebuilt local feed}"
 (cd "$feed" && shasum -a 256 -c SHA256SUMS && cat REVISION)
 export ChunkProcessingMode=NuGet ChunkProcessingStorageMode=NuGet
 export ChunkProcessingVersion=0.2.0-dev.1 DOTNET_TieredCompilation=0
 export WithTiff=true WithHdf5=true WithZarr=true
-export NUGET_PACKAGES="$PWD/tmp/api2/packages"
-build="$PWD/tmp/api2/package"
+export NUGET_PACKAGES="$PWD/tmp/api11/packages"
+build="$PWD/tmp/api11/package"
 dotnet build StackProcessing.sln -c Release --artifacts-path "$build" \
   --source "$feed" --source https://api.nuget.org/v3/index.json
 dotnet test StackProcessing.sln -c Release --artifacts-path "$build" --no-build
@@ -76,13 +78,13 @@ python3 scripts/check-chunkprocessing-nuget.py --all-storage --version "$ChunkPr
   "$feed" osx-arm64 "$tests" "$build/bin/Studio/release/Studio.dll"
 ```
 
-The numerical stage selector checks `Native.ApiRevision >= 2u` and
-`Native.IsAvailable` lazily. ChunkProcessing owns ABI 1, native API
+The numerical stage selector checks `Native.ApiRevision >= 11u` and
+`Native.IsAvailable` lazily. ChunkProcessing owns ABI (3 at revision 11), native API
 revision and export validation. On failure inspect `Native.UnavailableReason`
 in the exception, replace both halves and restart. Optional storage has
 independent loading rules. To exercise rejection, replace only the native
-library in a **copy** of a flat source test deployment with a pre-query build.
-Run `SP_TEST_MISSING=1 SP_TEST_UNAVAILABLE_REASON=cp_v1_api_revision dotnet vstest StackProcessing.Tests.dll --Tests:"missing wrapper"`
+library in a **copy** of a flat source test deployment with an ABI 1 build.
+Run `SP_TEST_MISSING=1 SP_TEST_UNAVAILABLE_REASON="Native ABI 1, expected 3" dotnet vstest StackProcessing.Tests.dll --Tests:"missing wrapper"`
 in that copy. The expected substring is for this particular old library.
 
 ### Development verification, 2026-12-28

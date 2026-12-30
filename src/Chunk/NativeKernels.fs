@@ -752,7 +752,7 @@ let extremaPlane minimum (region:PlaneRegion) (inputs:ArraySegment<Plane>) (dst:
         elif typeof<'T> = typeof<double> then run 0.
         else invalidArg "items" "Unsupported extrema type."
 
-let private medianScratchLength<'T> shape r minimum =
+let private medianScratchLength<'T> (shape:Shape3) r minimum =
     if typeof<'T> = typeof<byte> then Native.MedianPreferredScratchLength<byte>(shape,r)
     elif typeof<'T> = typeof<uint16> then Native.MedianPreferredScratchLength<uint16>(shape,r)
     else minimum
@@ -815,16 +815,16 @@ let medianPlane (radius:int) (region:PlaneRegion) (inputs:ArraySegment<Plane>) (
                     (unbox<uint64[]> (box scratch)).AsSpan(0,n),work)
             elif typeof<'T> = typeof<sbyte> then
                 Native.MedianWindowInto<sbyte>(shape,src,z,r,MemoryMarshal.Cast<byte,sbyte>(active),
-                    (unbox<sbyte[]> (box scratch)).AsSpan(0,n),false,work)
+                    (unbox<sbyte[]> (box scratch)).AsSpan(0,n),Boundary.Zero,work)
             elif typeof<'T> = typeof<int16> then
                 Native.MedianWindowInto<int16>(shape,src,z,r,MemoryMarshal.Cast<byte,int16>(active),
-                    (unbox<int16[]> (box scratch)).AsSpan(0,n),false,work)
+                    (unbox<int16[]> (box scratch)).AsSpan(0,n),Boundary.Zero,work)
             elif typeof<'T> = typeof<uint32> then
                 Native.MedianWindowInto<uint32>(shape,src,z,r,MemoryMarshal.Cast<byte,uint32>(active),
-                    (unbox<uint32[]> (box scratch)).AsSpan(0,n),false,work)
+                    (unbox<uint32[]> (box scratch)).AsSpan(0,n),Boundary.Zero,work)
             elif typeof<'T> = typeof<double> then
                 Native.MedianWindowInto<double>(shape,src,z,r,MemoryMarshal.Cast<byte,double>(active),
-                    (unbox<double[]> (box scratch)).AsSpan(0,n),false,work)
+                    (unbox<double[]> (box scratch)).AsSpan(0,n),Boundary.Zero,work)
             else invalidArg "dst" "Unsupported median type."
         finally pool.Return scratch)
 

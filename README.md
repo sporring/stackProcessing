@@ -54,11 +54,15 @@ StackProcessing is a .NET 10 F# solution.
 
 Install the .NET 10 SDK and Rust with Cargo. The default build uses
 [ChunkProcessing from source](docs/CHUNKPROCESSING_NUGET.md#source-development).
-Use ChunkProcessing `0.2.0-dev.1` or a compatible build with numerical
-API revision 2 or later. A [local NuGet feed](docs/CHUNKPROCESSING_NUGET.md#development-feed)
-can replace the source checkout and Rust toolchain. The public 0.1.0
-numerical package is too old.
+Use a matching managed and native build with **numerical API revision 11
+or later**. The first `0.2.0-dev.1` feed and public 0.1.0 packages are
+too old. A [local NuGet feed](docs/CHUNKPROCESSING_NUGET.md#development-feed)
+can replace the source checkout and Rust toolchain once rebuilt.
 Zarr.NET is still a separate project dependency for metadata and other profiles.
+
+**Numerical change:** [convolution](docs/CHUNKPROCESSING.md#convolution-and-derivatives)
+now uses mathematical convolution. A unit ramp has interior derivative +1.
+Review asymmetric kernels and signed derivatives in existing pipelines.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
