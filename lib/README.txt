@@ -1,6 +1,6 @@
-Source mode is the default. Prepare the matching ChunkProcessing libraries
-here (numerical API revision 2 or later). NuGet mode uses package assets
-instead. See docs/CHUNKPROCESSING_NUGET.md.
+The default NuGet build uses ChunkProcessing 0.2.0 and ignores libraries
+staged here. Only source development requires local libraries (numerical
+API revision 11 or later). See docs/CHUNKPROCESSING_NUGET.md.
 
 For local development with Rust/Cargo and .NET 10, set ChunkProcessingMode=Source
 in the environment for preparation, restore, build, test and publish. Prepare

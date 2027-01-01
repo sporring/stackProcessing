@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 <Project>
   <PropertyGroup>
-    <!-- Development packages are available from a local feed, not the public 0.1.0 release. -->
-    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">Source</ChunkProcessingMode>
-    <ChunkProcessingVersion Condition="'$(ChunkProcessingMode)' == 'NuGet' And '$(ChunkProcessingVersion)' == ''">0.2.0-dev.1</ChunkProcessingVersion>
+    <ChunkProcessingMode Condition="'$(ChunkProcessingMode)' == ''">NuGet</ChunkProcessingMode>
+    <ChunkProcessingVersion Condition="'$(ChunkProcessingMode)' == 'NuGet' And '$(ChunkProcessingVersion)' == ''">0.2.0</ChunkProcessingVersion>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == '' And '$(ChunkProcessingMode)' == 'NuGet'">NuGet</ChunkProcessingStorageMode>
     <ChunkProcessingStorageMode Condition="'$(ChunkProcessingStorageMode)' == ''">Files</ChunkProcessingStorageMode>
   </PropertyGroup>

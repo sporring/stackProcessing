@@ -230,6 +230,5 @@ Both CPU revisions already use the post-0.1.0 Int32 convolution standard:
 identity preserves 16777217 and cancellation gives 2, checked for fixed
 and axis kernels. The wide stretch guard now validates Int32, UInt32 and
 Float64 in Float64, including adjacent endpoints. No tolerance changes.
-These are not speedups from the CPU patch. Use source mode until a matching
-release is available; the public 0.1.0 pin cannot provide these semantics.
-Revalidate the new package and other architectures before release.
+These are not speedups from the CPU patch. The [0.2.0 packages](CHUNKPROCESSING_NUGET.md)
+support these semantics; the historical 0.1.0 packages do not.

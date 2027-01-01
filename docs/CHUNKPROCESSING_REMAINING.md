@@ -48,7 +48,7 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
 
 ## What is complete
 
-- Rust is required and defines the numerical standard for delegated operations.
+- The packaged Rust kernels define the numerical standard for delegated operations.
   There is no backend switch. The 33 custom C++ kernel exports and
   21 FFTW exports are retired. The production library no longer ships `lowlevel`.
   The optional [ChunkProcessing TIFF binding](../benchmarks/TiffPathBench/CHUNKPROCESSING.md)
@@ -71,7 +71,7 @@ and scheduling. ChunkProcessing owns numerical operations, including SIMD.**
   `ChunkCore.ChunkFunctions` API. Removing the assembly is not a migration goal.
 - Binary morphology, TIFF RGB split/join, direct count merges, Float32
   inversion and the fused [structure tensor product](CHUNKPROCESSING.md#structure-tensor)
-  now dispatch to Rust. Rebuild the local bindings before building this revision.
+  now dispatch to Rust through the default NuGet packages.
 - Independent managed median, fixed convolution, same-type threshold
   and SIMD callback benchmarks now use [reference-only sources](../benchmarks/ReferenceKernels/).
   The public DSL routes are unchanged. See the [production audit](STACKPROCESSING_CORE_AUDIT.md#production-cleanup-audit).

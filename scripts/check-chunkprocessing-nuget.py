@@ -58,7 +58,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("feed", type=Path, help="NuGet global packages directory or flat candidate feed")
     parser.add_argument("--all-storage", action="store_true", help="require Zarr, Tiff and Hdf5 packages")
-    parser.add_argument("--version", default="0.2.0-dev.1", help="expected version for every ChunkProcessing package")
+    parser.add_argument("--version", default="0.2.0", help="expected version for every ChunkProcessing package")
     parser.add_argument("rid")
     parser.add_argument("apps", type=Path, nargs="+", help="application DLLs, not class libraries")
     args = parser.parse_args()

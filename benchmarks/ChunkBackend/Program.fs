@@ -79,6 +79,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
         returns <- s.Released - initial.Released
         calls <- (KernelBackend.snapshot()).Calls-before.Calls
 
+    let peakRented = (C.stats()).PeakRentedBytes
     let rss = Process.GetCurrentProcess().PeakWorkingSet64
     use output = File.Create(path "result")
     let save (c:Chunk<'U>) =
@@ -97,7 +98,7 @@ let private measure<'T,'U when 'T:equality and 'T:struct and 'T:(new:unit -> 'T)
     if (C.stats()).Live <> 0L then failwith "Verification leaked chunks"
     let report =
         {| samples = times.ToArray(); allocations = allocations.ToArray()
-           peak = peak; peakChunks = (C.stats()).PeakLive; planeCapacity = capacity
+           peak = peak; peakRented = peakRented; peakChunks = (C.stats()).PeakLive; planeCapacity = capacity
            rss = rss; rentals = rentals; returns = returns; calls = calls |}
     printfn "%s" (JsonSerializer.Serialize report)
 
@@ -116,7 +117,9 @@ let private oracle dir (op:string) w h d k =
                 for iy = max 0 (ny/2-y) to min (ny-1) (ny/2+h-1-y) do
                     let row = ((z+iz-nz/2)*h+y+iy-ny/2)*w+x-nx/2
                     for ix = max 0 (nx/2-x) to min (nx-1) (nx/2+w-1-x) do
-                        sum <- MathF.FusedMultiplyAdd(data[row+ix],taps[(iz*ny+iy)*nx+ix],sum)
+                        // Mathematical convolution reverses all three kernel axes, not the input traversal.
+                        let tap = taps.Length - 1 - ((iz*ny+iy)*nx+ix)
+                        sum <- MathF.FusedMultiplyAdd(data[row+ix],taps[tap],sum)
             if integer then Math.Clamp(MathF.Round sum,0.f,65535.f) else sum)
     if op.StartsWith("gaussian") then
         let taps = StackConvolve.gaussianKernel 1. (k/2)

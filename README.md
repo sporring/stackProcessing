@@ -52,12 +52,10 @@ Some algorithms are naturally outside the streaming model, especially algorithms
 
 StackProcessing is a .NET 10 F# solution.
 
-Install the .NET 10 SDK and Rust with Cargo. The default build uses
-[ChunkProcessing from source](docs/CHUNKPROCESSING_NUGET.md#source-development).
-Use a matching managed and native build with **numerical API revision 11
-or later**. The first `0.2.0-dev.1` feed and public 0.1.0 packages are
-too old. A [local NuGet feed](docs/CHUNKPROCESSING_NUGET.md#development-feed)
-can replace the source checkout and Rust toolchain once rebuilt.
+Install the .NET 10 SDK. The default build restores
+[ChunkProcessing 0.2.0](docs/CHUNKPROCESSING_NUGET.md) and its TIFF, Zarr
+and HDF5 packages from NuGet. No Rust toolchain or ChunkProcessing checkout
+is required.
 Zarr.NET is still a separate project dependency for metadata and other profiles.
 
 **Numerical change:** [convolution](docs/CHUNKPROCESSING.md#convolution-and-derivatives)
@@ -66,16 +64,15 @@ Review asymmetric kernels and signed derivatives in existing pipelines.
 
 ```bash
 git clone https://github.com/sporring/Zarr.NET.git
-git clone https://github.com/sporring/ChunkProcessing.git
 git clone https://github.com/sporring/stackProcessing.git
 cd stackProcessing
-dotnet msbuild scripts/ChunkProcessing.proj -p:WithTiff=true -p:WithHdf5=true
 dotnet build StackProcessing.sln
 dotnet run --project src/Studio/Studio.fsproj
 ```
 
 For another Zarr.NET location set `ZarrNetProject` to the absolute path of
-`Zarr.NET.csproj`. Repeat the preparation step after updating ChunkProcessing.
+`Zarr.NET.csproj`. To develop ChunkProcessing locally, opt into
+[source mode](docs/CHUNKPROCESSING_NUGET.md#source-development).
 
 TIFF defaults to BitMiracle.LibTiff.NET, with no system LibTIFF dependency.
 For the [experimental scalar TIFF reader and writer](benchmarks/TiffPathBench/CHUNKPROCESSING.md),

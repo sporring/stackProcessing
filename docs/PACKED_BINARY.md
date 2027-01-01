@@ -20,8 +20,8 @@ all rentals and references.
 
 ## DSL
 
-Build in [source mode](CHUNKPROCESSING_NUGET.md) with the matching managed
-and native bindings. From `open StackProcessing`:
+The [default NuGet packages](CHUNKPROCESSING_NUGET.md) include packed masks.
+From `open StackProcessing`:
 
 ```fsharp
 let volume =
@@ -64,7 +64,7 @@ carry row dimensions into the cost model to tighten the bound.
 
 ## Plane contract (ChunkProcessing ceaf0e2)
 
-In source mode scalar fixed and axis convolution, median, extrema and
+Scalar fixed and axis convolution, median, extrema and
 byte/packed morphology accept consecutive XY owners of unequal positive
 depths. Preserve one result of the same size per input, in stream order.
 Keep existing location contracts (notably fixed convolution's unlocated

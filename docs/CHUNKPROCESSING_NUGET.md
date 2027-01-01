@@ -1,20 +1,22 @@
 # ChunkProcessing packages and source development
 
-**Default: [source development](#source-development).** Use matched managed
-and native builds with six-connected slab labelling, packed masks, borrowed
-windows, `HistogramView` queries and the embedded `ChunkProcessing.Memory.csv`.
-The [development integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
+See the [0.2.0 candidate acceptance report](CHUNKPROCESSING_0_2_0_ACCEPTANCE.md)
+for verified package hashes, loader paths, tests and memory measurements.
+
+**Default: public NuGet packages.** A normal `dotnet build StackProcessing.sln`
+restores `ChunkProcessing`, `ChunkProcessing.Tiff`, `ChunkProcessing.Zarr` and
+`ChunkProcessing.Hdf5` at exactly **0.2.0**. No Rust toolchain, local feed
+or ChunkProcessing source checkout is required. The [integration](CHUNKPROCESSING.md#borrowed-windows-and-histogram-queries)
 requires numerical API revision 11 or later, including
 [mixed-destination stretch and two-field cross products](../benchmarks/ChunkBackend/Fields.md).
 The version selects the distribution; it is not the native ABI or API revision.
 Keep [Zarr.NET](../README.md#install-and-run-studio) alongside StackProcessing
 or set `ZarrNetProject` to its absolute project path.
 
-The public 0.1.0 numerical package is not supported. The 0.1.0 acceptance
-results below are historical. In NuGet mode `ChunkProcessingVersion`
-defaults to `0.2.0-dev.1` and pins all selected packages to the same exact
-version. Override it for a future compatible package set. Recheck all
-runtime assets before returning to NuGet by default.
+The 0.1.0 acceptance results below are historical. `ChunkProcessingVersion`
+overrides the common pin for testing another compatible package set.
+To return from [source development](#source-development), open a fresh shell
+without build overrides and rebuild with restore enabled.
 
 If you tested candidates under the same version, use a fresh `NUGET_PACKAGES`
 directory and remove temporary feed settings first. NuGet can reuse an existing
@@ -25,8 +27,8 @@ builds started by Studio.
 
 | ChunkProcessingMode | ChunkProcessingStorageMode | Inputs |
 |---|---|---|
-| NuGet | NuGet (automatic) | Explicit numerical version and storage packages |
-| Source (default) | Files (automatic) | Prepared local wrapper and native libraries |
+| NuGet (default) | NuGet (automatic) | Released numerical and storage packages |
+| Source | Files (automatic) | Prepared local wrapper and native libraries |
 | NuGet | Files (explicit) | Numerical package and separately prepared storage |
 
 ## Source development
@@ -54,9 +56,10 @@ the wrapper directory (or `lib/` with packaged numerics). Override with
 
 ## Development feed
 
-Use four matching local packages **rebuilt for revision 11 or later**.
-The previously verified macOS ARM64 feed (revision 2) is historical;
-the same development version string does not guarantee compatibility.
+Only for testing unreleased builds: use four matching packages with
+numerical API revision 11 or later. Set `ChunkProcessingVersion` to the
+exact version in that feed. If the version also exists on nuget.org,
+use package source mapping to restrict the four IDs to the local feed.
 Set `feed` to a copied feed to work without a ChunkProcessing checkout.
 Use a fresh shell and isolated outputs. Other .NET packages must be
 available from a configured feed or cache.
@@ -65,7 +68,7 @@ available from a configured feed or cache.
 feed="${CHUNKPROCESSING_FEED:?Set this to the rebuilt local feed}"
 (cd "$feed" && shasum -a 256 -c SHA256SUMS && cat REVISION)
 export ChunkProcessingMode=NuGet ChunkProcessingStorageMode=NuGet
-export ChunkProcessingVersion=0.2.0-dev.1 DOTNET_TieredCompilation=0
+export ChunkProcessingVersion="${ChunkProcessingVersion:?Set the local package version}" DOTNET_TieredCompilation=0
 export WithTiff=true WithHdf5=true WithZarr=true
 export NUGET_PACKAGES="$PWD/tmp/api11/packages"
 build="$PWD/tmp/api11/package"
@@ -148,20 +151,20 @@ deployment. For [FSI](../README.md#f-interactive), use a RID-specific publish.
 
 ## Verify a deployment
 
-Starting with the development feed settings above, select a RID present
-in the packages. For the local candidate use `osx-arm64`:
+For the public release, start in a fresh shell and select your runtime
+identifier (here `osx-arm64`):
 
 ```bash
 trial=$(mktemp -d)
 export NUGET_PACKAGES="$trial/cache"
 rid=osx-arm64
 dotnet publish samples/convolve -c Release --self-contained false \
-  --source "$feed" --source https://api.nuget.org/v3/index.json \
+  --source https://api.nuget.org/v3/index.json \
   --artifacts-path "$trial/build" -o "$trial/portable"
 dotnet publish samples/convolve -c Release --self-contained false -r "$rid" \
-  --source "$feed" --source https://api.nuget.org/v3/index.json \
+  --source https://api.nuget.org/v3/index.json \
   --artifacts-path "$trial/build" -o "$trial/native"
-python3 scripts/check-chunkprocessing-nuget.py --all-storage --version "$ChunkProcessingVersion" \
+python3 scripts/check-chunkprocessing-nuget.py --all-storage \
   "$NUGET_PACKAGES" "$rid" "$trial/portable/convolve.dll" "$trial/native/convolve.dll"
 mv "$trial/portable" "$trial/relocated"
 dotnet "$trial/relocated/convolve.dll" "$PWD/samples/data/volume" "$trial/output"

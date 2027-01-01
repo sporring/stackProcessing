@@ -2,8 +2,8 @@
 
 For proposed changes and unresolved decisions, see [what remains](CHUNKPROCESSING_REMAINING.md).
 
-Default builds use [ChunkProcessing from source](CHUNKPROCESSING_NUGET.md).
-The alternative local NuGet feed supplies `0.2.0-dev.1` for numerical kernels,
+Default builds use [ChunkProcessing 0.2.0 from NuGet](CHUNKPROCESSING_NUGET.md)
+for numerical kernels,
 FFT and native storage. Zarr.NET remains required for
 metadata. See [storage](CHUNKPROCESSING_STORAGE.md) and
 [exact integer support](CHUNKPROCESSING_INTEGER64.md).
@@ -610,8 +610,7 @@ Cancellation is cooperative between synchronous calls, not preemptive.
 ## Local build and verification
 
 Use .NET 10 and Zarr.NET as in the [README](../README.md#install-and-run-studio).
-For application tests and benchmarks, source mode and the
-[development feed](CHUNKPROCESSING_NUGET.md#development-feed) are supported.
+Application tests and benchmarks use the same public NuGet packages by default.
 The standalone FSI probes below use the flat library layout from source
 mode. To use that layout, first follow [source development](CHUNKPROCESSING_NUGET.md#source-development)
 or point FSI at a RID-specific test publish.

@@ -123,12 +123,11 @@ source .venv-benchmarks/bin/activate
 
 For the LMIP report, refresh **one participant** at a time. From the
 repository root use the benchmark Python environment (including tifffile,
-NumPy, Zarr and matplotlib). For packed masks use a matching
-[source build](../docs/CHUNKPROCESSING_NUGET.md#source-development)
-of the numerical and storage libraries, then:
+NumPy, Zarr and matplotlib). The [default NuGet packages](../docs/CHUNKPROCESSING_NUGET.md)
+include packed masks.
 
 ```bash
-dotnet build benchmarks/StackProcessing.Benchmarks -c Release -p:ChunkProcessingMode=Source
+dotnet build benchmarks/StackProcessing.Benchmarks -c Release
 python benchmarks/tools/run_report.py --tool rust --out tmp/report --dry-run
 python benchmarks/tools/run_report.py --tool rust --out tmp/report --prepare
 python benchmarks/tools/render_report.py --tool rust --out tmp/report
